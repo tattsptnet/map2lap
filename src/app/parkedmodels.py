@@ -104,6 +104,11 @@ def placement_rows(script, columns=(13, 14)):
     return rows if all(len(row) in columns for row in rows) else None
 
 
+def _script_bytes(rows, loader):
+    """Encode placement rows and their Lua loader identically on build and after a season change. Pure."""
+    return ("local placements = [[\n" + "\n".join(rows) + "\n]]\n" + loader).encode()
+
+
 def seasonal_script(track, winter):
     """Resolve the generated parking list for this session, including previously saved 13-column lists."""
     folder = Path(track) / FOLDER
@@ -131,7 +136,7 @@ def seasonal_script(track, winter):
         rows = [f"{row} {int(flag)}" for row, flag in zip(rows, flags)]
         loader = LOADER.replace("'map2lap_cars/models.kn5'",
                                 f"(v[14] == 1 and 'map2lap_cars/{target.name}' or 'map2lap_cars/models.kn5')")
-    return ("local placements = [[\n" + "\n".join(rows) + "\n]]\n" + loader).encode()
+    return _script_bytes(rows, loader)
 
 
 def write_bank(folder, assets):
@@ -203,7 +208,7 @@ def export(target, scan, edits):
         for m in visible:
             values = np.reshape(matrices[m["id"]], (4, 4))[:, :3].ravel()
             rows.append(str(indices[m["asset"]]) + " " + " ".join(format(v, ".12g") for v in values))
-        script.write_text("local placements = [[\n" + "\n".join(rows) + "\n]]\n" + LOADER, encoding="utf-8")
+        script.write_bytes(_script_bytes(rows, LOADER))
         kept += block
     else:
         script.unlink(missing_ok=True)

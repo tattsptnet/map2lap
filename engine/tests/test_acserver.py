@@ -94,7 +94,7 @@ class Files(unittest.TestCase):
         (track / "m2l_circuit.kn5").write_bytes(b"sc6969")
         acserver.install_track_data(self.root / "ac", track)
         target = self.root / "ac" / "server" / "content" / "tracks" / "m2l_circuit"
-        self.assertEqual(sorted(str(p.relative_to(target)) for p in target.rglob("*")), ["data", "data/surfaces.ini"])
+        self.assertEqual(sorted(p.relative_to(target).as_posix() for p in target.rglob("*")), ["data", "data/surfaces.ini"])
         self.assertEqual((target / "data" / "surfaces.ini").read_text(), "[SURFACE_0]\nKEY=ROAD\n")
 
     def test_race_over_is_a_results_file_newer_than_the_start(self):
