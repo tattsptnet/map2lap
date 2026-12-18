@@ -12,6 +12,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -35,12 +36,26 @@ def mesh(name, n, material=0, renderable=1):
 
 
 class TrackViewTest(unittest.TestCase):
-    def test_song_rotors_follow_their_mounts_in_the_preview(self):
+    def test_the_installed_view_names_what_a_material_glows_with(self):
         from app import raceview
-        name = "map2lap_music_fans"
+        def glowing(value):
+            return SimpleNamespace(name="m", shader="ksPerPixel", maps=[], alpha_tested=False, blend=0,
+                                   props=[("ksEmissive", 0., (0., 0.), value, (0., 0., 0., 0.))])
+        self.assertEqual([.08, 2.4, 3.8], raceview.material(glowing((.08, 2.4, 3.8)))["emissive"])
+        self.assertNotIn("emissive", raceview.material(glowing((0., 0., 0.))))
+
+    def test_song_rotors_follow_their_mounts_in_the_preview(self):
+        # A published song track has a Map2Lap track's name and settings, without the song's marker.
+        for name, file, settings in (("map2lap_music_fans", mytracks.MUSIC_FILE, "{}"),
+                                     ("m2l_fans", mytracks.FILE, '{"song": true}')):
+            with self.subTest(name):
+                self._check_song_rotors(name, file, settings)
+
+    def _check_song_rotors(self, name, file, settings):
+        from app import raceview
         folder = Path(self.ac, "content/tracks", name)
         (folder/"data").mkdir(parents=True)
-        (folder/mytracks.MUSIC_FILE).write_text("{}")
+        (folder/file).write_text(settings)
         # A local rotor hub two metres along X, in a mount facing along world Z.
         mount = (0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 10., 6., 500., 1.)
         hub = (*IDENTITY[:12], 2., 0., 0., 1.)

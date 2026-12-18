@@ -106,6 +106,7 @@ export interface MaterialInfo {
   bright: number;
   ambient?: number;             // ksAmbient and ksDiffuse apart: how much of the sky's and of the sun's light it takes
   diffuse?: number;
+  emissive?: [number, number, number];     // ksEmissive: what it glows with by itself, times its image (a song track's road and scenery)
   alpha_ref: number;
   blend: boolean;
   dual_layer?: ColourLayers;

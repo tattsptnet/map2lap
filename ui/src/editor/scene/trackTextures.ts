@@ -558,6 +558,7 @@ export class TrackTextures {
       void this.texture(name, data, i).then(t => {
         if (!t || mine !== this.host.token()) return;
         m[slot] = t;
+        if (slot === "map" && d.emissive) m.emissiveMap = t;      // (AC multiplies ksEmissive by the image too)
         if (slot === "map" && d.world_scale) bindWorldColour(m, d.world_scale);
         if (seasonal) bindSeason(m, this.season, false, false, false, roof);
         m.needsUpdate = true;

@@ -15,6 +15,7 @@ from app.paths import SRC
 from track import songpresets, songsky
 
 MARKER = Path(mytracks.MUSIC_FILE)
+STEADY_LIGHT = "map2lap_steadylight.lua"    # (in a published song track: tools/publish_track.py)
 STATIONS = {
     "sunshine": ("Sunshine Live", "https://stream.sunshine-live.de/live/mp3-128/stream.sunshine-live.de/"),
     "ilove": ("I Love Radio", "https://streams.ilovemusic.de/iloveradio1.mp3"),
@@ -526,6 +527,9 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
     if installed:
         marker = folder / MARKER
         if not marker.is_file():
+            # A published song track brings everything but the companion app, which lifts its nights and lights the car.
+            if ac is not None and (folder / "extension" / STEADY_LIGHT).is_file():
+                install_mixer(ac)
             return
         source = json.loads(marker.read_text(encoding="utf-8"))
         song_id = source["song_id"]

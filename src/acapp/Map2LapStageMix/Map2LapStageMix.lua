@@ -66,7 +66,9 @@ function script.windowEnergy()
   if show then radioDetails(origin, radio.data) end
 end
 
-if not track:match('^map2lap_music_') then return end
+-- A published song track has another name and no music: it gets the lighting below, never the mix.
+local song = track:match('^map2lap_music_')
+if not song and not io.fileExists(ac.getFolder(ac.FolderID.CurrentTrack)..'/extension/map2lap_steadylight.lua') then return end
 
 -- A small night lift before tone mapping leaves the driver's exposure alone.
 -- Match the two-hour dawn and dusk of the song sky.
@@ -86,13 +88,13 @@ end
 local mix = ac.connect({ac.StructItem.key('Map2LapStageMix'),
   musicVolume=ac.StructItem.float(), gameGain=ac.StructItem.float()}, false, ac.SharedNamespace.TrackScript)
 
-local gameGain = ac.INIConfig.raceConfig():get('MAP2LAP_AUDIO', 'GAME_GAIN', 0.5)
-ac.onAudioVolumeCalculation(function ()
+local gameGain = song and ac.INIConfig.raceConfig():get('MAP2LAP_AUDIO', 'GAME_GAIN', 0.5)
+if song then ac.onAudioVolumeCalculation(function ()
   -- Restore game volume progressively when the in-car music channel is muted.
   local volume = ac.getAudioVolume('map2lap/Stage music', -1, 1)
   mix.gameGain = 1 - (1 - gameGain) * math.min(1, volume / 0.65)
   return mix.gameGain
-end)
+end) end
 
 local lightsSet = false
 function script.update(dt)

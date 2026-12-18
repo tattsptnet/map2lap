@@ -1651,9 +1651,9 @@ export class TrackView {
     m.name = info.name;
     takeShadows(m);
     if (!info.model) {
-      const material = data.materials[info.material]?.name ?? "";
+      const described = data.materials[info.material], material = described?.name ?? "";
       if (isLampGlass(material)) this.lampGlass.push(m);
-      this.nightGlow.bind(m.material as GroundMaterial, material);
+      this.nightGlow.bind(m.material as GroundMaterial, material, described?.emissive);
     }
     this.scene.add(m);
     this.textures.attach(m);

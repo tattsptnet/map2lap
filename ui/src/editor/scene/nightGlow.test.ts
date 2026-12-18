@@ -44,6 +44,18 @@ test("the lamps come on when CSP's do: at a sun 2 degrees over the horizon", () 
   expect(lampsOn(-30)).toBe(true);
 });
 
+test("a material that glows by itself does so at night in its own colour, without a mask", async () => {
+  const {asked, load} = loader(), glow = new NightGlow(load), road = lambert();
+  glow.bind(road, "song_road", [.08, 2.4, 3.8]);
+  expect(road.emissiveIntensity).toBe(0);
+  glow.set(true); await settle();
+  expect(road.emissiveIntensity).toBe(1);
+  expect(road.emissive.toArray()).toEqual([.08, 2.4, 3.8]);
+  glow.set(false);
+  expect(road.emissiveIntensity).toBe(0);
+  expect(asked).toEqual([]);
+});
+
 test("by day no mask is fetched", async () => {
   const {asked, load} = loader(), glow = new NightGlow(load);
   glow.bind(lambert(), "fac_03_1");

@@ -864,6 +864,7 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
             with trackcopy.alone():
                 if ticket.get("source") != "kunos":
                     weather.install_track(ac / "content/tracks" / ticket["track"], conditions, effects=effects)
+                    musictrack.prepare_playback(ac / "content/tracks" / ticket["track"], ac=ac)
                 weather.install_controller(ac)
         except trackcopy.Busy:
             raise multiplayer.Refused("Wait for the Editor save before starting this race.") from None

@@ -88,7 +88,7 @@ class SongSkyTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("luajit"), "Requires LuaJIT for CSP drawing")
     def test_draw_inside_shallow_box_and_animate(self):
         script = Path(songsky.__file__).with_name("map2lap_moon.lua")
-        for theme in ("route", "lava", "desert", "highway", "jungle", "ice", "alien", "moon", "monolith", "live", "flattened"):
+        for theme in ("route", "lava", "desert", "highway", "jungle", "ice", "alien", "moon", "monolith", "live", "flattened", "steady"):
             with self.subTest(theme=theme):
                 result = subprocess.run(["luajit", str(Path(__file__).with_name("songsky_draw.lua")),
                                          str(script), theme], capture_output=True, text=True)

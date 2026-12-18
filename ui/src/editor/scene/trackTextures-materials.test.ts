@@ -125,6 +125,23 @@ test("bridge asphalt samples in world metres without changing the original UVs o
   } finally { globalThis.fetch = before; await cleanup(); }
 });
 
+test("a glowing material glows with its own image, any other has none to glow with", async () => {
+  const {data, materialOf, inside, cleanup} = fixture();
+  const plain = {...data.materials[0], name: "song_road", shader: "ksPerPixel", dual_layer: undefined};
+  data.materials = [{...plain, emissive: [1.15, 1.15, 1.3]}, plain];
+  const before = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(dds())) as unknown as typeof fetch;
+  try {
+    const road = materialOf("test", data, 0), other = materialOf("test", data, 1);
+    await Promise.all(inside.pool);
+    await new Promise(r => setTimeout(r, 0));
+    expect(road.map).not.toBeNull();
+    expect(road.emissiveMap).toBe(road.map);
+    expect(other.map).not.toBeNull();
+    expect(other.emissiveMap).toBeNull();
+  } finally { globalThis.fetch = before; await cleanup(); }
+});
+
 test("ground tiles are drawn with the classic light and their gloss, other ground stays Lambert", async () => {
   const {inside, cleanup} = fixture();
   const {textures} = fakeTextures({});

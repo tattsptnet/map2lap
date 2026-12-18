@@ -4,6 +4,12 @@ from pathlib import Path
 from app import housewindowbank, mytracks, raceparking, trackview
 
 
+def _is_song(ac, name):
+    """Whether the installed track is a song's: its own folder name, or the mark of a published one (publish_track.py)."""
+    info = mytracks.load(str(Path(ac, "content", "tracks", name)))
+    return name.startswith("map2lap_music_") or (info or {}).get("song") is True
+
+
 def installed_path(ac, name):
     """KN5 of a Map2Lap track in ac, including published tracks without editor metadata."""
     root = Path(ac, "content", "tracks", name)
@@ -12,6 +18,13 @@ def installed_path(ac, name):
     if not (song or (root / mytracks.FILE).is_file()) or not path.is_file():
         raise trackview.NotOurs(name)
     return path
+
+
+def material(source):
+    """A material's look, with the colour it glows with by itself (ksEmissive) if it does: on song tracks nearly all do. Pure."""
+    look = trackview._material(source)
+    glow = next((p[3] for p in source.props if p[0] == "ksEmissive"), ())
+    return {**look, "emissive": list(glow)} if any(glow) else look
 
 
 def index(path, scan, revision):
@@ -24,7 +37,7 @@ def index(path, scan, revision):
             "treefx": (path.parent / "extension/trees/trees.txt").is_file(),
             "meshes": [{"i": i, **{k: m[k] for k in fields}} for i, m in enumerate(scan["meshes"])
                        if m["renderable"] and m["active"]],
-            "materials": [trackview._material(m) for m in scan["materials"]],
+            "materials": [material(m) for m in scan["materials"]],
             "textures": [{"name": t, "size": size, "linear": t in linear_images} for t, _, size in scan["textures"]]}
 
 
@@ -33,7 +46,7 @@ def asset(ac, name, kind, number, revision):
     path = installed_path(ac, name)
     if kind == "parked":
         return raceparking.model(path.parent, int(number), revision), "model/gltf-binary"
-    song = name.startswith("map2lap_music_")
+    song = _is_song(ac, name)
     path, scan, current = trackview.scan_file(path, rigid_frames=song)
     if kind is None:
         data = index(path, scan, current)

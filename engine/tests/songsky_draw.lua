@@ -41,7 +41,7 @@ io.load,io.relative=function(s)
   return s
 end,function(s) return s end
 io.fileExists=function(name) return name=='map2lap_runes.dds' end
-local polarTime,daylight,keel
+local polarTime,daylight,keel,power
 local theme, rock = arg[2]=='flattened' and 'live' or arg[2] or 'desert', nil
 JSON={parse=function(path)
   if path=='map2lap_orbit.json' and theme=='live' then return nil end
@@ -54,6 +54,7 @@ JSON={parse=function(path)
       packets[#packets+1]={0,0,z,1,0,0,0,1,0,6,1,345+z}
     end
     local music=theme=='desert' and {energy={.1,.95},energy_dt=1,bass={0,1},bass_dt=1}
+      or theme=='steady' and {steady=true,energy={1,1},energy_dt=1,bass={1,1},bass_dt=1}
     return {rocks=theme,music=music,objects={{'rock1',0,1,25,2,0,0}},clouds=packets}
   end
   local planets={}
@@ -88,7 +89,7 @@ render={DepthMode={},BlendMode={},CullMode={},setDepthMode=noop,setBlendMode=noo
   mesh=function(m)
     local t=m.transform
     if m.textures.txNebula then
-      panorama,polarTime,daylight=m.textures.txNebula,m.values.gPolarTime,m.values.gDay
+      panorama,polarTime,daylight,power=m.textures.txNebula,m.values.gPolarTime,m.values.gDay,m.values.gEnergy
       return
     end
     if m.textures.txRock then
@@ -225,6 +226,12 @@ end
 local a,b,c=cloud,glow,spin
 script.update(5)
 script.draw3D()
+if theme=='steady' then
+  -- Full light for a track without its song, at the planets' resting pace: 5 s of a 90 s turn, four to a cloud lap.
+  assert(power>.99,'sky below full: '..power)
+  assert(math.abs(cloud-5/90/4)<1e-4,'planets race at full light: '..cloud)
+  return
+end
 if theme=='desert' then
   local sky,label=script
   script={}

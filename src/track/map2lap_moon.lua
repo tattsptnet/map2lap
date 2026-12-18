@@ -304,7 +304,8 @@ function script.update(dt)
   if meter then meter.energy, meter.active = energy, playing or false end
   -- Integrate the speed so a louder passage never jumps the planet to a different longitude.
   -- Keep the original period at rest. At full power a two-minute turn takes about 26 s.
-  local spin = playing and (.55 + 4*energy*energy) or 1
+  -- A published track's constant light (map2lap_steadylight.lua) keeps that resting pace too.
+  local spin = playing and not music.steady and (.55 + 4*energy*energy) or 1
   rotationTime = rotationTime + dt*spin
   -- The large structures change speed gently. The lamp chase has its own shorter period.
   orbitTime = orbitTime + dt*(.75+.5*energy)

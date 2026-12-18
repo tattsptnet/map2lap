@@ -100,6 +100,83 @@ class RefusalTest(unittest.TestCase):
             self.assertEqual(sorted(pt.imported(t, Path(tmp))), ["material My photo", "model My house"])
 
 
+def _song(root, kind="circuit", name="map2lap_music_night_circuit", ai=True):
+    """A small installed song track as a music build leaves it: no data/map2lap.json, the recording in its extension."""
+    t = Path(root, name)
+    for d in ("ai", "data", "extension/map2lap_shuffle", "ui"):
+        (t / d).mkdir(parents=True, exist_ok=True)
+    (t / f"{name}.kn5").write_bytes(b"kn5" * 1000)
+    if ai:
+        (t / "ai/fast_lane.ai").write_bytes(b"ai")
+    (t / "data/map2lap_music.json").write_text(json.dumps({"song_id": "catalog-1", "built": 1797616526.8, "kind": kind,
+                                                           "preset": "space"}))
+    (t / "extension/map2lap_song.ogg").write_bytes(b"OggS")
+    (t / "extension/map2lap_soundtrack.lua").write_text("-- song")
+    (t / "extension/map2lap_moon.lua").write_text("-- sky")
+    (t / "extension/map2lap_orbit.json").write_text(json.dumps({"objects": [], "music": {"energy": [.1, .9, .4], "energy_dt": .05,
+                                                                                         "bass": [0, 1, 0], "bass_dt": .02}}))
+    (t / "extension/map2lap_shuffle/playlist.json").write_text("{}")
+    (t / "extension/ext_config.ini").write_bytes(b"[SCRIPT_...]\r\nSCRIPT=map2lap_soundtrack.lua\r\n\r\n"
+                                                 b"[SCRIPT_...]\r\nSCRIPT=map2lap_moon.lua\r\n")
+    (t / "ui/ui_track.json").write_text(json.dumps({"name": "Night · Ocean", "author": "Map2Lap", "version": "0.8.0",
+                                                    "length": "6850", "pitboxes": "20"}))
+    return t
+
+
+class SongTest(unittest.TestCase):
+    """A song track goes online as the track alone: no recording, and nothing that looks for one."""
+
+    def test_the_package_has_neither_the_recording_nor_its_player(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _song(tmp)
+            out = pt.stage(src, Path(tmp, "stage"), "night", 1, "Night")
+            files = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+            for gone in ("extension/map2lap_song.ogg", "extension/map2lap_soundtrack.lua", "data/map2lap_music.json",
+                         "extension/map2lap_shuffle/playlist.json"):
+                self.assertNotIn(gone, files)
+            config = (out / "extension/ext_config.ini").read_text()
+            self.assertNotIn("soundtrack", config)
+            self.assertEqual(config.count("[SCRIPT_...]"), 2)
+            self.assertIn("SCRIPT=map2lap_moon.lua", config)
+            self.assertTrue((src / "extension/map2lap_song.ogg").is_file())      # the source stays as it was
+
+    def test_the_lights_stay_fully_on_without_the_music(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ext = pt.stage(_song(tmp), Path(tmp, "stage"), "night", 1, "Night") / "extension"
+            self.assertIn("SCRIPT=" + pt.STEADY_LIGHT, (ext / "ext_config.ini").read_text())
+            orbit = json.loads((ext / "map2lap_orbit.json").read_text())
+            self.assertEqual(orbit["objects"], [])
+            self.assertEqual(orbit["music"], {"steady": True, "energy": [1, 1], "energy_dt": 1, "bass": [1, 1], "bass_dt": 1})
+            for name in (pt.STEADY_LIGHT, "map2lap_moon.lua"):      # (an older build's sky script knows no steady light)
+                self.assertEqual((ext / name).read_bytes(), (ROOT / "src/track" / name).read_bytes())
+
+    def test_the_manifest_is_one_the_site_takes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pt.stage(_song(tmp), Path(tmp, "stage"), "night", 1, "Night")
+            info = pt.track_json(out, "night", 1)
+            self.assertEqual((info["kind"], info["length_m"], info["tiles"], info["pitboxes"], info["title"]),
+                             ("circuit", 6850.0, 1, 20, "Night"))     # (the site refuses fewer than one tile)
+
+    def test_my_tracks_lists_it_as_a_map2lap_track(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pt.stage(_song(tmp, kind="route"), Path(tmp, "content/tracks"), "night", 1, "Night")
+            (track,) = pt.mytracks.listing(tmp)
+            self.assertEqual((track["name"], track["kind"], track["official"]), ("m2l_night", "route", {"id": "night", "version": 1}))
+            self.assertTrue(track["song"])
+
+    def test_names_no_map_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pt.stage(_song(tmp), Path(tmp, "stage"), "night", 1, "Night")
+            self.assertNotIn("OpenStreetMap", (out / "ATTRIBUTION.txt").read_text())
+
+    def test_refuses_what_the_race_server_cannot_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(pt.song_refusals(_song(tmp)), [])
+            self.assertIn("AI line", pt.song_refusals(_song(tmp, name="map2lap_music_b", ai=False))[0])
+            self.assertIn("Highway", pt.song_refusals(_song(tmp, kind="highway", name="map2lap_music_c"))[0])
+            self.assertEqual(pt.song_refusals(_track(tmp)), [])
+
+
 class PackTest(unittest.TestCase):
     def test_parts_install_through_the_apps_installer(self):
         with tempfile.TemporaryDirectory() as tmp:

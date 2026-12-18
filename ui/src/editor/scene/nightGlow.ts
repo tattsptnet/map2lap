@@ -22,19 +22,22 @@ export function isLampGlass(material: string) { return material === "lamp_glass"
 /** Whether lamps and windows are on at a height of the sun in degrees. Pure. */
 export function lampsOn(sunHeight: number) { return sunHeight < ON_BELOW_DEG; }
 
-/** The windows and the lamps' glass glowing at night: nothing is fetched or changed by day. */
+/** The windows, the lamps' glass and materials that glow by themselves, at night: nothing is fetched or changed by day. */
 export class NightGlow {
   on = false;
-  private materials = new Map<GroundMaterial, string | null>();     // (its mask's file; null: the glass, which needs none)
+  private materials = new Map<GroundMaterial, string | null>();     // (its mask's file; null: glass or an own glow, which need none)
   private masks = new Map<string, Promise<THREE.Texture | null>>();
   private generation = 0;
 
   constructor(private load: (file: string) => Promise<THREE.Texture | null>, private changed: () => void = () => {}) {}
 
-  /** Take a material on, by its name in the track; one that doesn't glow is left alone. */
-  bind(material: GroundMaterial, name: string) {
-    const file = glowFile(name);
-    if (!file && !isLampGlass(name)) return;
+  /** Take a material on, by its name in the track; one that doesn't glow is left alone. own: the colour it glows with by
+      itself (MaterialInfo.emissive). By day the view's sun lights it enough: the glow on top would wash it out. */
+  bind(material: GroundMaterial, name: string, own?: [number, number, number]) {
+    const file = own ? null : glowFile(name);
+    if (!own && !file && !isLampGlass(name)) return;
+    if (own) material.emissive.fromArray(own);
+    else if (!file) material.emissive.set(LAMP_COLOUR);
     this.materials.set(material, file);
     material.emissiveIntensity = Number(this.on);
     if (this.on) this.light(material, file);
@@ -50,8 +53,7 @@ export class NightGlow {
   }
 
   private light(material: GroundMaterial, file: string | null) {
-    if (!file) { material.emissive.set(LAMP_COLOUR); return; }
-    if (material.emissiveMap) return;
+    if (!file || material.emissiveMap) return;
     void this.mask(file).then(mask => {
       if (!mask || !this.materials.has(material)) return;
       material.emissiveMap = mask;

@@ -306,6 +306,34 @@ complete(0,72000,true,0,1); assert(#messages==count)
             self.assertTrue((app / "Map2LapStageMix.lua").is_file())
             self.assertIn("LAZY = NONE", (app / "manifest.ini").read_text())
 
+    def test_play_installs_the_lighting_companion_for_a_published_song_track(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ac = Path(temp)
+            app = ac / "apps/lua/Map2LapStageMix/Map2LapStageMix.lua"
+            road, song = ac / "content/tracks/m2l_road", ac / "content/tracks/m2l_song"
+            for folder in (road, song):
+                (folder / "extension").mkdir(parents=True)
+            musictrack.prepare_playback(road, ac=ac)
+            self.assertFalse(app.exists())
+            (song / "extension" / musictrack.STEADY_LIGHT).touch()
+            musictrack.prepare_playback(song, ac=ac)
+            self.assertTrue(app.is_file())
+            self.assertFalse((song / "extension/map2lap_song.ogg").exists())
+
+    @unittest.skipUnless(shutil.which("luajit"), "Requires LuaJIT for CSP lighting")
+    def test_steady_light_holds_the_song_clock_at_full(self):
+        source = ROOT / "src/track" / musictrack.STEADY_LIGHT
+        subprocess.run(["luajit", "-", str(source)], check=True, text=True, input="""
+local shared={}
+ac={StructItem={key=function(s) return s end,float=function() end,boolean=function() end},SharedNamespace={TrackScript='t'},
+    connect=function(spec) shared[spec[1]]=shared[spec[1]] or {} return shared[spec[1]] end}
+script={}
+dofile(arg[1])
+script.frameBegin(.016,.016)
+local clock,mix=shared.M2LCanyonSongTime2,shared.Map2LapStageMix
+assert(clock.active and clock.position==0 and clock.song==0 and clock.upcoming==0 and mix.musicVolume>0)
+""")
+
     @unittest.skipUnless(shutil.which("luajit"), "Requires LuaJIT for CSP lighting")
     def test_song_hdr_brightness_eases_through_twilight_without_changing_user_exposure(self):
         source = ROOT / "src/acapp/Map2LapStageMix/Map2LapStageMix.lua"
@@ -316,13 +344,15 @@ local function noop() end
 ac={StructItem={key=noop,float=noop,boolean=noop,string=noop},SharedNamespace={},
     getTrackID=function() return track end, getSim=function() return sim end,
     INIConfig={raceConfig=function() return {get=noop} end},
-    connect=noop,onAudioVolumeCalculation=noop,
+    FolderID={CurrentTrack=1026}, getFolder=function(id) assert(id==1026) return 'tracks/'..track end,
+    connect=noop,onAudioVolumeCalculation=function() mixed=true end,
     setColorCorrection=function(ldr)
       assert(not ldr,'recover highlights before tonemapping')
       return {brightness=function(_,level) gain=level end}
     end}
-for _,name in ipairs({'map2lap_road','m2l_road','ks_monza','map2lap_music_day','map2lap_music_live_12'}) do
-  track,script,gain=name,{},nil
+io.fileExists=function(path) return path=='tracks/m2l_song/extension/map2lap_steadylight.lua' end
+for _,name in ipairs({'map2lap_road','m2l_road','m2l_song','ks_monza','map2lap_music_day','map2lap_music_live_12'}) do
+  track,script,gain,mixed=name,{},nil,false
   dofile(arg[1])
   local function at(hour)
     sim.timeHours=hour
@@ -330,7 +360,8 @@ for _,name in ipairs({'map2lap_road','m2l_road','ks_monza','map2lap_music_day','
     return gain or 1
   end
   local day,night=at(12),at(0)
-  if track=='map2lap_music_day' or track=='map2lap_music_live_12' then
+  if track=='map2lap_music_day' or track=='map2lap_music_live_12' or track=='m2l_song' then
+    assert(mixed==(track~='m2l_song'),'a published song track has no music to turn the game down for')
     assert(math.abs(day-.84)<.001,'retain daytime headroom')
     assert(math.abs(night-1.15)<.001 and at(20)==night and at(6)==night,'lift song nights')
     local dusk=at(19)
