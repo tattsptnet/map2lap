@@ -520,6 +520,28 @@ def _install_scripts(source, target, names):
                 staged.replace(dest)
 
 
+def street_visuals(ext, changed):
+    """Stage missing graphics data for an installed track or a publish copy. Return the matching scripts."""
+    names = []
+    lights = ext/"map2lap_wet.json"
+    if lights.is_file() and (ext/"map2lap_roadwear.json").is_file():
+        from track import songwet
+        if not all((ext/("map2lap_glints."+suffix)).is_file() for suffix in ("json", "png")):
+            for name, data in songwet.glints(json.loads(lights.read_bytes())).items():
+                changed[ext/name] = data
+        names.extend(("map2lap_roadwear.lua", "map2lap_wet.hlsl"))
+    if (ext/"map2lap_neoncity.json").is_file():
+        shader = "map2lap_shops.hlsl" if (ext/"map2lap_shops.dds").is_file() else "map2lap_neoncity.hlsl"
+        if shader == "map2lap_shops.hlsl" and not (ext/"map2lap_skyline.kn5").is_file():
+            from track import songskyline
+            layout = json.loads((ext/"map2lap_neoncity.json").read_bytes())
+            if layout.get("highway") and layout.get("blocks"):
+                for name, data in songskyline.prepare(ext, layout).items():
+                    changed[ext/name] = data
+        names.extend((shader, "map2lap_neoncity.lua"))
+    return names
+
+
 def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=False, following=(), radio=False):
     """Install soundtrack assets on a staged build or upgrade a previously installed music track at Play."""
     folder = Path(folder)
@@ -580,9 +602,7 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
         names.append("map2lap_medusa.lua")
     if (ext / "map2lap_swim.json").is_file():
         names.append("map2lap_swim.lua")
-    if (ext / "map2lap_neoncity.json").is_file():
-        shader = "map2lap_shops.hlsl" if (ext / "map2lap_shops.dds").is_file() else "map2lap_neoncity.hlsl"
-        names.extend((shader, "map2lap_neoncity.lua"))
+    names.extend(street_visuals(ext, changed))
     ai_model = ext / "map2lap_ai_marshal.kn5"
     needs_model = crew in names and not ai_model.is_file()
     for name in names:

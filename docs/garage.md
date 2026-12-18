@@ -1,7 +1,8 @@
 # Garage
 
-The Garage reads the locally installed Assetto Corsa cars. Only the original `bmw_m3_e30` has mounting
-points and a physics profile. A new car needs its own measurements, supported data layout and in-game check.
+The Garage reads the locally installed Assetto Corsa cars. Original cars can be painted independently
+of tuning support. Only the original `bmw_m3_e30` has mounting points and a tuning profile.
+Each new kit needs its own measurements, supported data layout and in-game check.
 Map2Lap ships the four original add-ons below. The base car, textures, sounds and physics stay local.
 
 ## Finding assemblies
@@ -30,6 +31,7 @@ the same indices in the original position, so the side view locates an isolated 
 [GarageParts.tsx](../ui/src/components/GarageParts.tsx)
 keeps manual assignments in this browser by car, geometry revision and partition version. Change the
 partition version when piece ordering or boundaries change. Visibility and spacing are transient.
+Toggling individual pieces keeps an isolated assembly and its camera, even with every piece hidden.
 Inspection leaves the export, physical properties, lower detail meshes and source car unchanged.
 
 Run `python tools/garage_scan.py --json out/garage/parts.json` to compare all installed models or pass
@@ -37,6 +39,27 @@ car IDs to scan a subset. The scan switches classification hints off and on afte
 It checks identical buffers and piece boundaries, and compares detected tyre centres against AC's
 hub pivots in side view. Assembly counts describe candidate coverage. Confirm the fit, mounting points,
 clearance and physics separately before turning a candidate into a replacement.
+
+## Paint
+
+[garagepaint.py](../src/app/garagepaint.py) identifies candidate paint materials from shader bindings,
+texture names and material labels. Regions refer to index ranges in the same piece order as Parts.
+Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are
+estimates and the available regions depend on the car. Whole body excludes the rims.
+
+[GaragePaint.tsx](../ui/src/components/GaragePaint.tsx) keeps one Custom draft per car and geometry
+revision in this browser. The draft includes its base skin. Choosing a stock skin hides the draft.
+Choosing Custom restores it with its own skin. Painting a different skin starts a new draft in its place.
+Saved finishes are shared across cars. The initial colour samples the skin's underlying texture.
+A finish change keeps different panel colours. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
+shares the original vertices and groups painted triangles by finish for the preview.
+
+[garagepaintwrite.py](../src/app/garagepaintwrite.py) splits the selected rigid triangles under their
+original parents and projects colours to simpler models by nearest triangle centre of the same surface
+type. A merged panel on a distant car can have a different boundary. [garagecoats.py](../src/app/garagecoats.py)
+writes DDS textures and AC shader parameters. The livery mask keeps decals by default. An opaque racing
+livery can hide the paint until the driver chooses to cover it. Single-map materials use the original
+shading. The showroom and AC use different lighting and reflection models.
 
 ## What goes into a build
 
@@ -86,13 +109,16 @@ Power, drag and tyre slip affect achievable speed. The engine and gear set are u
 
 ## Local export
 
-Export requires AC to be closed. The server validates the selections, copies the installed E30 and one
+Export requires AC to be closed. The server validates the selections, copies the original car and one
 skin into a temporary directory, remaps FMOD events, writes and re-reads the physics, then publishes
 the car by renaming the completed directory. Packed cars use [acd.py](https://github.com/philippkosarev/acd.py).
-The ID `m2l_e30_<digest>` depends on the source, selected parts, livery, physics and asset bytes.
+Paint alone keeps the original physics data. The ID is `m2l_e30_<digest>` for the E30 or
+`m2l_paint_<digest>` for other cars and depends on the source, parts, paint, skin, physics and assets.
 An identical export reuses a matching copy. A changed or unrelated destination is left untouched.
-To uninstall a variant with AC closed, move only its `content/cars/m2l_e30_<digest>` folder outside
-the cars directory. Its `map2lap_garage.json` identifies the build.
+The `map2lap_garage.json` receipt separates installed variants under Edited from the cars under Original.
+Each tab remembers its last car. Export switches to Edited and selects the installed car.
+Deleting a copy requires confirmation and AC to be closed. The server checks its folder, receipt,
+content fingerprint and skin list before removing it. The original car and its draft stay in place.
 
 ## Blender sources
 

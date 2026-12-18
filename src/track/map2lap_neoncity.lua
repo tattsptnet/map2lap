@@ -7,10 +7,9 @@ local shader = io.load(io.relative(data.highway and 'map2lap_shops.hlsl' or 'map
 local mask = io.relative(data.highway and 'map2lap_shops.dds' or 'map2lap_neoncity_mask.png')
 local clock = ac.connect({ac.StructItem.key('M2LCanyonSongTime2'),
   position=ac.StructItem.float(), song=ac.StructItem.float(), upcoming=ac.StructItem.float(), active=ac.StructItem.boolean()}, false, ac.SharedNamespace.TrackScript)
--- Buildings reach full height at 160 m ahead and sink from 44 m behind.
-local fullAhead, fullBehind = 160, 44
-local cellWidth = 2*fullAhead
-local variants, cells = {}, {}
+-- Every placement has its final transform from the first frame. At distance
+-- a single mesh per cell shares the same walls, roofs and lights.
+local variants, placements, cells = {}, {}, {}
 local original, music, song = data.music, data.music, 0
 -- Use the same energy and kick envelopes as the sky, including on Shuffle.
 local highway = data.highway
@@ -20,36 +19,18 @@ if highway then
 end
 local previousBeat = 0
 
--- Linear colours for concrete, lit flats and neon. A zero facade keeps the original atlas colours.
-local originalPaint = {vec3(0,0,0), vec3(0,0,0), vec3(0,0,0)}
-local paints = {
-  {vec3(.46,1.19,.91), vec3(1,.56,.19), vec3(1,.12,.19)},  -- jade, amber, red
-  {vec3(1.69,.75,.49), vec3(.32,.85,1), vec3(.06,1,.76)},  -- clay, ice, mint
-  {vec3(.54,.87,1.42), vec3(1,.67,.39), vec3(1,.08,.51)},  -- blue, peach, pink
-  {vec3(1.58,1.16,.52), vec3(.65,1,.84), vec3(.08,.62,1)}, -- ochre, seafoam, cyan
-  {vec3(1.16,.68,1.31), vec3(1,.42,.29), vec3(1,.57,.07)}, -- mauve, coral, gold
-  {vec3(.72,.79,.87), vec3(.63,.71,1), vec3(.68,.16,1)}    -- slate, cool white, violet
-}
-local previousPaint, lastByModel = nil, {}
-local function towerPaint(block)
-  -- Only second-row placements carry a custom radius, including on existing Highways.
-  if not highway or not block.radius then return originalPaint end
-  local p = block.pos
-  local index = (math.floor(p[1])+math.floor(p[3])) % #paints + 1
-  while index == previousPaint or index == lastByModel[block.variant] do
-    index = index % #paints + 1
-  end
-  previousPaint, lastByModel[block.variant] = index, index
-  return paints[index]
+local function pass(source, name)
+  local mesh = source:findMeshes(name)
+  if mesh:size() ~= 1 then error('Missing City mesh '..name) end
+  local values = {gBeat=0, gEnergy=0}
+  if highway then values.gPalette=0 end
+  return {mesh=mesh, async=true, shader=shader, textures={txCityMask=mask}, values=values}
 end
 
 for _, block in ipairs(data.blocks) do
   local draw = variants[block.variant]
   if not draw then
-    local mesh = library:findMeshes(block.variant)
-    if mesh:size() ~= 1 then error('Missing neon shop module '..block.variant) end
-    draw = {mesh=mesh, async=true, shader=shader, textures={txCityMask=mask},
-      values={gBuild=0, gBeat=0, gEnergy=0}}
+    draw = pass(library, block.variant)
     variants[block.variant] = draw
   end
   local p, x, z = block.pos, block.forward, block.outward
@@ -57,13 +38,25 @@ for _, block in ipairs(data.blocks) do
   local sign = z[3]*x[1] - z[1]*x[3] >= 0 and 1 or -1
   local matrix = mat4x4(vec4(x[1]*sign,x[2]*sign,x[3]*sign,0), vec4(0,1,0,0),
     vec4(z[1],0,z[3],0), vec4(p[1],p[2],p[3],1))
-  local col, row = math.floor(p[1]/cellWidth), math.floor(p[3]/cellWidth)
-  cells[col] = cells[col] or {}
-  cells[col][row] = cells[col][row] or {}
-  table.insert(cells[col][row], {p=vec3(p[1],p[2],p[3]), transform=matrix, draw=draw,
-    radius=block.radius or 36, paint=towerPaint(block), overhead=block.overhead})
+  placements[#placements+1] = {p=vec3(unpack(p)), transform=matrix, draw=draw,
+    radius=block.radius or 36, paint=block.paint or 0}
 end
--- The grid owns placements now.
+
+if data.skyline and #data.skyline > 0 then
+  local skyline = ac.findNodes('trackRoot:yes'):loadKN5('map2lap_skyline.kn5')
+  if not skyline then error('Could not load map2lap_skyline.kn5') end
+  skyline:setVisible(false)
+  for _, group in ipairs(data.skyline) do
+    local far = group.mesh and pass(skyline, group.mesh)
+    if far then far.transform = 'original' end
+    local near = {}
+    for _, i in ipairs(group.blocks) do near[#near+1] = placements[i] end
+    cells[#cells+1] = {p=vec3(unpack(group.pos)), radius=group.radius, far=far, near=near}
+  end
+else
+  -- The older neon designs have a single set of modules.
+  cells[1] = {near=placements}
+end
 data = nil
 
 local function sample(values, dt, t)
@@ -119,53 +112,31 @@ local function songLevels()
   return math.exp(-age/.16), math.max(0,math.min(1,energy))
 end
 
-local function smooth(v)
-  v = math.max(0, math.min(1, v))
-  return v*v*(3-2*v)
-end
-
-local function drawStreet(mirror)
-  local sim = ac.getSim()
-  local camera, look = sim.cameraPosition, sim.cameraLook
+local function drawStreet()
+  local camera = ac.getSim().cameraPosition
   local beat, energy = songLevels()
-  -- Begin one second of travel earlier without changing where the roof reaches full height.
-  local car = highway and not mirror and sim.focusedCar >= 0 and ac.getCar(sim.focusedCar)
-  local lead = car and math.abs(car.speedKmh)/3.6 or 0
-  local reach = 2*fullAhead + lead
-  local zMin, zMax = math.floor((camera.z-reach)/cellWidth), math.floor((camera.z+reach)/cellWidth)
   render.setDepthMode(render.DepthMode.Normal)
   render.setCullMode(render.CullMode.None)
   render.setBlendMode(render.BlendMode.Opaque)
-  for x=math.floor((camera.x-reach)/cellWidth),math.floor((camera.x+reach)/cellWidth) do
-    local col = cells[x]
-    if col then
-      for z=zMin,zMax do
-        local blocks = col[z]
-        if blocks then
-          for _, b in ipairs(blocks) do
-            local dx, dy, dz = b.p.x-camera.x, b.p.y-camera.y, b.p.z-camera.z
-            local d = math.sqrt(dx*dx+dy*dy+dz*dz)
-            local facing = (dx*look.x+dy*look.y+dz*look.z)/math.max(.01,d)
-            local forward = mirror and 0 or smooth((facing+.75)/1.1)
-            local full = math.lerp(fullBehind,fullAhead,forward)
-            local start = 2*full + lead*forward
-            -- Shops fit inside 36 m from the curb. Towers supply their own radius
-            -- to keep the roof visible even when the pavement is outside the view.
-            if d < start and (not highway or render.isVisible(b.p, b.radius, false)) then
-              local build = smooth((start-d)/(start-full))
-              local draw = b.draw
-              -- Leave both tangent axes and the curb origin untouched, including on an incline.
-              b.transform.up.y = build
-              -- Open overhead spans from their six-metre clearance plane, never through traffic.
-              if b.overhead then b.transform.position.y = b.p.y + 6*(1-build) end
-              draw.transform = b.transform
-              draw.values.gBuild = build
-              draw.values.gBeat, draw.values.gEnergy = beat, energy
-              if highway then
-                draw.values.gFacade, draw.values.gWindow, draw.values.gNeon = b.paint[1], b.paint[2], b.paint[3]
-              end
-              render.mesh(draw)
-            end
+  for _, cell in ipairs(cells) do
+    local p, radius = cell.p, cell.radius
+    if not p or render.isVisible(p, radius, false) then
+      -- Use the far mesh only when the entire cell is beyond the detail range
+      -- used by songskyline. Never retire buildings on a speed or heading change.
+      if p and (p.x-camera.x)^2+(p.y-camera.y)^2+(p.z-camera.z)^2 > (500+radius)^2 then
+        local draw = cell.far
+        if draw then
+          draw.values.gBeat, draw.values.gEnergy = beat, energy
+          render.mesh(draw)
+        end
+      else
+        for _, b in ipairs(cell.near) do
+          if render.isVisible(b.p, b.radius, false) then
+            local draw = b.draw
+            draw.transform = b.transform
+            draw.values.gBeat, draw.values.gEnergy = beat, energy
+            if highway then draw.values.gPalette = b.paint end
+            render.mesh(draw)
           end
         end
       end
@@ -173,7 +144,5 @@ local function drawStreet(mirror)
   end
 end
 
-function script.draw3D() drawStreet(false) end
-if highway then
-  render.on('mirror.track.opaque', function() drawStreet(true) end)
-end
+function script.draw3D() drawStreet() end
+if highway then render.on('mirror.track.opaque', drawStreet) end

@@ -597,9 +597,10 @@ def car_name(model):
 
 
 def cars():
-    """The installed cars (with skins) by name: [{id, name}] (Settings, car for Play)."""
+    """Installed cars with skins, identifying Garage copies by their export receipt."""
     root = os.path.join(settings.ac_path(), "content", "cars")
-    out = [{"id": d, "name": car_name(d)} for d in (os.listdir(root) if os.path.isdir(root) else [])
+    out = [{"id": d, "name": car_name(d), "edited": os.path.isfile(os.path.join(root, d, "map2lap_garage.json"))}
+           for d in (os.listdir(root) if os.path.isdir(root) else [])
            if os.path.isdir(os.path.join(root, d, "skins"))]
     return sorted(out, key=lambda c: c["name"].lower())
 
@@ -2229,7 +2230,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
-        if self.path in ("/api/garage/preview", "/api/garage/export"):
+        if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete"):
             if not self._own_page():
                 return self._send(403, {"error": "Open Garage in Map2Lap"})
             try:
@@ -2237,8 +2238,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 if self.path.endswith("/preview"):
                     return self._send(200, garage.preview(settings.ac_path(), body))
                 with play_lock:
+                    deleting = self.path.endswith("/delete")
                     if system.running("acs.exe"):
-                        return self._send(409, {"error": "Close Assetto Corsa before exporting"})
+                        action = "deleting" if deleting else "exporting"
+                        return self._send(409, {"error": f"Close Assetto Corsa before {action}"})
+                    if deleting:
+                        return self._send(200, garage.delete(settings.ac_path(), body.get("model")))
                     return self._send(200, garage.install(settings.ac_path(), body))
             except garage.InstallConflict as error:
                 return self._send(409, {"error": str(error)})
@@ -2246,7 +2251,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 return self._send(400, {"error": "The AC archive reader is missing. Install the dependencies in requirements.txt."})
             except (OSError, ValueError, KeyError, AttributeError, TypeError, EOFError,
                     struct.error, configparser.Error, AssertionError):
-                return self._send(400, {"error": "Check the original E30, its physics and sound files, and write access to the cars folder."})
+                if self.path.endswith("/delete"):
+                    return self._send(400, {"error": "Could not remove this car. Check the Garage export and close Content Manager's preview."})
+                return self._send(400, {"error": "Check the original car, its physics and sound files, and write access to the cars folder."})
         if urlsplit(self.path).path == "/api/music/upload":
             return self._music_upload()
         if self.path == "/api/music/build":

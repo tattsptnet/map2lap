@@ -19,7 +19,7 @@ function savedGrouping(raw: string, geometry: string, count: number): Assignment
 }
 
 /** An edit is a piece assignment, valid only for this exact revision of the car model. */
-export function useGarageParts(car: string, geometry: string) {
+export function useGarageParts(car: string, geometry: string, edited: boolean) {
   const [profile, report] = useState<PieceInfo[]>([]);
   const [stored, save] = useStored<string>("map2lap.garageParts."+car, "");
   const edits = useMemo(() => savedGrouping(stored, geometry, profile.length), [stored, geometry, profile]);
@@ -68,8 +68,9 @@ export function useGarageParts(car: string, geometry: string) {
     visibility(ids, ids.every(id => hidden.has(id)));
   }
   function togglePiece(id: number) {
-    isolate(false);
-    if (id === picked) choose(selected);
+    // The eye only changes visibility. Keep an isolated part and its camera
+    // even while its last visible piece is switched off.
+    if (!solo && id === picked) choose(selected);
     visibility([id], hidden.has(id));
   }
   function inspectPiece(id: number) {
@@ -90,7 +91,8 @@ export function useGarageParts(car: string, geometry: string) {
     save("");
     showAll();
   }
-  return {profile, report, inspection, groups, pick, focus, openGroup, toggle, togglePiece, inspectPiece,
+  const modelLabel = edited ? "Edited model" : "Original model";
+  return {profile, report, inspection, groups, modelLabel, pick, focus, openGroup, toggle, togglePiece, inspectPiece,
     showAll, assign, reset, isolate, setSpread};
 }
 type Parts = ReturnType<typeof useGarageParts>;
@@ -134,13 +136,13 @@ export function PartList({parts}: {parts: Parts}) {
       {roles.filter(role => groups.has(role)).map(role => {
         const ids = groups.get(role)!;
         const shown = ids.filter(id => !hidden.has(id)).length;
-        const visible = solo ? selected === role : shown > 0;
+        const visible = (!solo || selected === role) && shown > 0;
         return <div className={styles.entry} key={role} data-active={selected === role} data-visible={visible}>
           <button aria-pressed={selected === role} aria-label={names[role]} onClick={() => parts.focus(role)}>
             {names[role]}<span title="Connected pieces">{shown && shown < ids.length ? shown+"/"+ids.length : ids.length}</span>
           </button>
           <button aria-label={(visible ? "Hide " : "Show ")+names[role]}
-                  onClick={() => solo && !visible ? parts.focus(role) : parts.toggle(role)}><Eye visible={visible} /></button>
+                  onClick={() => solo && !visible ? parts.openGroup(role) : parts.toggle(role)}><Eye visible={visible} /></button>
         </div>;
       })}
     </div>
@@ -188,7 +190,7 @@ function Pieces({parts, ids, materials}: {parts: Parts; ids: number[]; materials
             <div className="ell">{material}</div>
           </button>
           <button aria-label={(shown ? "Hide" : "Show")+" piece "+(i+1)}
-                  onClick={() => solo && !shown ? parts.inspectPiece(id) : parts.togglePiece(id)}>
+                  onClick={() => solo && picked != null && id !== picked ? parts.inspectPiece(id) : parts.togglePiece(id)}>
             <Eye visible={shown} />
           </button>
         </div>;
@@ -214,12 +216,12 @@ function Dimensions({pieces}: {pieces: PieceInfo[]}) {
 }
 
 /** The showroom always shows the complete, assembled car, including pieces hidden in Parts. */
-export function VehicleOverview({parts: {profile, groups}, diagram, inspect}: {
+export function VehicleOverview({parts: {profile, groups, modelLabel}, diagram, inspect}: {
   parts: Parts; diagram: Diagram; inspect: (role: Role) => void;
 }) {
   return <section className={styles.inspector} aria-label="Vehicle overview">
     <div className={styles.overview}>
-      <div className={styles.title}><h3>Original model</h3></div>
+      <div className={styles.title}><h3>{modelLabel}</h3></div>
       <div className={styles.subtitle}>{groups.size} {groups.size === 1 ? "assembly" : "assemblies"} · {profile.length} {profile.length === 1 ? "piece" : "pieces"}</div>
       <SideView diagram={diagram} />
     </div>
@@ -247,7 +249,7 @@ export function PartInspector({parts, materials, diagram}: {
   return <section className={styles.inspector} aria-label="Parts inspector">
     <div className={styles.overview}>
       <div className={styles.title}>
-        <h3>{selected ? names[selected] : "Original model"}</h3>
+        <h3>{selected ? names[selected] : parts.modelLabel}</h3>
         {selected && <button aria-label="Clear selection" title="Clear selection" onClick={() => parts.pick()}>×</button>}
       </div>
       <div className={styles.subtitle}>{selected ? evidence(counts, ids) :
@@ -257,8 +259,8 @@ export function PartInspector({parts, materials, diagram}: {
     <div className={styles.details}>
       <Dimensions pieces={ids.map(id => profile[id])} />
       {selected && <div className={styles.tools}>
-        <button onClick={() => parts.isolate(!solo)} aria-pressed={solo} disabled={allHidden}>Isolate</button>
-        {picked != null ? <button onClick={() => parts.togglePiece(picked)}>Hide piece</button> :
+        <button onClick={() => parts.isolate(!solo)} aria-pressed={solo} disabled={!solo && allHidden}>Isolate</button>
+        {picked != null ? <button onClick={() => parts.togglePiece(picked)}>{allHidden ? "Show piece" : "Hide piece"}</button> :
           <button onClick={() => parts.toggle(selected)}>{allHidden ? "Show assembly" : "Hide assembly"}</button>}
       </div>}
       {picked != null && <div className={styles.assign}>

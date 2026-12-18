@@ -126,6 +126,21 @@ def _song(root, kind="circuit", name="map2lap_music_night_circuit", ai=True):
 class SongTest(unittest.TestCase):
     """A song track goes online as the track alone: no recording, and nothing that looks for one."""
 
+    def test_packing_an_older_city_upgrades_the_wet_pass_without_changing_the_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = _song(tmp)
+            ext = src/"extension"
+            (ext/"map2lap_roadwear.json").write_text('{"wet":true}')
+            (ext/"map2lap_wet.json").write_text('[[2,6,9,1,0.5,0.1]]')
+            (ext/"map2lap_roadwear.lua").write_text("old")
+            (ext/"map2lap_wet.hlsl").write_text("old")
+            out = pt.stage(src, Path(tmp, "stage"), "night", 2, "Night")/"extension"
+            self.assertTrue((out/"map2lap_glints.png").is_file())
+            self.assertIn("txGlints", (out/"map2lap_roadwear.lua").read_text())
+            self.assertIn("txGlints", (out/"map2lap_wet.hlsl").read_text())
+            self.assertEqual((ext/"map2lap_roadwear.lua").read_text(), "old")
+            self.assertFalse((ext/"map2lap_glints.png").exists())
+
     def test_the_package_has_neither_the_recording_nor_its_player(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = _song(tmp)

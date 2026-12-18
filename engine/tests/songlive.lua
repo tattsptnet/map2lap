@@ -162,9 +162,11 @@ end
 function root:setPosition(p) self.sky=p end
 function root:size() return world=='ocean' and 0 or 1 end
 function root:createNode() return self end
+local lastLight
 local function light()
   lights=lights+1
-  return {dispose=function() lights=lights-1 end}
+  lastLight={dispose=function() lights=lights-1 end}
+  return lastLight
 end
 local snow={}
 ac={LightSource=light,findNodes=function() return root end,findMeshes=function() return {size=function() return (arg[2]=='shuffle' or arg[2]=='radio' or world=='ocean') and 1 or 0 end,setVisible=noop,setMaterialTexture=noop,setParent=function(_,n) root.seaParent=n end} end,VertexBuffer=buffer,IndicesBuffer=buffer,
@@ -540,6 +542,7 @@ if world=='space' then
   assert(finishes.live_rim_left and not finishes.live_barrier,'Space rim')
 elseif world=='city' then
   assert(finishes.live_concrete,'City concrete')
+  assert(lastLight and lastLight.fadeAt==400 and lastLight.fadeSmooth==100,'City lamp visibility')
 else
   assert(finishes.live_barrier,'planet barrier')
 end

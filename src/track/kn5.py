@@ -425,8 +425,8 @@ def walk_meshes(node):
     return out
 
 
-def read(path, *, bind_pose=False):
-    """Read the model at path. bind_pose also reads skinned car parts as static bind-pose geometry."""
+def read(path, *, bind_pose=False, skin_bytes=None):
+    """Read path, optionally taking the bind pose and retaining raw skinned nodes by object ID."""
     with open(path, "rb") as source:
         r = Reader(source.read())
     assert r.raw(6) == b"sc6969", "not a kn5"
@@ -441,6 +441,7 @@ def read(path, *, bind_pose=False):
     materials = _materials(r)
 
     def node():
+        start = r.i
         cls = r.take("<i")
         name = r.string()
         nchildren = r.take("<i")
@@ -464,6 +465,9 @@ def read(path, *, bind_pose=False):
             if cls == 2:
                 n.bs_center, n.bs_radius = r.take("<3f"), r.take("<f")
                 n.renderable = r.take("<B")
+            elif skin_bytes is not None:
+                # The static vertex view omits bone influences. A respray must copy them verbatim.
+                skin_bytes[id(n)] = r.b[start:r.i]
         else:
             raise ValueError(f"node class {cls} ({name}) not supported")
         for _ in range(nchildren):

@@ -1,4 +1,5 @@
-"""Local showroom and isolated E30 installs. Only server-owned paths can be written."""
+"""Local showroom and separate painted or tuned cars. Only server-owned paths can be written."""
+import functools
 import hashlib
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import tempfile
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import garageparts, garagephysics as physics, racecarassets as assets
+from app import garagecoats, garagepaint, garagepaintwrite, garageparts, garagephysics as physics, racecarassets as assets
 from app.racecarassets import _child, _header, _images, _stamp
 
 PREFIX = "/api/garage/"
@@ -67,10 +68,22 @@ def _finish(root, skin, textures, material):
     finish = dict(name=material.name, shader=material.shader, map=url("txDiffuse"), blend=bool(material.blend),
                   cutoff=params.get("ksAlphaRef", .5) if material.alpha_tested else 0,
                   detail=url("txDetail") if params.get("useDetail") else None, repeat=params.get("detailUVMultiplier", 1))
-    if material.name.startswith("M2L_") and "ksSpecularEXP" in params:
+    if coat := garagecoats.read_coat(material.name):
+        finish["coat"] = coat
+    elif material.name.startswith("M2L_") and "ksSpecularEXP" in params:
         # Invert the kit's KN5 finish. Use the installed material even if a later release changes the GLB.
         finish["kit"] = dict(metalness=params.get("ksSpecular", 0), roughness=(2 / (2 + max(0, params["ksSpecularEXP"])))**.25)
     return finish
+
+
+@functools.lru_cache(maxsize=256)
+def _base_colour(ac, url):
+    """Sample a revisioned skin texture once, including when several panels share it."""
+    try:
+        return garagecoats.base_colour(serve(ac, url)[0])
+    except (OSError, KeyError, ValueError, NotImplementedError):
+        # An unsupported image format need not prevent inspecting this model.
+        return None
 
 
 def appearance(ac, model, skin):
@@ -89,7 +102,12 @@ def appearance(ac, model, skin):
     for source, folder in (("common", root / "texture"), ("skin", _child(root / "skins", skin))):
         textures.update({name: (source, _stamp(path)) for name, path in _images(folder).items()})
     paints = [_finish(root, skin, textures, m) for m in materials]
-    return dict(geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30)
+    for desc, material in zip(paints, materials, strict=True):
+        image = desc["detail"] or desc["map"]
+        if image and garagepaint.material_kind(material):
+            desc["baseColor"] = _base_colour(ac, image)
+    return dict(geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
+                paintable=not (root / "map2lap_garage.json").exists())
 
 
 def serve(ac, url):
@@ -130,13 +148,22 @@ def serve(ac, url):
 
 def _selection(ac, request):
     """Check the vehicle and recalculate every value from local source files."""
-    if not isinstance(request, dict) or request.get("model") != E30:
+    if not isinstance(request, dict) or not isinstance(request.get("model"), str):
+        raise ValueError("Choose an installed car")
+    model = request["model"]
+    if model != E30 and not request.get("paint"):
         raise ValueError("Choose the original BMW M3 E30")
-    root = _child(Path(ac, "content/cars"), E30)
+    root = _child(Path(ac, "content/cars"), model)
+    if root.is_symlink() or root.is_junction() or (root / "map2lap_garage.json").exists():
+        raise ValueError("Choose an original car")
     skin = request.get("skin")
     if skin not in _skins(root):
         raise ValueError("Select an installed skin")
     front, rear, final = (request.get(key) for key in ("front", "rear", "final"))
+    if model != E30:
+        if (front, rear, final) != ("stock", "stock", "stock"):
+            raise ValueError("This car supports paint only")
+        return root, skin, read_data(root), None
     data, info = physics.tune(read_data(root), front, rear, final)
     return root, skin, data, info
 
@@ -146,17 +173,22 @@ def preview(ac, request):
     return _selection(ac, request)[3]
 
 
-def _sound(ac, stage):
+def _sound(ac, stage, model):
     """Bind the stock FMOD bank's event identifiers to the new car ID."""
     sfx = stage / "sfx"
     guids = sfx / "GUIDs.txt"
     source = guids if guids.exists() else Path(ac, "content/sfx/GUIDs.txt")
-    lines = [line.replace(E30, stage.name) for line in source.read_text(encoding="utf-8-sig").splitlines()
-             if re.search(rf"(?:event:/cars/|bank:/){E30}(?:/|$)", line)]
+    # Kunos uses different case in some bank filenames, event paths and car IDs.
+    event = re.compile(rf"(event:/cars/|bank:/){re.escape(model)}(?=/|$)", re.I)
+    lines = [event.sub(lambda m: m[1]+stage.name, line) for line in source.read_text(encoding="utf-8-sig").splitlines()
+             if event.search(line)]
     if not any("event:/cars/" in line for line in lines):
-        raise ValueError("Missing original E30 sound events")
+        raise ValueError("Missing car sound events")
     guids.write_text("\n".join(lines)+"\n", encoding="utf-8")
-    (sfx / (E30 + ".bank")).rename(sfx / (stage.name + ".bank"))
+    bank = next((p for p in sfx.iterdir() if p.name.casefold() == model.casefold()+".bank"), None)
+    if not bank or not bank.is_file():
+        raise FileNotFoundError("Missing car sound bank")
+    bank.rename(sfx / (stage.name + ".bank"))
 
 
 def _contents(root, skin):
@@ -165,7 +197,7 @@ def _contents(root, skin):
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
         if path.is_symlink() or path.is_junction():
-            raise ValueError("Use an original E30 folder without redirected files")
+            raise ValueError("Use an original car folder without redirected files")
         if relative.parts[0] == "skins" and relative.parts[1:2] != (skin,):
             continue
         if not path.is_file() or path.name in ("map2lap_garage.json", "preview.jpg", "preview.png"):
@@ -186,14 +218,30 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
         return set()
 
     shutil.copytree(root, stage, ignore=skip)
-    if keys:
+    layers = info.get("paint")
+    if keys or layers:
         lods = physics.ini(data, "lods")
+        models = [_main(root)]
         for section in lods.sections():
-            if section.startswith("LOD_"):
-                name = lods[section]["FILE"]
-                if not name.lower().endswith(".kn5") or name.lower() == "collider.kn5":
-                    raise ValueError("Invalid E30 level of detail")
-                garageparts.append(_child(root, name), _child(stage, name), keys)
+            if not section.startswith("LOD_"):
+                continue
+            name = lods[section]["FILE"]
+            if not name.lower().endswith(".kn5") or name.lower() == "collider.kn5":
+                raise ValueError("Invalid car level of detail")
+            source = _child(root, name)
+            if source not in models:
+                models.append(source)
+        if layers:
+            garagepaintwrite.apply(root, stage, skin, models, layers)
+        if keys:
+            for source in models:
+                target = _child(stage, source.name)
+                if layers:
+                    painted = target.with_suffix(".painted.kn5")
+                    garageparts.append(target, painted, keys)
+                    painted.replace(target)
+                else:
+                    garageparts.append(source, target, keys)
     if (root / "data.acd").is_file():
         import acd
         acd.write_file(data, stage / "data.acd")
@@ -203,17 +251,18 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             _child(stage / "data", filename).write_bytes(raw)
     if read_data(stage) != data:
         raise ValueError("Physics verification failed")
-    _sound(ac, stage)
+    _sound(ac, stage, root.name)
     ui = stage / "ui/ui_car.json"
     card = json.loads(ui.read_text(encoding="utf-8-sig"), strict=False)
-    card.update(name=title, parent=E30)
+    card.update(name=title, parent=root.name)
     specs = card.get("specs", {})
     if keys and re.fullmatch(r"[0-9]+kg", specs.get("weight", "")):
         # UI weight excludes the driver. Add only the kit mass, as in the AC physics.
         weight = int(specs["weight"][:-2]) + sum(physics.PARTS[key].mass for key in keys)
         specs["weight"] = f"{weight:g}kg"
-    for field in ("topspeed", "acceleration", "pwratio"):
-        specs.pop(field, None)
+    if keys or info["final"] != "stock":
+        for field in ("topspeed", "acceleration", "pwratio"):
+            specs.pop(field, None)
     ui.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
     receipt = {"recipe": info, "contents": _contents(stage, skin)}
     (stage / "map2lap_garage.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
@@ -225,15 +274,24 @@ def install(ac, request):
         root, skin, data, info = _selection(ac, request)
         keys = [k for k in (request["front"], request["rear"]) if k != "stock"]
         # A digest keeps variant IDs short even for long skin names. A foreign directory always wins.
-        recipe = dict(source=E30, sourceHash=_contents(root, skin), skin=skin, parts=keys, final=request["final"], physics=info, version=1)
+        recipe = dict(source=root.name, sourceHash=_contents(root, skin), skin=skin, parts=keys, final=request["final"], physics=info, version=1)
+        if "paint" in request:
+            geometry = _url(root.name, "geometry", r=_stamp(_main(root)))
+            recipe["paint"] = garagepaint.validate(request["paint"], geometry)
         digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
         for file in sorted(data):
             digest.update(data[file])
         for key in keys:
             digest.update((garageparts.ASSETS / (key + ".glb")).read_bytes())
-        name = "m2l_e30_" + digest.hexdigest()[:10]
-        title = "BMW M3 E30 · " + " / ".join([*(key.upper() if key == "gt" else key.title() for key in keys),
-                                            f"{info['final']:.2f}", skin.replace("_", " ")])
+        name = ("m2l_e30_" if root.name == E30 else "m2l_paint_") + digest.hexdigest()[:10]
+        labels = [key.upper() if key == "gt" else key.title() for key in keys]
+        if info:
+            labels.append(f"{info['final']:.2f}")
+        if "paint" in recipe:
+            first = recipe["paint"][0]["coat"]
+            labels.append(first["finish"].title()+" "+first["color"])
+        car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)
+        title = str(car.get("name") or root.name) + " · " + " / ".join([*labels, skin.replace("_", " ")])
         target = _child(root.parent, name)
         marker = target / "map2lap_garage.json"
         if target.exists():
@@ -248,3 +306,25 @@ def install(ac, request):
                 _write_copy(ac, root, stage, skin, keys, data, title, recipe)
                 stage.rename(target)
         return dict(id=name, name=title)
+
+
+def delete(ac, model):
+    """Remove one intact, separately installed Garage export from ac. Leave original and foreign cars alone."""
+    if not isinstance(model, str) or not re.fullmatch(r"m2l_(?:e30|paint)_[0-9a-f]{10}", model):
+        raise InstallConflict("Only a Garage export can be deleted.")
+    with _install_lock:
+        folder = _child(Path(ac, "content/cars"), model)
+        marker = folder / "map2lap_garage.json"
+        if folder.is_symlink() or folder.is_junction() or marker.is_symlink() or not marker.is_file():
+            raise InstallConflict("Cannot verify this Garage export.")
+        receipt = json.loads(marker.read_bytes())
+        recipe = receipt.get("recipe") if isinstance(receipt, dict) else None
+        if not isinstance(recipe, dict) or recipe.get("version") != 1 or not recipe.get("source") or recipe["source"] == model:
+            raise InstallConflict("Cannot verify this Garage export.")
+        skin = recipe.get("skin")
+        if not skin or _skins(folder) != [skin] or _contents(folder, skin) != receipt.get("contents"):
+            raise InstallConflict("This car was edited outside the Garage. No files were deleted.")
+        # Move the whole car out of AC's list before cleaning up. A locked folder stays intact.
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".m2l-remove-") as tmp:
+            folder.rename(Path(tmp, model))
+        return {"deleted": True}

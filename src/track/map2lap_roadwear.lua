@@ -97,68 +97,15 @@ local function texture(mesh, slot)
   return 'track::track::' .. filename
 end
 
--- Limit the glossy pass to a dozen local sources even on long, densely built streets.
-local limit, reach = 12, 90
-local cells, wetShader, uniforms
+-- A fixed grid shared by every deck split. Each pixel looks up lights along its
+-- own reflected ray, so nearby signs never displace a distant street's lamps.
+local wetShader, uniforms, glints
 if info.wet then
-  cells, uniforms = {}, {gWidth=info.panels*info.lane}
-  local lines = {}
-  for i=1,limit do
-    lines[i] = string.format('light += glint(gLamp%d, gTint%d, pos, ray, normal, rough);', i, i)
-    uniforms['gLamp'..i] = vec4(0,0,0,0)
-    uniforms['gTint'..i] = vec3(0,0,0)
-  end
-  wetShader = io.load(io.relative('map2lap_wet.hlsl')):gsub('// LIGHTS', table.concat(lines, '\n'))
-  for _, p in ipairs(JSON.parse(io.load(io.relative('map2lap_wet.json')))) do
-    local x,z = math.floor(p[1]/reach), math.floor(p[3]/reach)
-    cells[x] = cells[x] or {}
-    cells[x][z] = cells[x][z] or {}
-    table.insert(cells[x][z], {pos=vec4(p[1],p[2],p[3],0), tint=vec3(p[4],p[5],p[6])})
-  end
-end
-
-local nearby = {}
-local function closer(a,b) return a.dist < b.dist end
-local function lights()
-  local sim = ac.getSim()
-  local camera, look = sim.cameraPosition, sim.cameraLook
-  local cx, cz = math.floor(camera.x/reach), math.floor(camera.z/reach)
-  local count = 0
-  for x=cx-1,cx+1 do
-    local col = cells[x]
-    if col then
-      for z=cz-1,cz+1 do
-        local sources = col[z]
-        if sources then
-          for _, source in ipairs(sources) do
-            local p = source.pos
-            local dx,dy,dz = p.x-camera.x, p.y-camera.y, p.z-camera.z
-            -- Prefer lamps ahead, where a low driver's eye sees their reflections.
-            source.dist = math.sqrt(dx*dx+dy*dy+dz*dz) + math.max(0, -dx*look.x-dz*look.z)
-            if source.dist < reach then
-              count = count+1
-              nearby[count] = source
-            end
-          end
-        end
-      end
-    end
-  end
-  for i=count+1,#nearby do nearby[i] = nil end
-  table.sort(nearby, closer)
-  -- Fade across two car lengths before a light falls off the list, even in a tight bend.
-  local cutoff = count > limit and nearby[limit+1].dist or reach
-  for i=1,limit do
-    local lamp = uniforms['gLamp'..i]
-    local source = nearby[i]
-    if source then
-      lamp.x,lamp.y,lamp.z = source.pos.x,source.pos.y,source.pos.z
-      lamp.w = math.min(1, (cutoff-source.dist)/10)
-      uniforms['gTint'..i] = source.tint
-    else
-      lamp.w = 0
-    end
-  end
+  local index = JSON.parse(io.load(io.relative('map2lap_glints.json')))
+  uniforms = {gWidth=info.panels*info.lane, gLightGrid=vec4(unpack(index.grid)),
+    gLightSize=vec4(unpack(index.size))}
+  wetShader = io.load(io.relative('map2lap_wet.hlsl'))
+  glints = {txGlints=io.relative('map2lap_glints.png')}
 end
 
 local passes
@@ -173,7 +120,7 @@ local function collect()
       if base then
         local lo, hi = mesh:getStaticAABB()
         result[#result + 1] = {center = (hi + lo) * 0.5, radius = (hi - lo):length() * 0.5,
-          wet = wetShader and {mesh=mesh, transform='original', async=true, shader=wetShader, values=uniforms},
+          wet = wetShader and {mesh=mesh, transform='original', async=true, shader=wetShader, textures=glints, values=uniforms},
           pass = {mesh = mesh, transform = 'original', async = true, shader = shader, defines={WET=info.wet},
             textures = {txBase = base, txWear = wear, txPaint = glyphs},
             values = {gPanels = info.panels, gColumns = info.columns, gRow = info.row, gOrigin = info.origin, gLane = info.lane,
@@ -186,7 +133,6 @@ end
 
 local function draw(mirror)
   if not passes then passes = collect() end
-  if wetShader and not mirror then lights() end
   render.setDepthMode(render.DepthMode.ReadOnlyLessEqual)
   render.setBlendMode(render.BlendMode.BlendMultiply)
   for _, p in ipairs(passes) do

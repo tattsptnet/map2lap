@@ -122,7 +122,9 @@ class SongPlaybackTest(unittest.TestCase):
             ext.mkdir()
             (ext/"map2lap_song.ogg").touch()
             city = "map2lap_neoncity"
-            names = [city + suffix for suffix in (".lua", ".hlsl")]
+            names = [city + suffix for suffix in (".lua", ".hlsl")] + ["map2lap_roadwear.lua", "map2lap_wet.hlsl"]
+            (ext/"map2lap_wet.json").write_text("[[4,8,-23,1,0.5,0.2]]")
+            (ext/"map2lap_roadwear.json").write_text('{"wet":true}')
             for name in names:
                 (ext/name).write_bytes(b"old")
             (ext/(city+".json")).write_text("{}")
@@ -133,6 +135,9 @@ class SongPlaybackTest(unittest.TestCase):
             config = (ext/"ext_config.ini").read_bytes()
             self.assertEqual(config.count(b"SCRIPT=map2lap_neoncity.lua"), 1)
             self.assertNotIn(b"SCRIPT=map2lap_neoncity.hlsl", config)
+            self.assertEqual(config.count(b"SCRIPT=map2lap_roadwear.lua"), 1)
+            self.assertTrue((ext/"map2lap_glints.png").is_file())
+            self.assertTrue((ext/"map2lap_glints.json").is_file())
 
     @unittest.skipUnless(shutil.which("luajit"), "LuaJIT needed for CSP script")
     def test_song_finish_feedback_uses_player_lap_and_session(self):

@@ -88,8 +88,52 @@ class GarageTest(unittest.TestCase):
             meshes = [m.name for m in kn5.walk_meshes(model["root"])]
             self.assertTrue(any("club" in m for m in meshes))
             self.assertTrue(any("gt" in m for m in meshes))
-        self.assertEqual(out["name"], json.loads((copy/"ui/ui_car.json").read_text())["name"])
+        self.assertEqual(out["name"], json.loads((copy/"ui/ui_car.json").read_text(encoding="utf-8"))["name"])
         self.assertEqual(out, garage.install(self.ac, self.choice))
+
+    def test_delete_owns_only_the_selected_export(self):
+        before = garage._contents(self.root, self.choice["skin"])
+        first = garage.install(self.ac, self.choice)
+        other = garage.install(self.ac, {**self.choice, "front": "race"})
+        self.assertEqual(garage.delete(self.ac, first["id"]), {"deleted": True})
+        self.assertFalse((self.root.parent/first["id"]).exists())
+        self.assertTrue((self.root.parent/other["id"]/"map2lap_garage.json").is_file())
+        self.assertEqual(before, garage._contents(self.root, self.choice["skin"]))
+        self.assertEqual(garage.install(self.ac, self.choice), first)
+
+    def test_delete_refuses_originals_foreign_folders_and_edited_copies(self):
+        fake = self.root.parent/"m2l_paint_123456789a"
+        fake.mkdir()
+        (fake/"map2lap_garage.json").write_text("{}")
+        for model in (self.root.name, fake.name, "../"+self.root.name, "", ".", "m2l_e30_0000000000"):
+            with self.subTest(model=model), self.assertRaises(ValueError):
+                garage.delete(self.ac, model)
+        self.assertTrue(self.root.is_dir())
+        self.assertTrue(fake.is_dir())
+        out = garage.install(self.ac, self.choice)
+        copy = self.root.parent/out["id"]
+        extra = copy/"skins"/"handmade"
+        extra.mkdir()
+        with self.assertRaises(garage.InstallConflict):
+            garage.delete(self.ac, out["id"])
+        extra.rmdir()
+        manual = copy/"bmw_m3_e30.kn5"
+        manual.write_bytes(b"edited")
+        with self.assertRaises(garage.InstallConflict):
+            garage.delete(self.ac, out["id"])
+        self.assertEqual(manual.read_bytes(), b"edited")
+
+    def test_delete_never_follows_a_redirected_export(self):
+        alias = self.root.parent/"m2l_e30_123456789a"
+        out = garage.install(self.ac, self.choice)
+        copy = self.root.parent/out["id"]
+        try:
+            alias.symlink_to(copy, target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks unavailable")
+        with self.assertRaises(ValueError):
+            garage.delete(self.ac, alias.name)
+        self.assertTrue((copy/"map2lap_garage.json").is_file())
 
     def test_existing_copy_with_missing_geometry_cannot_be_reported_as_ready(self):
         out = garage.install(self.ac, self.choice)

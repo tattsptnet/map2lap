@@ -7,11 +7,13 @@ import {makeTexture} from "./texture";
 import {oneByOne} from "./taskQueue";
 import {studio, contactPatch} from "./garageStudio";
 import {garageElevation} from "./garageElevation";
+import {Spray} from "./garageSpray";
+import {paintValues, type Coats, type Finish, type PaintRegion} from "./garagePaint";
 import {PartLayout, type PieceInfo, type Inspection} from "./garageLayout";
 
 interface Paint {name: string; shader: string; map: string | null; detail: string | null; repeat: number;
-  blend: boolean; cutoff: number; kit?: {metalness: number; roughness: number}}
-export interface Appearance {geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean}
+  blend: boolean; cutoff: number; baseColor?: string | null; coat?: Finish; kit?: {metalness: number; roughness: number}}
+export interface Appearance {geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
 export type Angle = "Front" | "Rear" | "Side" | "Reset";
 
 /** Same studio response on the GLB and the re-opened KN5. Keep graphite matte under the overhead strips. */
@@ -21,7 +23,7 @@ function kitFinish(material: THREE.MeshStandardMaterial, name: string) {
   return material;
 }
 
-function finish({name, shader, blend, cutoff, repeat, kit}: Paint, map: THREE.Texture | null, detail: THREE.Texture | null) {
+function finish({name, shader, blend, cutoff, repeat, kit, coat}: Paint, map: THREE.Texture | null, detail: THREE.Texture | null) {
   if (kit) return kitFinish(new THREE.MeshStandardMaterial({map, ...kit}), name);
   const paint = /paint|bodywork|carrozzeria/i.test(name);
   const glass = /glass|window|vetro|windscreen/i.test(name+shader);
@@ -32,7 +34,7 @@ function finish({name, shader, blend, cutoff, repeat, kit}: Paint, map: THREE.Te
   const common = {map, envMapIntensity: cabin ? .15 : 1, color: map ? tint : 0x929e9d,
     transparent: blend, depthWrite: !blend, alphaTest: cutoff,
     roughness: glass ? .09 : metal ? .28 : rubber ? .85 : .49, metalness: metal ? .61 : .04};
-  const material = paint ? new THREE.MeshPhysicalMaterial({...common, roughness: .28, metalness: .24,
+  const material = coat ? new THREE.MeshPhysicalMaterial({...common, color: 0xffffff, ...paintValues(coat)}) : paint ? new THREE.MeshPhysicalMaterial({...common, roughness: .28, metalness: .24,
     clearcoat: 1, clearcoatRoughness: .085}) : new THREE.MeshStandardMaterial(common);
   if (map && detail) {
     // AC's main diffuse stores ambient occlusion and decals. Black alpha exposes the
@@ -72,7 +74,8 @@ function disposeTree(group: THREE.Object3D) {
 
 /** A single car and skin. Part swaps keep the camera, textures and model alive. */
 export function garageView(canvas: HTMLCanvasElement, url: string, report: (message: string) => void,
-                           profile: (pieces: PieceInfo[]) => void, pick: (id?: number) => void) {
+                           profile: (pieces: PieceInfo[]) => void, pick: (id?: number) => void,
+                           reportZones: (regions: PaintRegion[]) => void) {
   const abort = new AbortController(), signal = abort.signal;
   const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -93,7 +96,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   scene.add(car);
   let frame = 0, ready = false, autoFit = true, angle: Angle = "Reset";
   const layout = new PartLayout(), stock = new THREE.Group(), target = new THREE.Vector3();
-  car.add(stock, layout.group);
+  const spray = new Spray();
+  let palette: Coats = {}, pickZone: ((id?: number) => void) | null = null;
+  let finishes: Paint[] = [];
+  car.add(stock, layout.group, spray.group);
   let inspection: Inspection | null = null, patch: THREE.Mesh | undefined;
   let length = 4.5, focusSize = 0;
   const render = () => {
@@ -135,16 +141,20 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   });
   let start: THREE.Vector2 | undefined;
   canvas.addEventListener("pointerdown", event => {
-    start = inspection && event.button === 0 && event.isPrimary ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
+    start = (inspection || pickZone) && event.button === 0 && event.isPrimary ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
   }, {signal});
   canvas.addEventListener("pointerup", event => {
-    if (!start || !inspection || !ready || !event.isPrimary) return;
+    if (!start || (!inspection && !pickZone) || !ready || !event.isPrimary) return;
     const point = new THREE.Vector2(event.clientX, event.clientY);
     if (point.distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
     const box = canvas.getBoundingClientRect();
     point.set((point.x-box.left)*2/box.width-1, 1-(point.y-box.top)*2/box.height);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(point, camera);
+    if (pickZone) {
+      pickZone(spray.pick(ray, stock));
+      return;
+    }
     layout.group.updateWorldMatrix(true, true);
     pick(layout.pick(ray));
   }, {signal});
@@ -158,7 +168,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     diagram = elevationCanvas;
     inspection = next;
     if (!patch) return;
-    stock.visible = !next;
+    stock.visible = spray.group.visible = !next;
     layout.group.visible = !!next;
     patch.visible = !next?.solo;
     if (next) layout.apply(next);
@@ -245,8 +255,9 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     signal.throwIfAborted();
     releaseStudio = studio(renderer, scene);
     const placeholder = new THREE.MeshStandardMaterial();
-    for (const {geometry, material, pieces} of model) {
+    for (const {geometry, material, pieces, paint} of model) {
       const mesh = new THREE.Mesh(geometry, placeholder);
+      spray.add(mesh, material, layout.profile.length, paint);
       layout.add(mesh, pieces ?? [[geometry.index!.count, "body", "other"]], material);
       if (!surfaces.has(material)) surfaces.set(material, []);
       surfaces.get(material)!.push(mesh);
@@ -258,6 +269,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     patch = contactPatch(box);
     scene.add(patch);
     profile(layout.profile);
+    reportZones(spray.regions);
     target.set((box.max.x+box.min.x)/2, .39*(box.max.y-box.min.y), (box.max.z+box.min.z)/2);
     inspect(inspection, diagram, true);
     resize();
@@ -294,6 +306,8 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         images.delete(name);
         void pending.then(releaseTexture);
       }
+      finishes = info.materials;
+      spray.apply(palette, finishes);
       ready = true;
       painting = false;
       if (inspection) layout.apply(inspection);
@@ -303,7 +317,13 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       if (!signal.aborted) { failure = "Could not load this car in 3D. Select another model."; status(); }
     }
   }
-  return {select, paint, position, inspect, dispose() {
+  function respray(coats: Coats, selectZone: ((id?: number) => void) | null) {
+    pickZone = selectZone;
+    palette = coats;
+    if (ready) spray.apply(coats, finishes);
+    render();
+  }
+  return {select, paint, position, inspect, respray, dispose() {
     abort.abort();
     cancelAnimationFrame(frame);
     observer.disconnect();
@@ -311,6 +331,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     releaseStudio?.();
     elevation?.dispose();
     layout.dispose();
+    spray.dispose();
     for (const pending of images.values()) void pending.then(releaseTexture);
     stock.traverse(child => { if (child instanceof THREE.Mesh) child.material.map = null; });
     disposeTree(car);

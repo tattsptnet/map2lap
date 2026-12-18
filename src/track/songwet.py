@@ -1,8 +1,10 @@
 """Light sources for wet music roads, in the same world coordinates as the rendered meshes."""
+from io import BytesIO
 import json
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from track import songstructures
 
@@ -89,5 +91,56 @@ def write_lights(extension, lights):
     """Export world positions and tints to the wet deck's local reflection pass."""
     values = [np.round([*pos, *colour], 3).tolist() for pos,colour in lights]
     (extension/"map2lap_wet.json").write_text(json.dumps(values, separators=(",", ":"), allow_nan=False))
+    for name, data in glints(values).items():
+        (extension/name).write_bytes(data)
     shader = Path(__file__).with_name("map2lap_wet.hlsl")
     (extension/shader.name).write_bytes(shader.read_bytes())
+
+
+def _overlap(xz, step, reach):
+    """Grid cells touched by each lamp's circular footprint, including across a cell seam. Pure."""
+    radius = int(np.ceil(reach/step))
+    offsets = np.mgrid[-radius:radius+1, -radius:radius+1].reshape(2, -1).T
+    cells = np.floor(xz/step).astype(int)[:, None]+offsets
+    # Distance to the closest point of the square. A lamp leaves a list only beyond its zero weight.
+    delta = np.maximum(0., np.abs(xz[:, None]-(cells+.5)*step)-step/2)
+    index, neighbour = np.nonzero(np.sum(delta**2, axis=2) <= reach**2)
+    return index, cells[index, neighbour]
+
+
+def glints(values):
+    """Pack world-space lights into an RGB8 table for map2lap_wet.hlsl. Pure."""
+    lights = np.asarray(values, dtype=float).reshape(-1, 6)
+    xz = lights[:, (0, 2)]
+    # A lamp at 25 m has half the glint's peak intensity. Query about that far along
+    # the reflected ray, with room for both pavements, bends and the fade to zero.
+    reach = 38
+    # About one lamp spacing per bin. Coarsen on very long tracks to bound the empty grid.
+    step = max(24, int(np.ceil(np.ptp(xz, axis=0).max()/2048))) if len(lights) else 24
+    ids, cells = _overlap(xz, step, reach)
+    start = cells.min(axis=0) if len(cells) else np.zeros(2, dtype=int)
+    width, height = np.ptp(cells, axis=0)+1 if len(cells) else (1, 1)
+    keys = (cells-start) @ [1, width]
+    order = np.argsort(keys, kind="stable")
+    # Two consecutive offsets delimit a cell's list. Every entry is three texels:
+    # low and high XYZ bytes relative to this cell, then the linear RGB tint.
+    count = np.bincount(keys, minlength=width*height)
+    offsets = len(count)+1+3*np.r_[0, count.cumsum()]
+    if offsets[-1] >= 1 << 24:
+        raise ValueError("Wet road light table exceeds RGB24 addressing")
+    table = np.zeros(((int(offsets[-1])+2047)//2048, 2048, 3), dtype=np.uint8)
+    pixels = table.reshape(-1, 3)
+    pixels[:len(offsets)] = offsets[:, None] >> [0, 8, 16]
+    entries = pixels[len(offsets):offsets[-1]].reshape(-1, 3, 3)
+    low = float(lights[:, 1].min()) if len(lights) else 0.
+    span = max(1., float(np.ptp(lights[:, 1]))) if len(lights) else 1.
+    local = lights[ids[order], :3].copy()
+    local[:, (0, 2)] -= cells[order]*step-reach
+    local[:, 1] -= low
+    xyz = np.rint(local/[step+2*reach, span, step+2*reach]*65535).astype(np.uint16)
+    entries[:, 0], entries[:, 1] = xyz, xyz >> 8
+    entries[:, 2] = np.rint(np.clip(lights[ids[order], 3:], 0., 1.)*255)
+    spec = dict(grid=[*map(int, start*step), int(width), int(height)], size=[step, reach, low, span])
+    png = BytesIO()
+    Image.fromarray(table).save(png, "PNG")
+    return {"map2lap_glints.json": json.dumps(spec).encode(), "map2lap_glints.png": png.getvalue()}

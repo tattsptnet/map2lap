@@ -719,7 +719,10 @@ local function mount(piece,index,t)
     end
     light.direction=vec3(0,-1,0)
     light.color=name=='bore' and rgb(1.9,2.9,4) or piece.plan.colour
-    light.range,light.spot,light.fadeAt,light.fadeSmooth=26,145,145,55
+    light.range,light.spot=26,145
+    -- Match the 300–400 m fade of City road reflections on an installed track.
+    if world=='city' then light.fadeAt,light.fadeSmooth=400,100
+    else light.fadeAt,light.fadeSmooth=145,55 end
     light.shadows=false
   end
   if name=='bay' and world=='ice' then

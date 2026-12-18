@@ -74,7 +74,7 @@ def _header(path, revision):
         return images, kn5._materials(r)
 
 
-def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom=False, path=()):
+def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom=False, path=(), mesh_nodes=None):
     """Collect exterior meshes by material and moving assembly in preview coordinates."""
     name = node.name.upper()
     # KN5 can start with the blurred rim active. The spectator animates the sharp rim itself.
@@ -100,8 +100,11 @@ def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom
             indices = indices[:, ::-1]
         groups.setdefault((corner, upright, node.material), []).append(
             (np.column_stack((pos, normal, node.vertices["uv"])), indices, path + (name,)))
+        if mesh_nodes is not None:
+            mesh_nodes.setdefault((corner, upright, node.material), []).append(node)
     for child in node.children:
-        _parts(child, parent, groups, pivots, corner, upright, showroom=showroom, path=path + (name,) if showroom else ())
+        _parts(child, parent, groups, pivots, corner, upright, showroom=showroom,
+               path=path + (name,) if showroom else (), mesh_nodes=mesh_nodes)
 
 
 @functools.lru_cache(maxsize=24)
@@ -118,8 +121,9 @@ def geometry(path, *, showroom, hints=True):
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies
+        from app import garageassemblies, garagepaint
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
+        paint = garagepaint.regions(groups, layout, model["materials"])
     ground = 0. if showroom else min(v[:, 1].min() for group in groups.values() for v, _, _ in group)
     wheels = {}
     for corner, pivot in pivots.items():
@@ -141,6 +145,8 @@ def geometry(path, *, showroom, hints=True):
         part = dict(material=material, vertices=len(vertices), indices=indices.size)
         if showroom:
             part["pieces"] = pieces
+            if zones := paint.get((corner, upright, material)):
+                part["paint"] = zones
         if corner in wheels and (not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
         description.append(part)

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from app import libraryfolders, mytracks, official  # noqa: E402
-from app.musictrack import STEADY_LIGHT  # noqa: E402
+from app.musictrack import STEADY_LIGHT, street_visuals  # noqa: E402
 
 REPO = "zabooz/map2lap-tracks"
 PART_BYTES = 2_000_000_000   # (GitHub refuses release assets of 2 GiB = 2,147,483,648 bytes or more)
@@ -110,7 +110,11 @@ def _steady_light(ext):
     config, orbit, sky = ext / "ext_config.ini", ext / "map2lap_orbit.json", ext / "map2lap_moon.lua"
     block = f"[SCRIPT_...]\nSCRIPT={STEADY_LIGHT}\n\n".encode()
     config.write_bytes(block + SONG_SCRIPT.sub(b"", config.read_bytes()))
-    for path in (ext / STEADY_LIGHT, *([sky] if sky.is_file() else [])):
+    changed = {}
+    streets = street_visuals(ext, changed)
+    for path, data in changed.items():
+        path.write_bytes(data)
+    for path in (ext / STEADY_LIGHT, *([sky] if sky.is_file() else []), *(ext/name for name in streets)):
         shutil.copyfile(ROOT / "src" / "track" / path.name, path)
     if orbit.is_file():
         data = json.loads(orbit.read_text(encoding="utf-8"))

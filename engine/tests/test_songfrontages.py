@@ -82,6 +82,27 @@ class CityStreetsTest(unittest.TestCase):
             self.assertIn("nocol_soi_crossing", overhead)
             self.assertTrue(overhead & {"nocol_soi_market", "nocol_soi_express"})
             self.assertTrue(all(n.startswith("nocol_") for n in names))
+            skyline = kn5.read(ext/"map2lap_skyline.kn5")
+            far = {m.name: m for m in kn5.walk_meshes(skyline["root"])}
+            groups = data["skyline"]
+            ids = [i for g in groups for i in g["blocks"]]
+            self.assertEqual(sorted(ids), list(range(1, len(data["blocks"])+1)))
+            self.assertLess(len(far), len(data["blocks"])/4)
+            self.assertTrue(far)
+            for group in groups:
+                if "mesh" not in group:
+                    self.assertTrue(all(data["blocks"][i-1].get("overhead") for i in group["blocks"]))
+                    continue
+                mesh = far[group["mesh"]]
+                self.assertTrue(mesh.name.startswith("nocol_"))
+                self.assertLessEqual(len(mesh.vertices), 65535)
+                self.assertLess(int(mesh.indices.max()), len(mesh.vertices))
+                distance = np.linalg.norm(mesh.vertices["pos"]-group["pos"], axis=1)
+                self.assertLessEqual(distance.max(), group["radius"]+.01)
+            towers = [b for b in data["blocks"] if "radius" in b]
+            if towers:
+                self.assertTrue(all(1 <= b["paint"] <= 6 for b in towers))
+                self.assertTrue(all(a["paint"] != b["paint"] for a,b in zip(towers,towers[1:])))
             for block in data["blocks"]:
                 nearest = np.argmin(np.linalg.norm(road[:, 1]-block["pos"], axis=1))
                 self.assertGreater(abs(pit.offset(pit.deck.distance[nearest])), pit.access_end)

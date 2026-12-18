@@ -51,7 +51,7 @@ class SongCityModulesTest(unittest.TestCase):
 
 
     @unittest.skipUnless(shutil.which("luajit"), "Requires LuaJIT to exercise CSP draw calls")
-    def test_module_transform_build_range_and_song_time(self):
+    def test_full_size_at_every_distance_including_mirrors_and_song_changes(self):
         host = r"""
 ac={}
 script={}
@@ -90,37 +90,26 @@ ac.findNodes=function()return {loadKN5=function(_,filename)
 end} end
 local noop=function()end
 render={setDepthMode=noop,setCullMode=noop,setBlendMode=noop,DepthMode={Normal=1},CullMode={None=1},
-  BlendMode={Opaque=1},mesh=function(d)
+  BlendMode={Opaque=1},isVisible=function()return true end,mesh=function(d)
     assert(d.textures.txCityMask==(source.highway and 'map2lap_shops.dds' or 'map2lap_neoncity_mask.png'))
     local m=d.transform
     assert(m.side.x*m.look.z>0 and m.up.y>0,'both streetsides must preserve upright text orientation')
-    calls[m.position.z]={build=d.values.gBuild,height=m.up.y,base=m.position.y,grade=m.side.y,
-      beat=d.values.gBeat,energy=d.values.gEnergy,wall=d.values.gFacade,windows=d.values.gWindow,sign=d.values.gNeon}
+    calls[m.position.z]={height=m.up.y,base=m.position.y,grade=m.side.y,
+      beat=d.values.gBeat,energy=d.values.gEnergy,paint=d.values.gPalette}
   end}
 dofile(arg[1]);script.draw3D()
-assert(loads==1 and lookups==1 and not calls[1000] and calls[-12].build==1)
+assert(loads==1 and lookups==1 and calls[1000] and calls[-12].height==1)
 assert(calls[85].beat==1 and math.abs(calls[85].energy-.35)<.00001)
 local function ahead(distance)
   cam.cameraPosition.z=85-distance
   calls={};script.draw3D()
   return calls[85]
 end
-assert(not ahead(320),'still invisible at the far lead-in')
-local entering=ahead(319)
-assert(entering and entering.height<.001,'begin at the curb without a full-height facade')
-local half=ahead(240)
-assert(math.abs(half.height-.5)<.00001 and half.base==0 and math.abs(half.grade+.04)<.00001,
-  'roof lifts along world Y, preserving the sloping curb')
-local prev=0
-for d=319,160,-1 do
+for _,d in ipairs({1200, 660, 320, 319, 240, 160, 20, -44, -66, -87, -300}) do
   local h=ahead(d)
-  assert(h.height>=prev and h.height==h.build,'geometry and stroke phases must travel together')
-  prev=h.height
+  assert(h and h.height==1 and h.base==0 and math.abs(h.grade+.04)<.00001,
+    'every visible building is complete at the sloping curb')
 end
-assert(ahead(160).height==1 and ahead(159).build==1 and ahead(20).height==1,
-  'all details are already complete at the old 160 m visibility boundary')
-assert(ahead(-44).height==1 and math.abs(ahead(-66).height-.5)<.00001)
-assert(ahead(-87).height<.002 and not ahead(-88),'retract continuously before culling behind')
 cam.cameraPosition.z=0;clock.active=false;calls={};script.draw3D()
 assert(calls[85].beat==0 and calls[85].energy==0)
 clock.active=true;clock.position=4.5;calls={};script.draw3D()
@@ -150,59 +139,42 @@ mirror()
 assert(calls[-12] and not calls[85] and not calls[1000])
 assert(math.abs(calls[-12].beat-.7)<.00001 and math.abs(calls[-12].energy-.2)<.00001)
 cam.cameraPosition.z=100
-calls={};mirror();assert(not calls[-12],'limit mirror range')
+calls={};mirror();assert(calls[-12].height==1,'no separate growth threshold in mirrors')
 
--- A moving car can see into the second grid cell ahead. Check both rows at the boundary.
-function render.isVisible() return true end
-source.blocks={}
-for z=660,672 do
-  table.insert(source.blocks,{pos={0,0,z},forward={1,0,0},outward={0,0,1},
-    variant='shop',radius=z~=661 and 96 or nil})
+-- Distant meshes cover a whole cell. The near view replaces them in one pass, never drawing both.
+local far=0
+local detailed=render.mesh
+function render.mesh(d)
+  if d.transform=='original' then
+    assert(d.values.gPalette==0 and d.values.gBeat>.69)
+    far=far+1
+  else detailed(d) end
 end
+function render.isVisible() return true end
+source.blocks={{pos={0,0,660},forward={1,0,0},outward={0,0,1},variant='shop',overhead=true},
+  {pos={0,0,661},forward={1,0,0},outward={0,0,1},variant='shop',radius=96,paint=4}}
+source.skyline={{pos={0,0,660},radius=97,blocks={1,2},mesh='far'}}
+ac.findNodes=function()return {loadKN5=function(_,filename)
+  return {setVisible=function(_,visible) assert(not visible) end,findMeshes=function(_,name)
+    assert((filename=='map2lap_skyline.kn5' and name=='far') or (filename=='map2lap_neoncity.kn5' and name=='shop'))
+    return {size=function()return 1 end} end}
+end} end
 dofile(arg[1])
 local function frame(z)
   cam.cameraPosition.z=z
-  calls={};script.draw3D()
+  calls={};far=0;script.draw3D()
 end
-frame(290);assert(not calls[660])
-frame(292)
-assert(calls[660] and calls[661] and not calls[662],'both rows start rising 50 m earlier at 180 km/h')
-assert(calls[660].height<.001 and calls[661].height<calls[660].height)
-frame(395);assert(math.abs(calls[660].height-.5)<.00001)
-car.speedKmh=90
-frame(316);assert(calls[660] and not calls[661],'25 m extra at 90 km/h')
-car.speedKmh=0
-frame(340);assert(not calls[660])
-frame(500);assert(calls[660].height==1)
-assert(calls[661].wall.x==0,'shops keep their authored colours')
-local function colour(v) return v.x..','..v.y..','..v.z end
-local first,seen={},{}
-local previous
-for z=660,672 do
-  if z~=661 then
-    local tower=calls[z]
-    local wall=colour(tower.wall)
-    assert(wall~=previous and tower.wall.x>0,'neighbouring towers must differ')
-    seen[wall]=true
-    first[z]=wall..colour(tower.windows)..colour(tower.sign)
-    previous=wall
-  end
+frame(-1500);assert(far==1 and not next(calls),'initial frame includes the distant skyline')
+for _,speed in ipairs({0,90,180,360}) do
+  car.speedKmh=speed
+  frame(292)
+  assert(far==0 and calls[660].height==1 and calls[660].base==0,'spans stay at their real clearance')
+  assert(calls[661].height==1 and calls[661].paint==4 and calls[660].paint==0)
 end
-local count=0
-for _ in pairs(seen) do count=count+1 end
-assert(count>=4,'repeated copies of one mesh need more than two colourways')
-car.speedKmh=180
-dofile(arg[1]);frame(530)
-for z,palette in pairs(first) do
-  local tower=calls[z]
-  assert(palette==colour(tower.wall)..colour(tower.windows)..colour(tower.sign),'stable across restarts')
-end
-frame(748);assert(not calls[660] and calls[661],'no extra lead behind the camera')
-source.blocks[1].overhead=true
-dofile(arg[1]);frame(395)
-assert(math.abs(calls[660].base-3)<.00001,'hanging spans rise from six metres above the road')
-assert(calls[660].height==.5 and calls[661].base==0)
-frame(530);assert(calls[660].base==0 and calls[660].height==1)
+frame(850);assert(calls[660].height==1 and calls[661].height==1,'no sinking behind the driver')
+frame(3000);assert(far==1 and not next(calls),'camera jumps need no streaming warm-up')
+function render.isVisible() return false end
+frame(292);assert(far==0 and not next(calls),'skip groups outside the active frustum')
 """
         result = subprocess.run(["luajit", "-", str(ROOT / "src/track/map2lap_neoncity.lua")],
                                 text=True, input=host, capture_output=True)

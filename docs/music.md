@@ -20,7 +20,7 @@ effects. The audio helpers are in [rust.md](rust.md#csp-music-helper).
 | Worlds (terrain per design) | `track/songmars.py` (`planet`, `LANDSCAPES`, kerbs), `songice`, `songlava`, `songjungle`, `songocean`, `songalien`, `songpolar`, `songlandscape`, `songcanopy`, `songaquarium`, `songground` |
 | Ocean | `songocean.py` (reef, schools, passages), `songaquarium.py` (tube, backdrop and sand), `map2lap_swim.lua`, `map2lap_ocean.lua` and `map2lap_ocean.hlsl` |
 | Desert | `track/songdesert.py` (dunes, salt pans, verge, pump pivots and modular oil works), `map2lap_desert.lua` (pump drive, wind and flares) |
-| City | `track/songfrontages.py`, `songcity.py`, `songoverhead.py`, `songunderpass.py`, `map2lap_neoncity.lua`, `map2lap_shops.hlsl` |
+| City | `track/songfrontages.py`, `songcity.py`, `songskyline.py`, `songoverhead.py`, `songunderpass.py`, `map2lap_neoncity.lua`, `map2lap_shops.hlsl` |
 | Tunnels, portals, fans | `track/songstructures.py` (`tunnel_layout`, `_vault`), `songportal.py`, `songglacier.py`, `songlavatube.py` |
 | Installed Route barriers | `track/songbarriers.py` (models and placements), `map2lap_barriers.lua` (CSP rendering) |
 | Installed Route runoff props | `track/songrunoff.py` (placements), `songlandscape.write_library` (shared with barriers), `map2lap_runoff.lua` (streaming and impacts) |
@@ -49,6 +49,12 @@ effects. The audio helpers are in [rust.md](rust.md#csp-music-helper).
   Keep the radius and clearance checks for every setting. At 100% use the original plan and omit the field
   from the export so identical rebuilds keep their AC folder.
 - Only Route and Circuit can be generated. Installed Highway loops still have lap timing and playback in My tracks.
+- City buildings start at full height. `songskyline.py` combines distant walls, roofs and luminous panels
+  into one mesh per block of streets. Close and distant views use the same positions and colours.
+  The renderer switches a whole block only when every building is more than 500 m away.
+- Wet roads look up nearby lamps at the reflected point on the road. `songwet.py` packs positions and
+  colours into a texture. The shader fades reflections between 300 and 400 m. Play and official
+  packaging generate missing lookup and skyline files for earlier builds.
 - Playback Off applies to installed songs. It skips the soundtrack player and restores full game volume for the
   session. The saved balance is independent of playback mode and also drives Radio.
 - Song playback and Radio start at 21:00 unless the driver selects another hour. The lunar date sets

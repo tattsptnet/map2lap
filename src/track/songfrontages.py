@@ -1,7 +1,6 @@
 """Bangkok shopfronts and apartment blocks outside the concrete walls of the City design."""
 from functools import lru_cache
 import io
-import json
 from pathlib import Path
 import random
 import tempfile
@@ -9,7 +8,7 @@ import tempfile
 import numpy as np
 from PIL import Image
 
-from track import kn5, songcity, songoverhead, songstructures, songwet, textures
+from track import kn5, songcity, songoverhead, songskyline, songstructures, songwet, textures
 
 
 LIBRARIES = ("shophouses", "tenements", "towers", "overhead")
@@ -166,9 +165,9 @@ def write(extension, song, left, right, pit, analysis, scenery):
     songwet.write(extension, scenery, blocks, signs)
     # The installed City shader uses this flag to distinguish shopfronts from the neon skyline.
     layout = dict(highway=True, blocks=blocks)
-    (extension/"map2lap_neoncity.json").write_text(json.dumps(layout, separators=(",", ":"), allow_nan=False),
-                                                   encoding="utf-8")
     (extension/"map2lap_neoncity.kn5").write_bytes(library)
+    for name, data in songskyline.prepare(extension, layout).items():
+        (extension/name).write_bytes(data)
     (extension/"map2lap_shops.dds").write_bytes(atlas)
     shader = Path(__file__).with_name("map2lap_shops.hlsl")
     (extension/shader.name).write_bytes(shader.read_bytes())

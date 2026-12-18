@@ -1,8 +1,12 @@
 .panel { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 12px; }
 .scroll { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
 .heading { display: flex; align-items: center; justify-content: space-between; }
-.heading h2 { font-size: 23px; letter-spacing: -.04em; margin: 0; line-height: 1.2; }
+.car { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.car button[aria-selected=true] { color: var(--accent); }
+.car small { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
 .mode { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--line); }
+.panel .mode { grid-template-columns: auto auto auto; }
+.panel .mode button { padding-inline: 5px; font-size: 14px; }
 .mode button { color: var(--muted); font-weight: 600; border: 0; border-bottom: 2px solid transparent;
                background: none; padding: 4px 8px 10px; }
 .mode button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
@@ -102,3 +106,14 @@
   .scroll { overflow-y: visible; }
   .panel { gap: 20px; }
 }
+.delete { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--error); background: transparent; font-weight: 600; }
+.delete:enabled:hover { border-color: var(--error); }
+.dialog { width: min(440px, calc(100vw - 32px)); padding: 20px 24px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.dialog::backdrop { background: rgba(7, 12, 18, .62); backdrop-filter: blur(3px); }
+.dialog h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+.dialog p { font-size: 14px; line-height: 1.5; }
+.dialog small { color: var(--muted); }
+.footer { display: flex; justify-content: end; gap: 8px; margin-top: 20px; }
+.footer button { min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.footer .delete { border-color: var(--error); }

@@ -97,8 +97,8 @@ A notice in the page’s top-centre stack, including Editor progress/errors (`co
 build status own their errors separately.
 
 **[Garage](docs/garage.md)**:
-The 3D showroom for installed AC cars, with an exploded view of the original assemblies.
-A build combines a skin, fitted parts and gearing in a separate local E30 variant.
+The 3D showroom for installed AC cars, with an exploded view and paint controls for individual surfaces.
+A build exports a separate local car with a selected skin, custom paint and, on the BMW M3 E30, optional parts and gearing.
 
 **Multiplayer session card**:
 The control at the top left of every workspace for Map2Lap qualifying, the queue countdown, race entry and lobby membership.
