@@ -96,6 +96,10 @@ What an Editor tool hook hands the tool host: its clicks, wheel, keys, Shift mod
 A notice in the page’s top-centre stack, including Editor progress/errors (`components/toastStore.ts`). Dialogs and
 build status own their errors separately.
 
+**[Garage](docs/garage.md)**:
+The 3D showroom for installed AC cars, with an exploded view of the original assemblies.
+A build combines a skin, fitted parts and gearing in a separate local E30 variant.
+
 **Multiplayer session card**:
 The control at the top left of every workspace for Map2Lap qualifying, the queue countdown, race entry and lobby membership.
 It shows lobby occupancy and readiness, expands to list the drivers, and opens automatically when the Map2Lap grid closes.

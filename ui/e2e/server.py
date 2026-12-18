@@ -809,13 +809,13 @@ def stand_ins():
     mapcache.usage = lambda: (5000000, 3)
     mapcache.clear = lambda: (calls.append(["map data cleared"]), 5000000)[1]
     real_play = server.play
-    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50, music_shuffle=False, music_off=False, music_live=None):
+    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, skin=None, music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50, music_shuffle=False, music_off=False, music_live=None):
         if stock_layout is not None or Path(AC, "content/tracks", name, server.musictrack.MARKER).is_file():
             race = Path(server.race_ini())
             if not race.exists():
                 race.parent.mkdir(exist_ok=True)
                 race.write_text("[RACE]\nMODEL=car_a\n")
-            return real_play(name, clock, weather_options, car, session=session, laps=laps, ai=ai, grip=grip, stock_layout=stock_layout,
+            return real_play(name, clock, weather_options, car, session=session, laps=laps, ai=ai, grip=grip, stock_layout=stock_layout, skin=skin,
                              music_no_damage=music_no_damage, music_no_fuel=music_no_fuel, music_traffic=music_traffic, music_oncoming=music_oncoming, music_density=music_density, music_speed=music_speed, music_balance=music_balance, music_shuffle=music_shuffle, music_off=music_off)
         calls.append(["play", name] if laps is None else ["play", name, laps])
         if record:
@@ -955,6 +955,13 @@ class Handler(server.Handler):
         body = self._body()
         if self.path == "/__test/reset":
             fill()
+        elif self.path == "/__test/garage":
+            sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
+            from garage_fixture import make_e30
+            make_e30(AC)
+        elif self.path == "/__test/garage-edit":
+            copy = next(Path(AC, "content/cars").glob("m2l_e30_*"))
+            (copy / "data/car.ini").write_bytes(b"edited")
         elif self.path == "/__test/feedback-news":
             ticket = next(report for report in reports if report["id"] == body["id"])
             if "status" in body:

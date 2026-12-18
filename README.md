@@ -58,6 +58,9 @@ These features describe the current source tree. For a downloaded build, see its
   broadcast while you drive, so it needs a connection.
 - **A complete world:** terrain, roads, bridges, tunnels, buildings, street furniture, guardrails, pylons, rivers and
   lakes, trees, rocks, fields – plus distant terrain up to 40 km.
+- **[Garage](docs/garage.md).** Inspect installed cars and liveries in 3D, pull assemblies apart and check individual
+  pieces. On the original BMW M3 E30, compare two splitters, two rear wings and two final drive ratios with stock.
+  Export a separate local car and try it on a built track.
 - **Driving sessions.** Play offers Practice on all tracks. On a Route with start and finish gates, Hotlap times a flying
   start and Race runs once from A to B. On a Circuit, Race lets you choose the lap count. Track details show your best
   stage time or lap. Race offers AI opponents up to the available grid capacity.
@@ -158,6 +161,8 @@ Chrome setup and test commands are in [ui/AGENTS.md](ui/AGENTS.md).
 | Parked car models | ProbablyNotG, Ultimate Low-Poly Car Packs ([credits](assets/parked-cars/LICENSE.txt)) | CC BY 4.0 |
 
 Tracks you build contain this data; the attribution is written into each track's description.
+
+The Garage uses [acd.py](https://github.com/philippkosarev/acd.py) (GPL-2.0) to read and write local vehicle data archives.
 
 ## License
 

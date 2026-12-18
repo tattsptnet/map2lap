@@ -45,7 +45,7 @@ from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapca
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 from track import songpresets  # noqa: E402
-from app import musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
+from app import garage, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
 from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -1319,7 +1319,7 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
     return 200, {"ok": True}
 
 
-def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None,
+def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, skin=None,
          music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50,
          music_shuffle=False, music_off=False, music_live=None):
     """Drive the track in AC (My tracks and the Editor, "Play"): race.ini the way Content Manager writes it, with the last
@@ -1353,6 +1353,8 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     except ValueError as error:
         return 400, {"error": str(error)}
     ac = settings.ac_path()
+    if skin is not None and (not car or not isinstance(skin, str) or skin not in _car_skins(ac, car)):
+        return 400, {"error": "That skin is not installed for the selected car"}
     if music_live is not None:
         if (not isinstance(music_live, dict) or ("station" not in music_live and music_live.get("kind") != "route")
                 or session not in (None, "practice") or laps is not None or record or stock_layout is not None
@@ -1434,8 +1436,8 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     _previous_best(ac, race_file, ini)
     player = next((section for section in ini.sections() if section.upper() == "CAR_0"), "CAR_0")
     model = play_car()[0] if car is None else (last_car() if car == "" else car)
-    if model and model != ini.get("RACE", "MODEL"):        # (the car set, its first skin)
-        skin = next(iter(_car_skins(ac, model)), "")
+    if model and (model != ini.get("RACE", "MODEL") or skin is not None):
+        skin = skin or next(iter(_car_skins(ac, model)), "")
         for k, v in (("MODEL", model), ("MODEL_CONFIG", ""), ("SKIN", skin)):
             ini.set("RACE", k, v)
         if ini.has_section(player):
@@ -1991,6 +1993,14 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             pass                            # the page closed the stream (left the Multiplayer workspace)
 
     def do_GET(self):
+        if self.path.startswith(garage.PREFIX):
+            if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+                return self._send(403, {"error": "Open Garage in Map2Lap"})
+            try:
+                body, mime = garage.serve(settings.ac_path(), self.path)
+                return self._send(200, body, mime, headers={"Cache-Control": "private, no-cache"})
+            except (OSError, ValueError, KeyError, TypeError, struct.error, configparser.Error, AssertionError):
+                return self._send(404, {"error": "Car unavailable. Check the original model and its skins."})
         if window := re.fullmatch(r"/api/house-windows/([a-z_]+)/([a-z]+)\.glb", self.path):
             from app import housewindows
             try:
@@ -2219,6 +2229,24 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
+        if self.path in ("/api/garage/preview", "/api/garage/export"):
+            if not self._own_page():
+                return self._send(403, {"error": "Open Garage in Map2Lap"})
+            try:
+                body = self._body()
+                if self.path.endswith("/preview"):
+                    return self._send(200, garage.preview(settings.ac_path(), body))
+                with play_lock:
+                    if system.running("acs.exe"):
+                        return self._send(409, {"error": "Close Assetto Corsa before exporting"})
+                    return self._send(200, garage.install(settings.ac_path(), body))
+            except garage.InstallConflict as error:
+                return self._send(409, {"error": str(error)})
+            except ImportError:
+                return self._send(400, {"error": "The AC archive reader is missing. Install the dependencies in requirements.txt."})
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, EOFError,
+                    struct.error, configparser.Error, AssertionError):
+                return self._send(400, {"error": "Check the original E30, its physics and sound files, and write access to the cars folder."})
         if urlsplit(self.path).path == "/api/music/upload":
             return self._music_upload()
         if self.path == "/api/music/build":
@@ -2553,7 +2581,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                      music_oncoming=body.get("music_oncoming", False),
                                      music_density=body.get("music_density", "light"), music_speed=body.get("music_speed", "default"),
                                      music_balance=body.get("music_balance", 50), music_shuffle=body.get("music_shuffle", False),
-                                     music_off=body.get("music_off", False), music_live=body.get("music_live")))
+                                     music_off=body.get("music_off", False), music_live=body.get("music_live"),
+                                     **({"skin": body["skin"]} if "skin" in body else {})))
             elif self.path == "/api/official/install":
                 self._send(*official_install(str(body.get("id") or "")))
             elif self.path == "/api/delete":

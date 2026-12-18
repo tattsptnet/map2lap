@@ -74,12 +74,13 @@ def _header(path, revision):
         return images, kn5._materials(r)
 
 
-def _parts(node, parent, groups, pivots, corner=None, upright=False):
+def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom=False, path=()):
     """Collect exterior meshes by material and moving assembly in preview coordinates."""
     name = node.name.upper()
     # KN5 can start with the blurred rim active. The spectator animates the sharp rim itself.
     sharp_rim = corner and name == f"RIM_{corner}"
-    if (not node.active and not sharp_rim) or "BLUR" in name or name in ("COCKPIT_HR", "STEER_HR") or name.startswith("LIGHT_BEAM"):
+    hidden = ("COCKPIT_LR", "STEER_LR") if showroom else ("COCKPIT_HR", "STEER_HR")
+    if (not node.active and not sharp_rim) or "BLUR" in name or name in hidden or name.startswith("LIGHT_BEAM"):
         return
     if node.cls == 1:
         parent = np.asarray(node.matrix).reshape(4, 4) @ parent
@@ -97,35 +98,49 @@ def _parts(node, parent, groups, pivots, corner=None, upright=False):
         indices = node.indices.reshape(-1, 3)
         if np.linalg.det(linear) < 0:
             indices = indices[:, ::-1]
-        groups.setdefault((corner, upright, node.material), []).append((np.column_stack((pos, normal, node.vertices["uv"])), indices))
+        groups.setdefault((corner, upright, node.material), []).append(
+            (np.column_stack((pos, normal, node.vertices["uv"])), indices, path + (name,)))
     for child in node.children:
-        _parts(child, parent, groups, pivots, corner, upright)
+        _parts(child, parent, groups, pivots, corner, upright, showroom=showroom, path=path + (name,) if showroom else ())
 
 
 @functools.lru_cache(maxsize=24)
 def _geometry(path, revision):
     """Indexed interleaved B-model batches with the tyre plane at local y=0."""
+    return geometry(path, showroom=False)
+
+
+def geometry(path, *, showroom, hints=True):
+    """Read a local KN5 into preview batches. Keep the model origin for fitted Garage parts."""
     model = kn5.read(path, bind_pose=True)
     groups, pivots = {}, {}
-    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots)
+    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots, showroom=showroom)
     if not groups:
         raise ValueError("Empty car exterior")
-    ground = min(v[:, 1].min() for group in groups.values() for v, _ in group)
+    if showroom:
+        from app import garageassemblies
+        layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
+    ground = 0. if showroom else min(v[:, 1].min() for group in groups.values() for v, _, _ in group)
     wheels = {}
     for corner, pivot in pivots.items():
         # The outer tyre sets the rolling radius about the hub's lateral axle.
         radius = max((np.hypot(v[:, 1] - pivot[1], v[:, 2] - pivot[2]).max()
                       for (side, upright, _), group in groups.items() if side == corner and not upright
-                      for v, _ in group), default=0.)
+                      for v, _, _ in group), default=0.)
         if radius > 0:
             wheels[corner] = dict(corner=corner, pivot=(pivot - [0., ground, 0.]).tolist(), radius=float(radius))
     description, body = [], []
     for (corner, upright, material), group in groups.items():
-        vertices = np.concatenate([v for v, _ in group]).astype("<f4")
+        vertices = np.concatenate([v for v, _, _ in group]).astype("<f4")
         vertices[:, 1] -= ground
-        offsets = np.cumsum([0] + [len(v) for v, _ in group[:-1]])
-        indices = np.concatenate([ix.astype("<u4") + int(offset) for (_, ix), offset in zip(group, offsets)])
+        if showroom:
+            indices, pieces = layout[corner, upright, material]
+        else:
+            offsets = np.cumsum([0] + [len(v) for v, _, _ in group[:-1]])
+            indices = np.concatenate([ix.astype("<u4") + int(off) for (_, ix, _), off in zip(group, offsets)])
         part = dict(material=material, vertices=len(vertices), indices=indices.size)
+        if showroom:
+            part["pieces"] = pieces
         if corner in wheels and (not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
         description.append(part)

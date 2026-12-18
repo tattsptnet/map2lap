@@ -17,9 +17,9 @@ export type PlaySession = {car: string; clock?: number; grip?: string | GripEdit
 /** Start AC with the chosen session, car and conditions. */
 export function usePlay(musicOptions?: {music_balance: number; music_shuffle: boolean; music_off: boolean}) {
   const [starting, setStarting] = useState(false);
-  const [asking, setAsking] = useState<{name: string; song?: SongDrive; live?: RadioDrive; initialCar?: string; layout?: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
+  const [asking, setAsking] = useState<{name: string; song?: SongDrive; live?: RadioDrive; initialCar?: string; skin?: string; layout?: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
 
-  const choose = (track: string | {name: string; song: SongDrive} | {name: string; layout: string} | {name: string; live: RadioDrive; initialCar?: string}, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
+  const choose = (track: string | {name: string; initialCar: string; skin: string} | {name: string; song: SongDrive} | {name: string; layout: string} | {name: string; live: RadioDrive; initialCar?: string}, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
     saving?: Promise<string | null>) => {
     const request = {...(typeof track === "string" ? {name: track} : track), timedMode, clock, weather: {...weather}, saving: !!saving, saveFailed: false};
     setAsking(request);
@@ -31,6 +31,7 @@ export function usePlay(musicOptions?: {music_balance: number; music_shuffle: bo
   const start = async (session: PlaySession) => {
     const result = await post<{ok: boolean; lane: "manual" | "failed"; token: string}>(
       asking?.layout === undefined ? "/api/play" : "/api/kunos/play", {name: asking?.name, layout: asking?.layout, ...session,
+        ...(asking?.skin && asking.initialCar === session.car && {skin: asking.skin}),
         ...(asking?.song && musicOptions),
         ...(asking?.live && {music_live: asking.live, music_balance: musicOptions?.music_balance})});
     if (result.ok) {

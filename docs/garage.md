@@ -1,0 +1,114 @@
+# Garage
+
+The Garage reads the locally installed Assetto Corsa cars. Only the original `bmw_m3_e30` has mounting
+points and a physics profile. A new car needs its own measurements, supported data layout and in-game check.
+Map2Lap ships the four original add-ons below. The base car, textures, sounds and physics stay local.
+
+## Finding assemblies
+
+[racecarassets.py](../src/app/racecarassets.py) reads the high-detail model in its static pose. AC's
+visibility conventions select the sharp rims and detailed interior and exclude blurred and inactive
+duplicates. The showroom keeps the original origin, with the nose along −Z, left along −X and up along +Y.
+The spectator keeps its smaller geometry format and its own LOD and ground alignment.
+
+An assembly is a suggested group of pieces such as the rear wing. A piece is one connected region in a
+visible source mesh. [garageassemblies.py](../src/app/garageassemblies.py) joins faces across coincident
+edges, including edges split by UV or normal seams. A single shared point keeps the pieces separate.
+Each visible triangle belongs to exactly one piece. A continuous welded panel stays in one piece.
+
+The classifier compares relative positions and proportions across the entire model. It finds tyres
+at the four ground contacts and looks for concentric rim barrels and brake discs inside them. A high,
+shallow rear blade can take its separate stays and endplates with it. For example, the E30's factory
+spoiler and boot lid share a paint mesh but have separate edges. Node, parent and material names supply
+additional clues for ambiguous pieces such as interior door trim. They never define the cuts.
+
+[garageLayout.ts](../ui/src/editor/scene/garageLayout.ts) moves and picks the original index ranges,
+sharing the stock vertices and materials. The inspector measures each selection along the car's
+original axes in millimetres. [garageElevation.ts](../ui/src/editor/scene/garageElevation.ts) uses
+the same indices in the original position, so the side view locates an isolated part on the car.
+
+[GarageParts.tsx](../ui/src/components/GarageParts.tsx)
+keeps manual assignments in this browser by car, geometry revision and partition version. Change the
+partition version when piece ordering or boundaries change. Visibility and spacing are transient.
+Inspection leaves the export, physical properties, lower detail meshes and source car unchanged.
+
+Run `python tools/garage_scan.py --json out/garage/parts.json` to compare all installed models or pass
+car IDs to scan a subset. The scan switches classification hints off and on after visibility filtering.
+It checks identical buffers and piece boundaries, and compares detected tyre centres against AC's
+hub pivots in side view. Assembly counts describe candidate coverage. Confirm the fit, mounting points,
+clearance and physics separately before turning a candidate into a replacement.
+
+## What goes into a build
+
+- [Garage.tsx](../ui/src/components/Garage.tsx) keeps the selection in this browser. Comparing with stock
+  switches both the fitted parts and the figures. Test drive hands the selected ID and skin to Play.
+- [garage.py](../src/app/garage.py) serves the high-detail KN5 and resolves the chosen skin over shared
+  and embedded textures. [garage.ts](../ui/src/editor/scene/garage.ts) loads the model once per car
+  and swaps materials in place. The GLBs and KN5 use metres, Y up, +Z forward. Apply the same half-turn
+  around Y to both in the viewer. The showroom approximates AC materials under its own lights.
+- [garageparts.py](../src/app/garageparts.py) appends the same GLB geometry to every visual LOD named
+  in `lods.ini`. Original animated nodes, skinned meshes and the collision hull stay intact. The wings
+  mount above the factory spoiler. No automatic fit or collision extension is assumed.
+- [garagephysics.py](../src/app/garagephysics.py) calculates preview and export from the same stock data.
+  Changing a part replaces the previous selection. It never compounds an earlier modification.
+
+## Physics reference
+
+The dry mass includes the driver. Each bolt-on has a design mass and a centre in model coordinates.
+The offset to the new centre of gravity is the mass-weighted sum of part positions relative to the original
+centre, divided by the new total mass. Its longitudinal component divided by the wheelbase updates
+`CG_LOCATION`, the static fraction measured from the rear axle. Wheel loads also depend on fuel, suspension
+and attitude. The inertia box uses the parallel-axis theorem with thin plates for the parts. The original
+graphics offset, suspension heights and aero coordinates move with the changed reference frame.
+
+At 150 km/h in still air of density 1.2 kg/m³ each added surface contributes
+`0.5 × density × speed² × span × chord × coefficient` newtons, with speed in m/s.
+The same span, exposed chord and constant CL/CD tables go into AC's v3 wings. These are engineering
+estimates at neutral pitch. They have no wind-tunnel calibration, stall, ground-effect or damage curves.
+
+| Part | Mass (kg) | Span × exposed chord (m) | CL | CD |
+|---|---:|---:|---:|---:|
+| Club | 2.4 | 1.64 × 0.07 | 0.49 | 0.09 |
+| Race | 3.2 | 1.74 × 0.14 | 0.65 | 0.14 |
+| Sport | 4.0 | 1.38 × 0.20 | 0.52 | 0.12 |
+| GT | 5.8 | 1.54 × 0.26 | 0.82 | 0.18 |
+
+For example, Race + GT adds 9.0 kg, 506.9 N of downforce and 110.6 N of drag under those conditions.
+CSP's `ac.getCarPhysics(0).wings` on the rolling car reports area-weighted CL/CD values of
+0.158340/0.034104 and 0.328328/0.072072 for those surfaces. The predicted forces use the reference
+air density above. They vary with weather in AC.
+The stock E30 reports 1,275 kg in AC and the fitted car reports 1,284 kg.
+
+The ideal gear limit in km/h is `rpm × 2π × rear radius × 0.06 / (gear × final drive)`.
+The displayed AC estimate scales it by 0.991, calibrated against CSP's `ac.getCarMaxSpeedWithGear`
+on the original E30 tyres with the 3.15 and 3.73 ratios and checked separately with the 2.93 ratio.
+Power, drag and tyre slip affect achievable speed. The engine and gear set are unchanged.
+
+## Local export
+
+Export requires AC to be closed. The server validates the selections, copies the installed E30 and one
+skin into a temporary directory, remaps FMOD events, writes and re-reads the physics, then publishes
+the car by renaming the completed directory. Packed cars use [acd.py](https://github.com/philippkosarev/acd.py).
+The ID `m2l_e30_<digest>` depends on the source, selected parts, livery, physics and asset bytes.
+An identical export reuses a matching copy. A changed or unrelated destination is left untouched.
+To uninstall a variant with AC closed, move only its `content/cars/m2l_e30_<digest>` folder outside
+the cars directory. Its `map2lap_garage.json` identifies the build.
+
+## Blender sources
+
+Run `blender -b -t 4 --python-exit-code 1 --python tools/garage_parts.py` from the project root.
+The [source script](../tools/garage_parts.py) writes the four GLBs, then spaces their collections
+apart for viewing in the local `assets/garage/E30.blend`. Clear the display translations before
+exporting edits from Blender. Width, height and depth here include stays, fasteners and endplates.
+
+| Game asset | Width × height × depth (m) | Triangles | Bytes |
+|---|---:|---:|---:|
+| [Club splitter](../assets/garage/club.glb) | 1.640 × 0.019 × 0.454 | 432 | 26,068 |
+| [Race splitter](../assets/garage/race.glb) | 1.740 × 0.227 × 0.524 | 1,104 | 67,136 |
+| [Sport wing](../assets/garage/sport.glb) | 1.392 × 0.304 × 0.270 | 1,828 | 107,552 |
+| [GT wing](../assets/garage/gt.glb) | 1.552 × 0.443 × 0.356 | 1,796 | 107,028 |
+
+The contours follow the installed E30. The finishes, dimensions and fittings are original design choices.
+The [E30/E36 splitter](https://mtuning.pl/product-eng-3636-Splitter-BMW-E36-E30-Front.html) and
+[APR wing for a WRX](https://shop.aprperformance.com/products/subaru-wrx-60-5-gtc-200-wing-2022-2023)
+give visual and scale references only. Neither manufacturer supplies the simulated coefficients.

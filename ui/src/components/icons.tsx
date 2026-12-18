@@ -23,6 +23,12 @@ export const MultiplayerIcon = () => (
   <Icon size={26}><circle cx="9" cy="8" r="3" /><path d="M2 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6m2 3a5 5 0 0 1 4 5v1" /></Icon>
 );
 
+export const GarageIcon = () => (
+  <Icon size={26} weight={1.8}>
+    <path d="M2 19V6l10-4 10 4v13M5 18v-4l1.5-2 1.4-4h8.2l1.4 4 1.5 2v4H5ZM7 18v2m10-2v2M6.5 12h11M8 15h1m6 0h1" />
+  </Icon>
+);
+
 export const MusicIcon = () => (
   <Icon size={26}><path d="M9 17V6l11-3v11M9 10l11-3" /><ellipse cx="6" cy="18" rx="3" ry="2.5" /><ellipse cx="17" cy="15" rx="3" ry="2.5" /></Icon>
 );

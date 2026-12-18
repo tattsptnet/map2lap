@@ -1,0 +1,167 @@
+"""Garage preview, physics and installed copy must describe the same car."""
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from garage_fixture import make_e30
+from app import garage, garagephysics as physics, garageparts
+from track import kn5
+
+
+class GarageTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ac = Path(tmp.name)
+        self.root = make_e30(self.ac)
+        self.data = garage.read_data(self.root)
+        self.choice = dict(model="bmw_m3_e30", skin="red", front="club", rear="gt", final="short")
+
+    def test_stock_is_identity_and_changes_are_relative_to_stock(self):
+        stock, info = physics.tune(self.data, "stock", "stock", "stock")
+        self.assertEqual(self.data, stock)
+        self.assertEqual(info["mass"], 1275)
+        self.assertEqual(info["frontPercent"], 50)
+        self.assertEqual(info["downforce"], 0)
+        self.assertAlmostEqual(info["speeds"][0], 7250 * math.tau * .30445 * .06 / (3.72 * 3.15))
+        for front, rear in (("club", "stock"), ("stock", "gt")):
+            tuned, result = physics.tune(self.data, front, rear, "short")
+            self.assertGreater(result["mass"], 1275)
+            self.assertEqual(result["frontPercent"] > 50, front == "club")
+            self.assertGreater(result["downforce"], 0)
+            self.assertGreater(result["drag"], 0)
+            self.assertLess(result["speeds"][1], info["speeds"][1])
+            self.assertIn(b"[WING_1]", tuned["aero.ini"])
+            self.assertNotEqual(tuned["car.ini"], stock["car.ini"])
+            self.assertNotEqual(tuned["suspensions.ini"], stock["suspensions.ini"])
+            self.assertEqual(self.data, stock)
+
+    def test_csp_speed_estimate_and_theoretical_limit_remain_distinct(self):
+        for ratio, first, last in (("stock", 70.373, 261.787), ("short", 59.430, 221.080), ("long", 75.657, 281.443)):
+            _, info = physics.tune(self.data, "stock", "stock", ratio)
+            self.assertAlmostEqual(info["acSpeeds"][0], first, delta=.01)
+            self.assertAlmostEqual(info["acSpeeds"][-1], last, delta=.01)
+            self.assertLess(info["acSpeeds"][0], info["speeds"][0])
+
+    def test_race_gt_reference_matches_the_area_weighted_coefficients_read_by_csp(self):
+        _, info = physics.tune(self.data, "race", "gt", "long")
+        # ac.getCarPhysics(0).wings[3:5] on the rolling E30. CSP factors area into each reading.
+        q = .5 * 1.2 * (150 / 3.6)**2
+        self.assertAlmostEqual(info["downforce"], q * (.158340 + .328328))
+        self.assertAlmostEqual(info["drag"], q * (.034104 + .072072))
+        self.assertEqual(info["mass"], 1284)
+
+    def test_ac_wing_fields_and_displayed_forces_match_the_written_lookup_tables(self):
+        for front in physics.FRONT:
+            for rear in physics.REAR:
+                tuned, result = physics.tune(self.data, front, rear, "stock")
+                ini = physics.ini(tuned, "aero")
+                for axis, key in (("CL", "downforce"), ("CD", "drag")):
+                    force = 0
+                    for i in range(1, len(ini.sections()) - 1):
+                        wing = ini[f"WING_{i}"]
+                        for end in ("FRONT", "REAR", "LEFT", "RIGHT"):
+                            self.assertIn(f"ZONE_{end}_{axis}", wing)
+                        self.assertIn("YAW_CL_GAIN", wing)
+                        curve = dict(line.split("|") for line in tuned[wing[f"LUT_AOA_{axis}"]].decode().splitlines())
+                        area = float(wing["CHORD"]) * float(wing["SPAN"])
+                        force += .5 * 1.2 * (result["reference"] / 3.6)**2 * area * float(curve["0"]) * float(wing[axis+"_GAIN"])
+                    self.assertAlmostEqual(result[key], force)
+
+    def test_export_is_new_and_matches_preview(self):
+        before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+        out = garage.install(self.ac, self.choice)
+        copy = self.root.parent / out["id"]
+        self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
+        self.assertEqual([p.name for p in (copy / "skins").iterdir()], ["red"])
+        self.assertTrue((copy / "sfx" / (copy.name + ".bank")).exists())
+        self.assertIn("cars/" + copy.name + "/", (copy / "sfx/GUIDs.txt").read_text())
+        self.assertEqual(garage.read_data(copy), physics.tune(self.data, "club", "gt", "short")[0])
+        for path in copy.glob("*.kn5"):
+            model = kn5.read(path, bind_pose=True)
+            self.assertEqual(model["end"], model["size"])
+            meshes = [m.name for m in kn5.walk_meshes(model["root"])]
+            self.assertTrue(any("club" in m for m in meshes))
+            self.assertTrue(any("gt" in m for m in meshes))
+        self.assertEqual(out["name"], json.loads((copy/"ui/ui_car.json").read_text())["name"])
+        self.assertEqual(out, garage.install(self.ac, self.choice))
+
+    def test_existing_copy_with_missing_geometry_cannot_be_reported_as_ready(self):
+        out = garage.install(self.ac, self.choice)
+        copy = self.root.parent / out["id"]
+        main = copy / "bmw_m3_e30.kn5"
+        main.write_bytes(b"edited outside the garage")
+        with self.assertRaises(ValueError):
+            garage.install(self.ac, self.choice)
+        self.assertEqual(main.read_bytes(), b"edited outside the garage")
+
+    def test_reopening_a_copy_keeps_the_kit_meshes_and_graphite_finish(self):
+        import numpy as np
+        out = garage.install(self.ac, self.choice)
+        main = self.root.parent / out["id"] / "bmw_m3_e30.kn5"
+        meshes = {m.name: m for m in kn5.walk_meshes(kn5.read(main)["root"])}
+        manifest = garage.appearance(self.ac, out["id"], "red")
+        for key in ("club", "gt"):
+            for expected in garageparts.part_meshes(key, 0):
+                actual = meshes[expected.name]
+                np.testing.assert_allclose(actual.vertices["pos"], expected.vertices["pos"], atol=1e-6)
+                np.testing.assert_array_equal(actual.indices, expected.indices)
+            graphite = next(m for m in manifest["materials"] if m["name"] == f"M2L_{key}_Graphite")
+            self.assertAlmostEqual(graphite["kit"]["metalness"], .18)
+            self.assertAlmostEqual(graphite["kit"]["roughness"], .34)
+
+    def test_packed_car_preserves_original_data_and_cleans_failed_staging(self):
+        import acd
+        import shutil
+        acd.write_file(self.data, self.root / "data.acd")
+        shutil.rmtree(self.root / "data")
+        original = (self.root / "data.acd").read_bytes()
+        (self.root / "sfx/bmw_m3_e30.bank").unlink()
+        with self.assertRaises(OSError):
+            garage.install(self.ac, self.choice)
+        self.assertEqual(list(self.root.parent.iterdir()), [self.root])
+        (self.root / "sfx/bmw_m3_e30.bank").write_bytes(b"sound")
+        out = garage.install(self.ac, self.choice)
+        self.assertEqual((self.root / "data.acd").read_bytes(), original)
+        self.assertEqual(acd.read_file(self.root.parent / out["id"] / "data.acd"),
+                         physics.tune(self.data, "club", "gt", "short")[0])
+
+    def test_invalid_or_incompatible_selections_create_nothing(self):
+        for edit in (dict(model="other"), dict(front="gt"), dict(rear="../test"), dict(skin=".."), dict(final=3.99)):
+            with self.assertRaises(ValueError):
+                garage.install(self.ac, self.choice | edit)
+        self.assertEqual(list(self.root.parent.iterdir()), [self.root])
+
+    def test_car_paint_retains_both_the_livery_mask_and_per_skin_detail(self):
+        main = self.root / "bmw_m3_e30.kn5"
+        model = kn5.read(main)
+        paint = model["materials"][0]
+        paint.name = "Carpaint"
+        paint.maps = [("txDiffuse", 0, "body.dds"), ("txDetail", 3, "metal_detail.dds")]
+        paint.props = [(name, value, (0, 0), (0, 0, 0), (0, 0, 0, 0))
+                       for name, value in (("useDetail", 1), ("detailUVMultiplier", 20))]
+        kn5.write(main, [("body.dds", b"mask")], [paint], model["root"])
+        (self.root / "skins/red/metal_detail.dds").write_bytes(b"paint")
+        desc = garage.appearance(self.ac, self.root.name, "red")["materials"][0]
+        self.assertEqual(garage.serve(self.ac, desc["map"])[0], b"mask")
+        self.assertEqual(garage.serve(self.ac, desc["detail"])[0], b"paint")
+        self.assertEqual(desc["repeat"], 20)
+
+    def test_showroom_uses_high_detail_and_each_part_is_loadable(self):
+        manifest = garage.appearance(self.ac, self.root.name, "blue")
+        raw, _ = garage.serve(self.ac, manifest["geometry"])
+        size = struct.unpack_from("<I", raw)[0]
+        self.assertAlmostEqual(abs(struct.unpack_from("<f", raw, size + 4)[0]), 1)
+        for key in ("club", "race", "sport", "gt"):
+            part = garageparts.part_meshes(key, 0)
+            self.assertTrue(part)
+            self.assertTrue(all(0 < len(mesh.vertices) <= 65535 for mesh in part))
+
+
+if __name__ == "__main__":
+    unittest.main()

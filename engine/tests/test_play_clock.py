@@ -456,6 +456,17 @@ class PlayAtAnHourTest(unittest.TestCase):
         self.assertEqual("selected", self.ini().get("RACE", "MODEL"))
         self.assertEqual("first", self.ini().get("RACE", "SKIN"))
 
+    def test_garage_livery_applies_even_when_the_selected_car_is_already_in_race_ini(self):
+        for name in ("first", "red"):
+            (self.ac / "content/cars/car/skins" / name).mkdir(parents=True)
+        self.race.write_text(RACE + "\n[CAR_0]\nSKIN=first\n")
+        before = self.race.read_bytes()
+        self.assertEqual((400, False), self.started(car="car", skin="missing"))
+        self.assertEqual(self.race.read_bytes(), before)
+        self.assertEqual((200, True), self.started(car="car", skin="red"))
+        for section in ("RACE", "CAR_0"):
+            self.assertEqual("red", self.ini().get(section, "SKIN"))
+
     def test_preserves_an_existing_driver_name(self):
         self.race.write_text(RACE + "\n[CAR_0]\nDriver_Name=Existing Driver\nNATIONALITY=AUT\n")
         self.assertEqual((200, True), self.started())

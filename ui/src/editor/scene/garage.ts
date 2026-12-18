@@ -1,0 +1,320 @@
+import * as THREE from "three";
+import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+import {batches} from "./raceCarAssets";
+import {fetchBytes} from "./requests";
+import {makeTexture} from "./texture";
+import {oneByOne} from "./taskQueue";
+import {studio, contactPatch} from "./garageStudio";
+import {garageElevation} from "./garageElevation";
+import {PartLayout, type PieceInfo, type Inspection} from "./garageLayout";
+
+interface Paint {name: string; shader: string; map: string | null; detail: string | null; repeat: number;
+  blend: boolean; cutoff: number; kit?: {metalness: number; roughness: number}}
+export interface Appearance {geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean}
+export type Angle = "Front" | "Rear" | "Side" | "Reset";
+
+/** Same studio response on the GLB and the re-opened KN5. Keep graphite matte under the overhead strips. */
+function kitFinish(material: THREE.MeshStandardMaterial, name: string) {
+  material.envMapIntensity = .4;
+  material.roughness = Math.max(name.endsWith("Graphite") ? .72 : .45, material.roughness);
+  return material;
+}
+
+function finish({name, shader, blend, cutoff, repeat, kit}: Paint, map: THREE.Texture | null, detail: THREE.Texture | null) {
+  if (kit) return kitFinish(new THREE.MeshStandardMaterial({map, ...kit}), name);
+  const paint = /paint|bodywork|carrozzeria/i.test(name);
+  const glass = /glass|window|vetro|windscreen/i.test(name+shader);
+  const metal = /rim|metal|chrome|mirror|disc|alloy/i.test(name);
+  const cabin = /^(int_|cockpit|seat|interior)/i.test(name);
+  const rubber = /rubber|tyre/i.test(name+shader);
+  const tint = cabin ? 0x747474 : rubber ? 0xb6b6b6 : 0xffffff;
+  const common = {map, envMapIntensity: cabin ? .15 : 1, color: map ? tint : 0x929e9d,
+    transparent: blend, depthWrite: !blend, alphaTest: cutoff,
+    roughness: glass ? .09 : metal ? .28 : rubber ? .85 : .49, metalness: metal ? .61 : .04};
+  const material = paint ? new THREE.MeshPhysicalMaterial({...common, roughness: .28, metalness: .24,
+    clearcoat: 1, clearcoatRoughness: .085}) : new THREE.MeshStandardMaterial(common);
+  if (map && detail) {
+    // AC's main diffuse stores ambient occlusion and decals. Black alpha exposes the
+    // underlying flake paint. White alpha keeps the decal intact even across a skin change.
+    material.onBeforeCompile = shader => {
+      shader.uniforms.paintDetail = {value: detail};
+      shader.uniforms.paintRepeat = {value: repeat};
+      shader.fragmentShader = "uniform sampler2D paintDetail; uniform float paintRepeat;\n" +
+        shader.fragmentShader.replace("#include <map_fragment>", `
+          #include <map_fragment>
+          diffuseColor.rgb *= mix(texture2D(paintDetail, vMapUv * paintRepeat).rgb, vec3(1.), sampledDiffuseColor.a);
+        `);
+    };
+  }
+  return material;
+}
+
+function releaseTexture(tex: THREE.Texture | null) {
+  if (tex?.image instanceof ImageBitmap) tex.image.close();
+  tex?.dispose();
+}
+
+function disposeTree(group: THREE.Object3D) {
+  const materials = new Set<THREE.MeshStandardMaterial>();
+  group.traverse(o => {
+    if (o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      materials.add(o.material);
+    }
+  });
+  for (const mat of materials) {
+    if (mat.map?.image instanceof ImageBitmap) mat.map.image.close();
+    mat.map?.dispose();
+    mat.dispose();
+  }
+}
+
+/** A single car and skin. Part swaps keep the camera, textures and model alive. */
+export function garageView(canvas: HTMLCanvasElement, url: string, report: (message: string) => void,
+                           profile: (pieces: PieceInfo[]) => void, pick: (id?: number) => void) {
+  const abort = new AbortController(), signal = abort.signal;
+  const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.04;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x161b1f);
+  const camera = new THREE.PerspectiveCamera(33, 1, .035, 45);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enablePan = false;
+  controls.minPolarAngle = .05;
+  controls.maxPolarAngle = Math.PI / 2;
+  controls.minDistance = 1;
+  controls.maxDistance = 9;
+  const car = new THREE.Group(), parts = new Map<string, THREE.Group>();
+  scene.add(car);
+  let frame = 0, ready = false, autoFit = true, angle: Angle = "Reset";
+  const layout = new PartLayout(), stock = new THREE.Group(), target = new THREE.Vector3();
+  car.add(stock, layout.group);
+  let inspection: Inspection | null = null, patch: THREE.Mesh | undefined;
+  let length = 4.5, focusSize = 0;
+  const render = () => {
+    if (frame || !ready || signal.aborted) return;
+    frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, camera); });
+  };
+  function position(next: Angle) {
+    angle = next;
+    autoFit = true;
+    const spread = inspection?.spread ?? 0;
+    const direction = {Reset: [1, .37 + .62*spread, -1.14], Side: [1, .13, 0], Front: [.23, .17, -1], Rear: [-.43, .28, 1]}[next];
+    const size = focusSize || length * (1 + spread * .52) * (next === "Front" ? .75 : 1);
+    const distance = Math.min(controls.maxDistance, Math.max(1.42, 2.14 / camera.aspect) * size);
+    camera.position.set(direction[0], direction[1], direction[2]).setLength(distance).add(controls.target);
+    controls.update();
+    layout.frame(camera, car.position, canvas.clientWidth || 1, canvas.clientHeight || 1, inspection);
+    render();
+  }
+  function resize() {
+    const {clientWidth: width, clientHeight: height} = canvas;
+    if (!width || !height) return;
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);
+    if (autoFit) position(angle);
+    else layout.resize(camera, width, height);
+    render();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(canvas);
+  // OrbitControls also starts on a stationary tap to inspect a piece. Keep
+  // automatic framing until the driver actually moves the camera.
+  let navigating = false;
+  controls.addEventListener("start", () => { navigating = true; });
+  controls.addEventListener("end", () => { navigating = false; });
+  controls.addEventListener("change", () => {
+    if (navigating) autoFit = false;
+    render();
+  });
+  let start: THREE.Vector2 | undefined;
+  canvas.addEventListener("pointerdown", event => {
+    start = inspection && event.button === 0 && event.isPrimary ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
+  }, {signal});
+  canvas.addEventListener("pointerup", event => {
+    if (!start || !inspection || !ready || !event.isPrimary) return;
+    const point = new THREE.Vector2(event.clientX, event.clientY);
+    if (point.distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
+    const box = canvas.getBoundingClientRect();
+    point.set((point.x-box.left)*2/box.width-1, 1-(point.y-box.top)*2/box.height);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(point, camera);
+    layout.group.updateWorldMatrix(true, true);
+    pick(layout.pick(ray));
+  }, {signal});
+
+  let elevation: ReturnType<typeof garageElevation> | undefined;
+  let diagram: HTMLCanvasElement | null = null;
+  function inspect(next: Inspection | null, elevationCanvas: HTMLCanvasElement | null = null, loaded = false) {
+    const last = inspection;
+    const redraw = loaded || elevationCanvas !== diagram || !!last !== !!next || last?.selected !== next?.selected ||
+      last?.picked !== next?.picked || last?.edits !== next?.edits || last?.hidden !== next?.hidden;
+    diagram = elevationCanvas;
+    inspection = next;
+    if (!patch) return;
+    stock.visible = !next;
+    layout.group.visible = !!next;
+    patch.visible = !next?.solo;
+    if (next) layout.apply(next);
+    if (diagram && redraw) {
+      elevation ??= garageElevation(renderer, stock);
+      elevation.draw(diagram, next ? layout.selection() : []);
+    }
+    const changed = !!last !== !!next || !!last?.solo !== !!next?.solo ||
+      next?.solo && (last?.selected !== next.selected || last?.picked !== next.picked);
+    if (loaded || changed || last?.spread !== next?.spread || last?.edits !== next?.edits) {
+      focusSize = 0;
+      controls.target.copy(target);
+      if (next?.solo) {
+        const bounds = layout.bounds();
+        if (!bounds.isEmpty()) {
+          bounds.getCenter(controls.target).add(car.position);
+          const size = bounds.getSize(new THREE.Vector3());
+          focusSize = Math.max(.18, size.x, size.y, size.z);
+        }
+      } else if (next) controls.target.y += .33*next.spread;
+      controls.minDistance = focusSize ? .12 : 1;
+      if (autoFit || changed || loaded) position(angle);
+      else controls.update();
+    }
+    render();
+  }
+  let releaseStudio: (() => void) | undefined;
+  let selected = new Set<string>();
+  const inflight = new Set<string>();
+  let failure = "", painting = true;
+  function status() {
+    if (signal.aborted) return;
+    report(failure || (!ready ? "Preparing showroom…" : painting ? "Applying livery…" :
+      [...selected].some(key => !parts.has(key)) ? "Fitting parts…" : ""));
+  }
+  async function fit(key: string) {
+    inflight.add(key);
+    try {
+      const bytes = await fetchBytes("/api/garage/parts/"+key, signal);
+      const group = (await new GLTFLoader().parseAsync(bytes, "")).scene;
+      if (signal.aborted) { disposeTree(group); return; }
+      group.rotation.y = Math.PI;   // Same +Z to -Z transform as the car mesh batches.
+      group.traverse(o => { if (o instanceof THREE.Mesh) {
+        o.castShadow = o.receiveShadow = true;
+        kitFinish(o.material, o.material.name);
+      } });
+      group.visible = selected.has(key);
+      car.add(group);
+      parts.set(key, group);
+      render();
+    } catch {
+      if (selected.has(key)) failure = "Part preview failed. Reselect the part to retry.";
+    } finally {
+      inflight.delete(key);
+      status();
+    }
+  }
+  function select(front: string, rear: string) {
+    selected = new Set([front, rear].filter(k => k !== "stock"));
+    if (ready && !painting) failure = "";
+    for (const [key, object] of parts) object.visible = selected.has(key);
+    for (const key of selected) if (!parts.has(key) && !inflight.has(key)) void fit(key);
+    render();
+    status();
+  }
+  const images = new Map<string, Promise<THREE.Texture | null>>();
+  const turn = oneByOne(5);
+  function texture(url: string) {
+    if (!images.has(url)) images.set(url, turn(async () => {
+      const file = new URL(url, location.href).searchParams.get("file")!;
+      const tex = await makeTexture(await fetchBytes(url, signal), file, 4);
+      if (signal.aborted) {
+        if (tex.image instanceof ImageBitmap) tex.image.close();
+        tex.dispose();
+        return null;
+      }
+      return tex;
+    }).catch(() => null));
+    return images.get(url)!;
+  }
+  const surfaces = new Map<number, THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]>();
+  async function load() {
+    const model = batches(await fetchBytes(url, signal));
+    signal.throwIfAborted();
+    releaseStudio = studio(renderer, scene);
+    const placeholder = new THREE.MeshStandardMaterial();
+    for (const {geometry, material, pieces} of model) {
+      const mesh = new THREE.Mesh(geometry, placeholder);
+      layout.add(mesh, pieces ?? [[geometry.index!.count, "body", "other"]], material);
+      if (!surfaces.has(material)) surfaces.set(material, []);
+      surfaces.get(material)!.push(mesh);
+      stock.add(mesh);
+    }
+    const box = new THREE.Box3().setFromObject(stock);
+    car.position.y = -box.min.y;
+    length = Math.max(box.max.z-box.min.z, box.max.x-box.min.x);
+    patch = contactPatch(box);
+    scene.add(patch);
+    profile(layout.profile);
+    target.set((box.max.x+box.min.x)/2, .39*(box.max.y-box.min.y), (box.max.z+box.min.z)/2);
+    inspect(inspection, diagram, true);
+    resize();
+    position(angle);
+  }
+  const loaded = load();
+  let revision = 0;
+  async function paint(info: Appearance) {
+    const request = ++revision;
+    painting = true;
+    status();
+    try {
+      await loaded;
+      if (request !== revision || signal.aborted) return;
+      const used = new Set<string>();
+      for (const index of surfaces.keys()) {
+        const {map, detail} = info.materials[index];
+        if (map) used.add(map);
+        if (detail) used.add(detail);
+      }
+      const maps = new Map(await Promise.all([...used].map(async name => [name, await texture(name)] as const)));
+      if (request !== revision || signal.aborted) return;
+      for (const [index, meshes] of surfaces) {
+        const spec = info.materials[index];
+        const mat = finish(spec, maps.get(spec.map ?? "") ?? null, maps.get(spec.detail ?? "") ?? null);
+        meshes[0].material.dispose();
+        for (const mesh of meshes) {
+          mesh.material = mat;
+          mesh.castShadow = mesh.receiveShadow = !spec.blend;
+        }
+      }
+      // An entire paint catalogue can exceed GPU memory. Keep the current skin and shared maps only.
+      for (const [name, pending] of images) if (!used.has(name)) {
+        images.delete(name);
+        void pending.then(releaseTexture);
+      }
+      ready = true;
+      painting = false;
+      if (inspection) layout.apply(inspection);
+      status();
+      render();
+    } catch {
+      if (!signal.aborted) { failure = "Could not load this car in 3D. Select another model."; status(); }
+    }
+  }
+  return {select, paint, position, inspect, dispose() {
+    abort.abort();
+    cancelAnimationFrame(frame);
+    observer.disconnect();
+    controls.dispose();
+    releaseStudio?.();
+    elevation?.dispose();
+    layout.dispose();
+    for (const pending of images.values()) void pending.then(releaseTexture);
+    stock.traverse(child => { if (child instanceof THREE.Mesh) child.material.map = null; });
+    disposeTree(car);
+    for (const child of scene.children) if (child instanceof THREE.Mesh) disposeTree(child);
+    renderer.dispose();
+  }};
+}

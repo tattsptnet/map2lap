@@ -15,3 +15,4 @@ soundfile==0.14.0   # local music imports; Windows and Linux wheels include libs
 cffi==2.1.1
 pycparser==3.12
 typing-extensions==4.16.0
+acd.py==1.1.0       # local AC vehicle data archives in the Garage

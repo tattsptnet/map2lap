@@ -16,7 +16,7 @@ import {installationNotice, type InstallationTarget} from "./components/installa
 import {activeInstallation, settingsAttention} from "./components/settingsAttention";
 import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
-import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MusicIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
+import {BugIcon, EditorIcon, GarageIcon, GearIcon, MultiplayerIcon, MusicIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
 import {MyTracksPane, TRACK_SOURCES, trackMode, typeLabels, type TrackFilter} from "./components/MyTracksPane";
 import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind, type MapCourse, type RaceMapCourses} from "./components/Multiplayer";
 import {isOn, type FollowTarget, type RaceCamera} from "./components/liveRace";
@@ -43,6 +43,7 @@ import {useKunosImport} from "./hooks/useKunosImport";
 import {KIND_LABELS, musicTiming, settingLabel} from "./musicSettings";
 import type {BuildOptions, EditorLoadStatus, Mode, MusicKind, SongChoice, SongDrive, Tab, TimedMode, Track, TrackGroup} from "./types";
 
+const Garage = lazy(() => import("./components/Garage"));
 const RaceScene = lazy(() => import("./components/RaceScene"));
 /** The installed KN5 matching a race course, including its published version when specified. Pure. */
 function installedCourse(tracks: Track[], course: MapCourse | undefined) {
@@ -51,7 +52,7 @@ function installedCourse(tracks: Track[], course: MapCourse | undefined) {
 
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
-const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer", "music"];
+const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer", "music", "garage"];
 const GROUPS = TRACK_SOURCES.map(([source]) => source);
 
 const NO_AC = "Assetto Corsa not found: choose its folder under Settings";
@@ -65,6 +66,7 @@ const HINTS: Record<Mode | Exclude<Tab, "new">, string> = {
   edit: "",
   multiplayer: "",
   music: "",
+  garage: "",
 };
 
 const balanceSteps = Array.from({length: 101}, (_, i) => String(i));
@@ -118,6 +120,8 @@ export function App() {
   const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
     MULTIPLAYER_KINDS.map(([k]) => k));
   const raceTrack = tracks.find(t => t.name === mapRace.scheduled.name);
+  const [garageView, setGarageView] = useState<HTMLDivElement | null>(null);
+  const [garageDetails, setGarageDetails] = useState<HTMLElement | null>(null);
   const [musicView, setMusicView] = useState<HTMLDivElement | null>(null);
   const [musicDetails, setMusicDetails] = useState<HTMLElement | null>(null);
   const mapSpace = useRef<HTMLDivElement>(null);
@@ -349,6 +353,7 @@ export function App() {
             <span aria-hidden="true" className={styles.count}>Beta</span>
           </>, "Beta")}
           {workspaceButton("music", "Music tracks", "nav-music", <MusicIcon />, "Generate a track from a song")}
+          {workspaceButton("garage", "Garage", "nav-garage", <GarageIcon />)}
           <span className={styles.indicator} data-testid="nav-indicator" aria-hidden="true" />
         </div>
         <button type="button" data-testid="report-bug" className={`${styles.destination} ${styles.reportBug}`}
@@ -387,6 +392,12 @@ export function App() {
             previewInstall={officialMap && raceMode === "3d" && !sceneTrack ? raceCourse : undefined}
             dismissPreviewInstall={() => setRaceMode("auto")} details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
             kind={multiplayerKind} onKind={kind => { setMultiplayerKind(kind); setRaceMode("auto"); }} middle={lobbyList} />
+          {tab === "garage" && <ErrorBoundary message="Garage could not start">
+            <Suspense fallback={<div>Loading garage…</div>}>
+              <Garage key={settings.settings?.ac_path} view={garageView} details={garageDetails} tracks={tracks} busy={busy || starting}
+                onDrive={(t, initialCar, skin) => choose({name: t.name, initialCar, skin}, timedMode(t.kind, t.ab_timing))} />
+            </Suspense>
+          </ErrorBoundary>}
           {tab === "music" && <MusicPane view={musicView} detailsHost={musicDetails} details={(choice, ownJob) => <>
             {statusCard(ownJob, choice)}
             <BuildLog box={buildLog} text={busy || status.plan?.music_song_id ? build.log : ""} started={status.started} />
@@ -461,7 +472,8 @@ export function App() {
         <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
           {tab === "music" && <div ref={setMusicView} />}
-          <div hidden={show3D || kunos || songs || tab === "music"}>
+          {tab === "garage" && <div ref={setGarageView} />}
+          <div hidden={show3D || kunos || songs || tab === "music" || tab === "garage"}>
             <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? viewedTrack : picked} move={move}
                       cars={show3D ? undefined : liveRace?.cars} trail={trail} />
           </div>
@@ -501,6 +513,7 @@ export function App() {
             <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
+        {tab === "garage" && <aside ref={setGarageDetails} data-garage="" className={styles.details} aria-label="Garage inspector" />}
         {tab === "music" && <aside ref={setMusicDetails} data-testid="track-details" data-music="" className={styles.details} aria-label="Track details" />}
         {(tab === "new" || mine) && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
           {statusCard()}

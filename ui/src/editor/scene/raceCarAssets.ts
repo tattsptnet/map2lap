@@ -2,17 +2,18 @@ import * as THREE from "three";
 import {fetchBytes, fetchJson} from "./requests";
 import {oneByOne} from "./taskQueue";
 import {makeTexture} from "./texture";
+import type {Piece} from "./garageLayout";
 
 interface Wheel {corner: string; pivot: [number, number, number]; radius: number}
-interface Batch {material: number; vertices: number; indices: number; wheel?: Wheel; upright?: Wheel}
+interface Batch {material: number; vertices: number; indices: number; wheel?: Wheel; upright?: Wheel; pieces?: Piece[]}
 interface Appearance {geometry: string; materials: {map: string | null; blend: boolean; cutoff: number}[]}
 
 /** One interleaved geometry per KN5 material and moving assembly, in metres with the nose along negative Z. */
-function batches(bytes: ArrayBuffer) {
+export function batches(bytes: ArrayBuffer) {
   const size = new DataView(bytes).getUint32(0, true);
   const parts: Batch[] = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, size)));
   let offset = 4 + size;
-  return parts.map(({material, vertices, indices, wheel, upright}) => {
+  return parts.map(({material, vertices, indices, wheel, upright, pieces}) => {
     const geometry = new THREE.BufferGeometry();
     const data = new THREE.InterleavedBuffer(new Float32Array(bytes, offset, vertices * 8), 8);
     geometry.setAttribute("position", new THREE.InterleavedBufferAttribute(data, 3, 0));
@@ -21,7 +22,7 @@ function batches(bytes: ArrayBuffer) {
     offset += vertices * 32;
     geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(bytes, offset, indices), 1));
     offset += indices * 4;
-    return {geometry, material, wheel, upright};
+    return {geometry, material, wheel, upright, pieces};
   });
 }
 

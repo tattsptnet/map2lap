@@ -1,0 +1,224 @@
+import * as THREE from "three";
+
+/** These roles are shared with app/garageassemblies.py. A piece is one connected triangle island. */
+export const names = {
+  body: "Body & trim", hood: "Hood", trunk: "Rear deck", door_l: "Left door", door_r: "Right door",
+  front_bumper: "Front bumper", rear_bumper: "Rear bumper", fenders: "Fenders", skirts: "Side skirts",
+  front_wing: "Front wing", rear_wing: "Rear wing", splitter: "Front splitter", diffuser: "Diffuser",
+  rims: "Rims", tyres: "Tyres", brakes: "Brakes", suspension: "Suspension", exhaust: "Exhaust",
+  front_lights: "Headlights", rear_lights: "Tail lights", mirrors: "Mirrors", glass: "Windows",
+  wipers: "Wipers", plates: "Number plates", cockpit: "Cockpit", steering: "Steering wheel",
+};
+export type Role = keyof typeof names;
+export type Piece = [indices: number, role: Role, evidence: "name" | "shape" | "other"];
+export interface PieceInfo {
+  role: Role;
+  source: Piece[2];
+  material: number;
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+/** Overall width, height and length in mm, in the unmodified car's frame. */
+export function partSize(pieces: PieceInfo[]) {
+  if (!pieces.length) return;
+  return [0, 1, 2].map(axis => {
+    let min = Infinity, max = -Infinity;
+    for (const piece of pieces) {
+      min = Math.min(min, piece.min[axis]);
+      max = Math.max(max, piece.max[axis]);
+    }
+    return Math.round((max - min) * 1000);
+  });
+}
+export type Assignments = Record<number, Role>;
+export interface Inspection {
+  spread: number;
+  selected?: Role;
+  picked?: number;
+  hidden: ReadonlySet<number>;
+  solo: boolean;
+  edits: Assignments;
+}
+
+// Maximum display offsets in metres, away from the chassis on the side of each part.
+// These transforms are for inspection only. The original model stays in its own frame.
+const shifts: Record<Role, [number, number, number]> = {
+  body: [0,0,0], hood: [0,1.05,-.28], trunk: [0,.83,.4], door_l: [-1.12,.18,0], door_r: [1.12,.18,0],
+  front_bumper: [0,.08,-1.06], rear_bumper: [0,.08,1.06], fenders: [.83,.46,0], skirts: [1.28,0,0],
+  front_wing: [0,.52,-1.08], rear_wing: [0,1.42,.84], splitter: [0,0,-1.54], diffuser: [0,0,1.53],
+  rims: [.97,.02,0], tyres: [1.53,.02,0], brakes: [.61,.02,0], suspension: [.26,.02,0], exhaust: [0,0,.7],
+  front_lights: [.19,.4,-.83], rear_lights: [.19,.4,.83], mirrors: [1.45,.53,0], glass: [0,.62,0],
+  wipers: [0,.78,-.13], plates: [0,.15,1.6], cockpit: [0,0,0], steering: [0,.55,-.06],
+};
+type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+type Segment = {id: number; indices: THREE.TypedArray; side: number; end: number};
+type Slice = {role: Role; surface: Surface; shift: THREE.Vector3; pieces: Segment[]};
+
+function displacement(out: THREE.Vector3, role: Role, piece: Segment) {
+  const [x, y, z] = shifts[role];
+  return out.set(role === "door_l" || role === "door_r" ? x : x * piece.side, y, role === "plates" ? z * piece.end : z);
+}
+
+function selected(state: Inspection, role: Role, id: number) {
+  return state.picked == null ? role === state.selected : id === state.picked;
+}
+
+/** Regroup the original index ranges into draws, sharing the stock vertices and paint. */
+export class PartLayout {
+  readonly group = new THREE.Group();
+  readonly profile: PieceInfo[] = [];
+  private readonly sources = new Map<Surface, Segment[]>();
+  private readonly slices = new Map<Surface, Slice>();
+  private readonly framing = new THREE.Box2();
+  private readonly accent = new THREE.MeshStandardMaterial({
+    color: 0x3be4d3, emissive: 0x08605b, roughness: .34, metalness: .28, side: THREE.DoubleSide,
+  });
+  private previous: Inspection | null = null;
+
+  add(mesh: Surface, ranges: Piece[], material: number) {
+    const {index, attributes: {position}} = mesh.geometry;
+    const sections: Segment[] = [];
+    let start = 0;
+    const vertex = new THREE.Vector3();
+    for (const [count, role, source] of ranges) {
+      // Use the entire island for handedness. A bolt near a wheel may have its first point on the inboard edge.
+      const indices = index!.array.subarray(start, start + count);
+      let x = 0, z = 0;
+      const box = new THREE.Box3();
+      for (const i of indices) {
+        vertex.fromBufferAttribute(position, i);
+        box.expandByPoint(vertex);
+        x += vertex.x;
+        z += vertex.z;
+      }
+      sections.push({id: this.profile.length, indices, side: x < 0 ? -1 : 1, end: z < 0 ? -1 : 1});
+      this.profile.push({role, source, material, min: box.min.toArray(), max: box.max.toArray()});
+      start += count;
+    }
+    if (start !== index!.count) throw new Error("Missing garage geometry");
+    this.sources.set(mesh, sections);
+  }
+
+  private clear() {
+    this.group.clear();
+    for (const mesh of this.slices.keys()) mesh.geometry.dispose();
+    this.slices.clear();
+  }
+
+  private arrange(state: Inspection) {
+    this.clear();
+    const shift = new THREE.Vector3();
+    for (const [surface, pieces] of this.sources) {
+      const batches = new Map<string, Slice>();
+      for (const piece of pieces) {
+        if (state.hidden.has(piece.id)) continue;
+        const role = state.edits[piece.id] ?? this.profile[piece.id].role;
+        displacement(shift, role, piece);
+        const key = [role, shift.x, shift.z, state.picked === piece.id].join("/");
+        if (!batches.has(key)) batches.set(key, {role, surface, shift: shift.clone(), pieces: []});
+        batches.get(key)!.pieces.push(piece);
+      }
+      for (const slice of batches.values()) {
+        const geometry = new THREE.BufferGeometry();
+        for (const [name, attr] of Object.entries(surface.geometry.attributes)) geometry.setAttribute(name, attr);
+        const indices = new Uint32Array(slice.pieces.reduce((n, p) => n+p.indices.length, 0));
+        let offset = 0;
+        for (const p of slice.pieces) { indices.set(p.indices, offset); offset += p.indices.length; }
+        geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+        const mesh = new THREE.Mesh(geometry, surface.material);
+        this.group.add(mesh);
+        this.slices.set(mesh, slice);
+      }
+    }
+  }
+
+  apply(state: Inspection) {
+    if (this.previous?.edits !== state.edits || this.previous.picked !== state.picked ||
+        this.previous.hidden !== state.hidden) this.arrange(state);
+    this.previous = state;
+    for (const [mesh, slice] of this.slices) {
+      const focused = selected(state, slice.role, slice.pieces[0].id);
+      mesh.visible = !state.solo || focused;
+      mesh.position.copy(slice.shift).multiplyScalar(state.spread);
+      mesh.material = focused && !state.solo ? this.accent : slice.surface.material;
+      mesh.castShadow = slice.surface.castShadow;
+      mesh.receiveShadow = slice.surface.receiveShadow;
+    }
+  }
+
+  /** Shared index buffers at the original mounting position, also during isolation. */
+  selection() {
+    const result: THREE.BufferGeometry[] = [];
+    if (this.previous) for (const [mesh, slice] of this.slices)
+      if (selected(this.previous, slice.role, slice.pieces[0].id)) result.push(mesh.geometry);
+    return result;
+  }
+
+  /** Fit the camera to the projected corners of each piece. Keep the same framing
+   * while hiding pieces so restoring a bumper or spoiler never puts it offscreen. */
+  frame(camera: THREE.PerspectiveCamera, origin: THREE.Vector3, width: number, height: number, state: Inspection | null) {
+    camera.updateMatrixWorld();
+    const box = this.framing.makeEmpty(), corner = new THREE.Vector3(), shift = new THREE.Vector3();
+    const projected = new THREE.Vector2();
+    for (const pieces of this.sources.values()) for (const piece of pieces) {
+      const {id} = piece;
+      const {min, max, role} = this.profile[id];
+      const group = state?.edits[id] ?? role;
+      if (state?.solo && (state.hidden.has(id) || !selected(state, group, id))) continue;
+      displacement(shift, group, piece).multiplyScalar(state?.spread ?? 0).add(origin);
+      for (let i=0; i<8; i++) {
+        corner.set(i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]);
+        corner.add(shift).applyMatrix4(camera.matrixWorldInverse);
+        if (-corner.z > camera.near) box.expandByPoint(projected.set(corner.x/-corner.z, corner.y/-corner.z));
+      }
+    }
+    this.resize(camera, width, height);
+  }
+
+  /** Reuse the last automatic framing after a manual orbit or zoom. Restoring
+   * the window size then returns to exactly the same projection. */
+  resize(camera: THREE.PerspectiveCamera, width: number, height: number) {
+    const box = this.framing;
+    if (box.isEmpty()) return;
+    // Reserve room above and below for the title and camera buttons. The
+    // horizontal margin also accommodates the workshop's bolt-on parts.
+    const top = Math.min(height*.24, width < 590 ? 96 : 134);
+    const bottom = Math.min(height*.16, 68);
+    const centre = box.getCenter(new THREE.Vector2());
+    const size = box.getSize(new THREE.Vector2());
+    const pixels = Math.min(width * .86 / size.x, (height-top-bottom) / size.y, height * 3);
+    camera.fov = THREE.MathUtils.radToDeg(2*Math.atan(height/(2*pixels)));
+    camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + (bottom-top)/2, width, height);
+  }
+
+  /** The exploded view only translates pieces, so each local box stays axis-aligned. */
+  bounds() {
+    const box = new THREE.Box3(), point = new THREE.Vector3();
+    for (const [mesh, slice] of this.slices) if (mesh.visible) {
+      for (const {id} of slice.pieces) {
+        const {min, max} = this.profile[id];
+        box.expandByPoint(point.fromArray(min).add(mesh.position));
+        box.expandByPoint(point.fromArray(max).add(mesh.position));
+      }
+    }
+    return box;
+  }
+
+  pick(ray: THREE.Raycaster) {
+    const targets = this.group.children.filter(child => child.visible);
+    const hit = ray.intersectObjects(targets, false)[0];
+    if (!hit || hit.faceIndex == null) return;
+    let offset = hit.faceIndex * 3;
+    for (const piece of this.slices.get(hit.object as Surface)!.pieces) {
+      if (offset < piece.indices.length) return piece.id;
+      offset -= piece.indices.length;
+    }
+  }
+
+  dispose() {
+    this.clear();
+    this.sources.clear();
+    this.accent.dispose();
+  }
+}
