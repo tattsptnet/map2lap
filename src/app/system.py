@@ -105,16 +105,20 @@ def _processes():
         yield int(pid), name, " ".join(cmd)
 
 
+def _tasklist(query):
+    """Run a Windows process query without opening a console for each poll of the detached drive watcher."""
+    # (tasklist answers in the console code page, with umlauts on German Windows: cp850 output wasn't readable as
+    # Python's cp1252 and the check crashed as soon as AC wasn't running)
+    return subprocess.run(["tasklist", "/FI", query, "/NH"], capture_output=True, text=True, encoding="oem",
+                          errors="replace", creationflags=subprocess.CREATE_NO_WINDOW).stdout or ""
+
+
 def running(exe):
     """Whether a program runs (acs.exe, steam.exe; on Linux steam.exe is Steam's own "steam")."""
     if not WIN:
         want = "steam" if exe.lower() == "steam.exe" else exe.lower()
         return any(name.lower() == want for _, name, _ in _processes())
-    # (tasklist answers in the console code page, with umlauts on German Windows: cp850 output wasn't readable as
-    # Python's cp1252 and the check crashed as soon as AC wasn't running)
-    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True, text=True,
-                         encoding="oem", errors="replace").stdout or ""
-    return exe.lower() in out.lower()
+    return exe.lower() in _tasklist(f"IMAGENAME eq {exe}").lower()
 
 
 def is_python(pid):
@@ -126,8 +130,7 @@ def is_python(pid):
                 return b"python" in f.read().lower()
         except (OSError, ValueError):
             return False
-    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, encoding="oem",
-                         errors="replace").stdout
+    out = _tasklist(f"PID eq {pid}")
     return str(pid) in out and ("python" in out.lower() or "map2lap" in out.lower())
 
 
