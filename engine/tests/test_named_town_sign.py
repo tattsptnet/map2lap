@@ -32,7 +32,7 @@ class NamedSignTest(unittest.TestCase):
             (root / 'signs_1_2_0.json').write_text('{')
             townsigns.install_places(root, 1, [(0, 0), (1, 0), (2, 0), (3, 0)], root, 'AT')
             file = root / 'data/map2lap_settlements.json'
-            self.assertEqual(json.loads(file.read_text()), {'version': 1, 'places': [[5., -30., 'village', 'Dürnstein']]})
+            self.assertEqual(json.loads(file.read_bytes()), {'version': 1, 'places': [[5., -30., 'village', 'Dürnstein']]})
             townsigns.install_places(root, 1, [(0, 0)], root, 'FR')
             self.assertFalse(file.exists())
 
