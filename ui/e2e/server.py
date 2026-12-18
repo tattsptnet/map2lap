@@ -584,6 +584,10 @@ def stand_ins():
     """All that would reach out of TMP. Checked at the end: a test must never touch the real folders."""
     settings.FILE = os.path.join(TMP, "settings.json")
     server.ROOT = mytracks.ROOT = TMP
+    server.musicsource.DEMO = Path(TMP, "assets/music/synth_demo.ogg")
+    server.musicsource.IMPORTS = Path(TMP, "library/music")
+    server.musicsource.CATALOG = Path(TMP, "out/godosurf/songs")
+    server.musicsource.BUNDLED = Path(TMP, "assets/music/songs")
     materiallibrary.ROOT = TMP
     objectlibrary.ROOT = TMP
     surfaceindex.CACHE_ROOT = Path(TMP, "out", "editor-selection")
@@ -805,13 +809,14 @@ def stand_ins():
     mapcache.usage = lambda: (5000000, 3)
     mapcache.clear = lambda: (calls.append(["map data cleared"]), 5000000)[1]
     real_play = server.play
-    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None):
-        if stock_layout is not None:
+    def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50, music_shuffle=False, music_off=False, music_live=None):
+        if stock_layout is not None or Path(AC, "content/tracks", name, server.musictrack.MARKER).is_file():
             race = Path(server.race_ini())
             if not race.exists():
                 race.parent.mkdir(exist_ok=True)
                 race.write_text("[RACE]\nMODEL=car_a\n")
-            return real_play(name, clock, weather_options, car, session=session, laps=laps, ai=ai, grip=grip, stock_layout=stock_layout)
+            return real_play(name, clock, weather_options, car, session=session, laps=laps, ai=ai, grip=grip, stock_layout=stock_layout,
+                             music_no_damage=music_no_damage, music_no_fuel=music_no_fuel, music_traffic=music_traffic, music_oncoming=music_oncoming, music_density=music_density, music_speed=music_speed, music_balance=music_balance, music_shuffle=music_shuffle, music_off=music_off)
         calls.append(["play", name] if laps is None else ["play", name, laps])
         if record:
             return real_play(name, clock, weather_options, car, session=session, record=True)

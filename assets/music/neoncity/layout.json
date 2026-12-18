@@ -1,0 +1,42 @@
+[
+  {
+    "name": "nocol_nc_arkade",
+    "width": 18.0,
+    "depth": 14.0
+  },
+  {
+    "name": "nocol_nc_cafe",
+    "width": 12.0,
+    "depth": 10.5
+  },
+  {
+    "name": "nocol_nc_club",
+    "width": 16.5,
+    "depth": 14.4
+  },
+  {
+    "name": "nocol_nc_kino",
+    "width": 14.0,
+    "depth": 12.0
+  },
+  {
+    "name": "nocol_nc_mix",
+    "width": 14.5,
+    "depth": 12.5
+  },
+  {
+    "name": "nocol_nc_nova",
+    "width": 13.0,
+    "depth": 11.3
+  },
+  {
+    "name": "nocol_nc_radio",
+    "width": 15.0,
+    "depth": 11.8
+  },
+  {
+    "name": "nocol_nc_vinyl",
+    "width": 11.0,
+    "depth": 11.0
+  }
+]

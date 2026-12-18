@@ -9,7 +9,7 @@ import {screenPoint, LEFT_BUTTON, LEFT_HELD, CLICK_PX} from "./pointer";
 import type {ModelDraw} from "./modelDraw";
 import type {TreeFxDraw} from "./treeFx";
 import type {Selection} from "./selection";
-import {STRUCTURAL, type TrackObjects} from "./trackObjects";
+import {FIXED, STRUCTURAL, type TrackObjects} from "./trackObjects";
 
 /** The vertices of an object in one mesh as they were when it was taken up: their numbers, their floats in that order. */
 interface GrabbedVertices {
@@ -109,15 +109,16 @@ export class ObjectMover {
     this.pendingPivots.clear();
   }
 
-  /** Whether Move can take it: not a span of wires, which goes where its poles go. */
+  /** Whether Move can take it: not a span of wires, which goes where its poles go, nor a FIXED kind. */
   canMove(id: string) {
-    const at = id.lastIndexOf("#"), list = this.host.data()?.objects?.[id.slice(0, at)];
-    return list?.kinds[Number(id.slice(at + 1))] !== "power line";
+    const at = id.lastIndexOf("#"), kind = this.host.data()?.objects?.[id.slice(0, at)]?.kinds[Number(id.slice(at + 1))];
+    return kind !== "power line" && !FIXED.has(kind ?? "");
   }
 
   canCopy(id: string) {
     const at = id.lastIndexOf("#"), list = this.host.data()?.objects?.[id.slice(0, at)];
-    return !list || !STRUCTURAL.has(list.kinds[Number(id.slice(at + 1))]);
+    const kind = list?.kinds[Number(id.slice(at + 1))] ?? "";
+    return !list || !(STRUCTURAL.has(kind) || FIXED.has(kind));
   }
 
   /** Where an object stands now, what it is turned and scaled around (placement.py): a listed one's place as the draft moved it; a tree's or

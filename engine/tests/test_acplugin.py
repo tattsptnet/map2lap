@@ -163,7 +163,8 @@ class ArtifactTest(unittest.TestCase):
 
     def test_both_packagers_reject_stale_or_missing_plugin_before_packaging(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(make_release, 'HERE', temp), \
-             patch.object(make_release, 'check_snow_worker'), patch.object(make_release, 'DIST', temp), \
+             patch.object(make_release, 'check_weather_worker'), patch.object(make_release, 'check_music_worker'), \
+             patch.object(make_release, 'DIST', temp), \
              patch.object(make_release, 'files', side_effect=AssertionError('packaging started')), \
              patch.object(make_release, 'fetch', side_effect=AssertionError('download started')):
             for path in (*INPUTS, DLL, RECEIPT):

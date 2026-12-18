@@ -18,7 +18,7 @@ from track import obj_to_kn5, parallel
 AC = settings.ac_path()         # (generator page: Settings; else found through Steam)
 OBJ = os.path.join(ROOT, "out", "obj", "track.obj")
 
-SURFACES = """\
+SURFACES_TEMPLATE = """\
 [SURFACE_0]
 KEY=ROAD
 FRICTION=0.98
@@ -71,10 +71,10 @@ VIBRATION_LENGTH=0
 KEY=GRAVEL
 FRICTION=0.75
 DAMPING=0.02
-WAV=grass.wav
+WAV={gravel_wav}
 WAV_PITCH=0
 FF_EFFECT=0
-DIRT_ADDITIVE=1
+{gravel_dirt}
 IS_VALID_TRACK=1
 BLACK_FLAG_TIME=0
 SIN_HEIGHT=0.01
@@ -90,6 +90,7 @@ RANDOMIZED_CARS_POSITIONING=0, 0
 [_SCRIPTING_PHYSICS]
 ALLOW_TRACK_SCRIPTS=1
 """
+SURFACES = SURFACES_TEMPLATE.format(gravel_wav="grass.wav", gravel_dirt="DIRT_ADDITIVE=1")
 # No KEY=WALL: AC treats meshes "<digit>WALL..." as collision walls (Kunos' Magione: 07WALL006 etc., WALL is not in
 # surfaces.ini). Defined as a surface, WALL turned into drivable ground and cars drove through houses.
 
@@ -213,6 +214,53 @@ def _road_mask(part, view):
     return int(lo[0]), int(lo[1]), im.size, im.tobytes()
 
 
+def write_map(root, preview, route, parts, bounds, geometry):
+    """Write minimap, calibration, outline and preview from tile parts or (AC vertices, surface triangles)."""
+    if parts:                       # generator: tile part files, extent from the tiles (fast, little RAM)
+        x0, z0, x1, z1 = bounds
+    else:                           # (old way: read the whole OBJ; 43 GB of RAM and half an hour on 300 km)
+        V, faces = geometry
+        x0, z0, x1, z1 = V[:, 0].min(), V[:, 2].min(), V[:, 0].max(), V[:, 2].max()
+    extent = max(x1 - x0, z1 - z0)
+    margin, scale = 20, max(1.0, extent / MAP_MAX_PX)  # 1 pixel per metre, coarser on long routes
+    w = int((x1 - x0) / scale) + 2 * margin
+    h = int((z1 - z0) / scale) + 2 * margin
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if parts:
+        mask = Image.new("L", (w, h), 0)
+        n = parallel.workers(len(parts))
+        with parallel.pool(n) as ex:
+            for r in ex.map(_road_mask, parts, [(x0, z0, scale, margin)] * len(parts),
+                            chunksize=max(1, len(parts) // (4 * n))):
+                if r is not None:
+                    ox, oy, size, data = r
+                    mask.paste(255, (ox, oy), Image.frombytes("L", size, data))
+        img.paste((255, 255, 255, 255), mask=mask)
+    else:
+        for key in ("1ROAD", "1GRAVEL"):
+            for t in faces.get(key, []):
+                d.polygon([((V[i, 0] - x0) / scale + margin, (V[i, 2] - z0) / scale + margin) for i in t],
+                          fill=(255, 255, 255, 255))
+    if route is not None and len(route) > 1:    # ENU -> AC (x, z = -north) -> pixels like the roads
+        px = [((e - x0) / scale + margin, (-n - z0) / scale + margin) for e, n in route]
+        d.line(px, fill=ROUTE_RGBA, width=ROUTE_W, joint="curve")
+        for (x, y), col in ((px[-1], (220, 40, 40, 255)), (px[0], (40, 200, 60, 255))):
+            d.ellipse([x - MARK_R, y - MARK_R, x + MARK_R, y + MARK_R], fill=col, outline=(0, 0, 0, 255), width=2)
+    img.save(os.path.join(root, "map.png"))
+    with open(os.path.join(root, "data", "map.ini"), "w", encoding="utf-8") as f:
+        f.write(f"[PARAMETERS]\nWIDTH={w}\nHEIGHT={h}\nMARGIN={margin}\nSCALE_FACTOR={scale}\n"
+                f"X_OFFSET={-x0 + margin * scale:.3f}\nZ_OFFSET={-z0 + margin * scale:.3f}\nDRAWING_SIZE=10\nMAX_SIZE=1000\n")
+    img.resize((max(1, w * 365 // max(w, h)), max(1, h * 365 // max(w, h)))).save(os.path.join(root, "ui", "outline.png"))
+    if preview and os.path.exists(preview):
+        Image.open(preview).convert("RGB").resize((355, 200)).save(os.path.join(root, "ui", "preview.png"))
+    else:                                       # (preview from the minimap: roads white on dark)
+        bg = Image.new("RGB", img.size, (40, 44, 40))
+        bg.paste(img, mask=img.split()[3])
+        bg.thumbnail((355, 200))
+        bg.save(os.path.join(root, "ui", "preview.png"))
+
+
 def make(name, title, obj=OBJ, preview=os.path.join(ROOT, "out", "check_top.png"), city="", country="", geotags=None,
          extra_description="", route=None, log=print, parts=None, bounds=None, point_to_point=False, trees=None, pitboxes=obj_to_kn5.GATE_SLOTS,
          ground_colour_credit=""):
@@ -242,49 +290,7 @@ def make(name, title, obj=OBJ, preview=os.path.join(ROOT, "out", "check_top.png"
         from scenery import water                            # (only here: needs BeamNG.Earth's path from build_tiles)
         water.write_anim(os.path.join(root, "extension"), tex_dir)
 
-    if parts:                       # generator: tile part files, extent from the tiles (fast, little RAM)
-        x0, z0, x1, z1 = bounds
-    else:                           # (old way: read the whole OBJ; 43 GB of RAM and half an hour on 300 km)
-        V, faces = read_obj(obj)
-        x0, z0, x1, z1 = V[:, 0].min(), V[:, 2].min(), V[:, 0].max(), V[:, 2].max()
-    extent = max(x1 - x0, z1 - z0)
-    margin, scale = 20, max(1.0, extent / MAP_MAX_PX)  # 1 pixel per metre, coarser on long routes
-    w = int((x1 - x0) / scale) + 2 * margin
-    h = int((z1 - z0) / scale) + 2 * margin
-    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    if parts:
-        mask = Image.new("L", (w, h), 0)
-        n = parallel.workers(len(parts))
-        with parallel.pool(n) as ex:
-            for r in ex.map(_road_mask, parts, [(x0, z0, scale, margin)] * len(parts),
-                            chunksize=max(1, len(parts) // (4 * n))):
-                if r is not None:
-                    ox, oy, size, data = r
-                    mask.paste(255, (ox, oy), Image.frombytes("L", size, data))
-        img.paste((255, 255, 255, 255), mask=mask)
-    else:
-        for key in ("1ROAD", "1GRAVEL"):
-            for t in faces.get(key, []):
-                d.polygon([((V[i, 0] - x0) / scale + margin, (V[i, 2] - z0) / scale + margin) for i in t],
-                          fill=(255, 255, 255, 255))
-    if route is not None and len(route) > 1:    # ENU -> AC (x, z = -north) -> pixels like the roads
-        px = [((e - x0) / scale + margin, (-n - z0) / scale + margin) for e, n in route]
-        d.line(px, fill=ROUTE_RGBA, width=ROUTE_W, joint="curve")
-        for (x, y), col in ((px[0], (40, 200, 60, 255)), (px[-1], (220, 40, 40, 255))):
-            d.ellipse([x - MARK_R, y - MARK_R, x + MARK_R, y + MARK_R], fill=col, outline=(0, 0, 0, 255), width=2)
-    img.save(os.path.join(root, "map.png"))
-    with open(os.path.join(root, "data", "map.ini"), "w", encoding="utf-8") as f:
-        f.write(f"[PARAMETERS]\nWIDTH={w}\nHEIGHT={h}\nMARGIN={margin}\nSCALE_FACTOR={scale}\n"
-                f"X_OFFSET={-x0 + margin * scale:.3f}\nZ_OFFSET={-z0 + margin * scale:.3f}\nDRAWING_SIZE=10\nMAX_SIZE=1000\n")
-    img.resize((max(1, w * 365 // max(w, h)), max(1, h * 365 // max(w, h)))).save(os.path.join(root, "ui", "outline.png"))
-    if preview and os.path.exists(preview):
-        Image.open(preview).convert("RGB").resize((355, 200)).save(os.path.join(root, "ui", "preview.png"))
-    else:                                       # (preview from the minimap: roads white on dark)
-        bg = Image.new("RGB", img.size, (40, 44, 40))
-        bg.paste(img, mask=img.split()[3])
-        bg.thumbnail((355, 200))
-        bg.save(os.path.join(root, "ui", "preview.png"))
+    write_map(root, preview, route, parts, bounds, None if parts else read_obj(obj))
     ui = {"name": title, "description": ("Generated by Map2Lap from open data. " + extra_description +
           " Map data © OpenStreetMap contributors, Overture Maps Foundation; elevation: Mapterhorn; land cover: "
           "© ESA WorldCover project 2021; tree heights: Meta and WRI." +

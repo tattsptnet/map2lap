@@ -200,6 +200,21 @@ test("a change undone before it went out sends only its Redo step: the draft is 
   expect(edits.state().save).toBe("saved");
 });
 
+test("returning a rotated object to its original pose refreshes the exact source vertices", async () => {
+  const {s, edits} = await started();
+  const house = {id: "tile#0", x: 0, y: 0, z: 0, turn: 5, scale: 1};
+  const answers: (ReadonlySet<number> | null | undefined)[] = [];
+  edits.setOnMeshes((_meshes, _revision, _more, _trees, previewed) => answers.push(previewed));
+  for (const [i, turn] of [5, 0].entries()) {
+    edits.place([{...house, turn}], undefined, new Set([3]));
+    edits.saveNow();
+    s.asked[i].answer(json({revision: 4+i, meshes: [3]}));
+    await settle();
+  }
+  expect(answers).toEqual([new Set([3]), null]);
+  edits.stop();
+});
+
 test("a local transform during Undo still reconciles the mesh that Undo changed", async () => {
   const {s, edits} = await started();
   const house = {id: "tile#0", x: 0, y: 1, z: 0, turn: 0, scale: 1};

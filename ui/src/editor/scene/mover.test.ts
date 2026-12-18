@@ -128,3 +128,11 @@ test("history previews a generated object's target position before its mesh is r
   expect(d.delta().toArray()).toEqual([0, 0, 0]);
   d.mesh.geometry.dispose();
 });
+
+test("an imported Kunos layout's ground is picked for its material but never moved or copied", () => {
+  // (kunosobjects.GROUND_KIND: moved, it left a hole over physics that stays, Barcelona's sand trap Object75870_SUB9)
+  const host = {data: () => ({objects: {kunos: {at: [[0, 0, 0], [0, 0, 0]], kinds: ["kunos", "kunos_ground"]}}})} as unknown as MoverHost;
+  const mover = new ObjectMover(host);
+  expect([mover.canMove("kunos#0"), mover.canCopy("kunos#0")]).toEqual([true, true]);
+  expect([mover.canMove("kunos#1"), mover.canCopy("kunos#1")]).toEqual([false, false]);
+});

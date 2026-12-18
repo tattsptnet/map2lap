@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -110,13 +111,13 @@ def live_view(race):
             "cars": [car_view(car) for car in cars]}
 
 
-def _ini(data):
+def _ini(data, filename="race.ini"):
     ini = configparser.ConfigParser(interpolation=None, strict=False)
     ini.optionxform = str
     try:
         ini.read_string(data.decode("utf-8-sig"))
     except (configparser.Error, UnicodeError) as exc:
-        raise Refused("Assetto Corsa's race.ini could not be read.") from exc
+        raise Refused(f"Assetto Corsa's {filename} could not be read.") from exc
     return ini
 
 
@@ -285,18 +286,96 @@ def prepare(path, ticket, skin, *, effects=True, ac=None):
         prepare_session(path, ini, password=ticket["password"], precipitation=precipitation)
 
 
-def prepare_session(path, ini, *, password=None, precipitation=None):
-    """Back up race.ini and install a temporary AC session, optionally with track-local precipitation."""
+_DAMAGE_FUEL = ("DAMAGE", "VISUALDAMAGE", "FUEL_RATE")
+
+
+def _ini_bytes(ini):
+    """Serialize an AC session or assists configuration. Pure."""
+    stream = io.StringIO()
+    ini.write(stream, space_around_delimiters=False)
+    return stream.getvalue().encode()
+
+
+def _music_assists(original, keys):
+    """Disable the selected keys in the driver's assists configuration. Pure."""
+    ini = _ini(original or b"", "assists.ini")
+    if "ASSISTS" not in ini:
+        ini.add_section("ASSISTS")
+    ini["ASSISTS"].update(dict.fromkeys(keys, "0"))
+    return _ini_bytes(ini)
+
+
+def _restore_assists(path, saved, keys):
+    """Restore the driver's assists after play, retaining changes another launcher made during the drive."""
+    if not path.exists():
+        return
+    original = base64.b64decode(saved) if saved is not None else None
+    current = path.read_bytes()
+    if current == original:
+        return
+    if current == _music_assists(original, keys):
+        if original is None:
+            path.unlink()
+        else:
+            _write(path, original)
+        return
+    try:
+        edited = _ini(current, "assists.ini")
+    except Refused:
+        return  # Another program replaced the file. Leave its version intact.
+    previous = _ini(original or b"", "assists.ini")
+    changed = False
+    for key in keys:
+        if edited.get("ASSISTS", key, fallback=None) == "0":
+            if previous.has_option("ASSISTS", key):
+                edited["ASSISTS"][key] = previous["ASSISTS"][key]
+            else:
+                edited.remove_option("ASSISTS", key)
+            changed = True
+    if changed:
+        _write(path, _ini_bytes(edited))
+
+
+def _stage_shuffle(folder, files):
+    """Expose cached files inside the track, the only place CSP track scripts can read them."""
+    folder.mkdir()
+    for source in files:
+        target = folder / source.name
+        try:
+            target.hardlink_to(source)
+        except OSError:
+            # A track on a different drive cannot share hard links with the AC cache.
+            shutil.copyfile(source, target)
+
+
+def _remove_session_files(record):
+    """Remove only this session's files, including after an interrupted launch."""
+    folder = Path(record["folder"])
+    for name in record["files"]:
+        (folder / name).unlink(missing_ok=True)
+    if folder.is_dir() and not any(folder.iterdir()):
+        folder.rmdir()
+
+
+def prepare_session(path, ini, *, password=None, precipitation=None, disabled_assists=(), shuffle=None, live_folder=None):
+    """Back up race.ini and install a temporary session with its requested weather and driving assists."""
     from app import weather
     with _files:
         if pending(path):
             raise Refused("A drive is already being prepared.")
         original = path.read_bytes() if path.exists() else None
-        stream = io.StringIO()
-        ini.write(stream, space_around_delimiters=False)
-        data = stream.getvalue().encode()
+        data = _ini_bytes(ini)
         saved = dict(original=base64.b64encode(original).decode() if original is not None else None, started=time.time(),
                      digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(password.encode()).hexdigest() if password else None)
+        if live_folder:
+            # Only the session's own files. A user file added mid-drive keeps its parent.
+            saved["live"] = dict(folder=str(live_folder), files=[
+                str(p.relative_to(live_folder)) for p in live_folder.rglob("*") if p.is_file()])
+        if shuffle:
+            folder, files = shuffle
+            if folder.exists():
+                raise Refused("The track's shuffle folder is already in use.")
+            saved["shuffle"] = dict(folder=str(folder), files=[source.name for source in files])
         if precipitation is not None:
             ext = precipitation / "extension"
             script = f"map2lap_lobby_{uuid.uuid4().hex}.lua"
@@ -304,8 +383,18 @@ def prepare_session(path, ini, *, password=None, precipitation=None):
             config = ext / "ext_config.ini"
             saved["weather"] = dict(folder=str(ext), script=script, digest=hashlib.sha256(source).hexdigest(),
                                     had_folder=ext.is_dir(), had_config=config.is_file())
+        if disabled_assists:
+            assists = path.with_name("assists.ini")
+            before = assists.read_bytes() if assists.exists() else None
+            disabled = _music_assists(before, disabled_assists)
+            saved["assist_keys"] = disabled_assists
+            saved["assists"] = base64.b64encode(before).decode() if before is not None else None
         _write(_backup(path), json.dumps(saved).encode())
         try:
+            if shuffle:
+                _stage_shuffle(*shuffle)
+            if disabled_assists:
+                _write(assists, disabled)
             if "weather" in saved:
                 ext.mkdir(exist_ok=True)
                 _write(ext / script, source)
@@ -324,8 +413,20 @@ def restore(path):
         if not backup.is_file():
             return
         saved = json.loads(backup.read_bytes())
+        if "assists" in saved:
+            _restore_assists(path.with_name("assists.ini"), saved["assists"], saved.get("assist_keys", _DAMAGE_FUEL))
         if saved.get("weather"):
             _restore_weather(saved["weather"])
+        if saved.get("shuffle"):
+            _remove_session_files(saved["shuffle"])
+        if saved.get("live"):
+            record = saved["live"]
+            folder = Path(record["folder"])
+            _remove_session_files(record)
+            for name in ("ai", "data", "extension", "ui", ""):
+                part = folder/name
+                if part.is_dir() and not any(part.iterdir()):
+                    part.rmdir()
         data = path.read_bytes() if path.exists() else b""
         if hashlib.sha256(data).hexdigest() == saved["digest"]:
             if saved["original"] is None:
@@ -377,7 +478,33 @@ def cleanup(path, digest):
         return
     while not system.running("acs.exe") and time.time() < saved["started"] + 90:
         time.sleep(1)
-    while system.running("acs.exe"):
-        time.sleep(1)
+    _watch_drive(saved.get("live"))
     if backup.exists() and json.loads(backup.read_bytes()).get("watcher") == os.getpid():
         restore(path)
+
+
+def _watch_drive(live):
+    """Keep reading the radio worker independently of the page until AC exits."""
+    session = None
+    if live:
+        ext = Path(live["folder"])/"extension"
+        if (ext/"live_audio.txt").exists():
+            try:
+                from track import songradio
+                session = songradio.Session(ext)
+            except Exception as error:
+                print("Radio analysis unavailable", error, flush=True)
+    try:
+        while system.running("acs.exe"):
+            if session:
+                try:
+                    session.poll()
+                except Exception as error:
+                    # Keep the last complete road during a reconnect. A failed
+                    # measurement must never prevent restoring the session.
+                    session.close()
+                    print("Radio analysis interrupted", error, flush=True)
+            time.sleep(1)
+    finally:
+        if session:
+            session.close()

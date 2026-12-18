@@ -1,16 +1,21 @@
 import {useId, useLayoutEffect, useRef, type ReactNode} from "react";
 import {buildOptionRows, fmtBytes, fmtDate, fmtLap, fmtSize, fmtTime} from "../format";
 import {MAX_KM, type Selection} from "../hooks/useNewTrack";
-import type {BestLap, BuildOptions, BuildStatus, KunosTrack, Mode, Progress as BuildProgress, Tab, Track, TrackGroup} from "../types";
+import type {BestLap, BuildOptions, BuildStatus, KunosTrack, Mode, MusicKind, MusicTrack, Progress as BuildProgress, SongChoice, Tab, Track, TrackGroup} from "../types";
+import {ELEVATION_PROFILES, KIND_LABELS, LENGTH_LABELS, lanesLabel, legacyLanes, musicTiming, settingLabel} from "../musicSettings";
 import {CodeField} from "./CodeField";
 import {TickIcon} from "./icons";
 import styles from "./StatusCard.module.css";
 
-const PHASES: Record<string, string> = {route: "Calculating route", download: "Downloading map data",
+const ROAD_PHASES = {route: "Calculating route", download: "Downloading map data",
                                         tiles: "Building road tiles",
                                         scenery: "Terrain, trees & buildings", distant: "Distant terrain",
                                         kn5: "Writing track file", ai_line: "Generating AI line …", clean: "Cleaning up"};
-const ROUTE_STEPS = Object.keys(PHASES);
+const SONG_PHASES = {song_road: "Laying out road", song_scenery: "Scenery & pit lane", song_files: "Writing track file",
+                     ai_line: ROAD_PHASES.ai_line, install: "Installing in Assetto Corsa"};
+const PHASES: Record<string, string> = {...ROAD_PHASES, ...SONG_PHASES};
+const SONG_STEPS = Object.keys(SONG_PHASES);
+const ROUTE_STEPS = Object.keys(ROAD_PHASES);
 const AREA_STEPS = ROUTE_STEPS.filter(phase => phase !== "route" && phase !== "ai_line");
 
 const BADGES = {run: styles.run, ok: styles.ok, bad: styles.bad, warn: styles.warn, "": ""};
@@ -90,6 +95,26 @@ function TrackTimes({stage, circuit, best}: {stage?: boolean; circuit: boolean; 
   return (circuit || best) && <BestLapSummary best={best} label="Best lap" />;
 }
 
+/** A song track's layout and size, and its song where the analysis is known. */
+function SongStats({song: m}: {song: Omit<SongChoice, "title" | "state" | "lanes" | "mixed_lanes"> & {lanes?: number | null; mixed_lanes?: boolean}}) {
+  const setting = settingLabel(m.kind, m.setting);
+  return <dl className={styles.stats}>
+    <Stat label="Type" value={KIND_LABELS[m.kind]} />
+    {m.kind === "route" && <Stat label="Elevation" value={ELEVATION_PROFILES[m.profile ?? "mountain"].label} />}
+    {m.length_m != null && <Stat label="Length" value={fmtSize({area_m: null, length_m: m.length_m})} />}
+    {setting && <Stat label={LENGTH_LABELS[m.kind]} value={setting} />}
+    {m.kind !== "highway" && <Stat label="Curviness" value={`${m.curviness ?? 100}%`} />}
+    <Stat label="Lanes" value={lanesLabel(m.lanes ?? legacyLanes(m.kind), !!m.mixed_lanes)} />
+    {m.duration != null && <Stat label="Song" value={fmtTime(m.duration)} />}
+    {m.bpm != null && <Stat label="Tempo" value={`${Math.round(m.bpm)} BPM`} />}
+    {m.kn5_bytes != null && <Stat label="Track file" value={fmtBytes(m.kn5_bytes)} />}
+  </dl>;
+}
+
+const CHOICE_BADGES: Record<SongChoice["state"], Shown["badge"]> = {
+  new: ["Not built", ""], built: ["Song", "ok"], changed: ["Changed", "warn"],
+};
+
 /** A picked track's lines. */
 function PickedTrack({track: t, version, repair}: {track: Track; version: string; repair?: boolean}) {
   const was = t.version ? `Map2Lap ${t.version}` : "an earlier Map2Lap";
@@ -141,11 +166,11 @@ function OfficialTrack({track: t, installing, failed}: {track: Track; installing
 }
 
 /** What the card shows: a build's progress or result, the picked track, or what is selected. Pure. */
-function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: Mode; group: TrackGroup; picked: Track | undefined; kunos?: KunosTrack;
+function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: Mode; group: TrackGroup; picked: Track | undefined; kunos?: KunosTrack; song?: MusicTrack; choice?: SongChoice;
                      title: string; installed: Track | undefined; selection: Selection | null; width: number;
                      options: BuildOptions; hasTracks: boolean; version: string; repair?: boolean;
                      officialInstalling?: number | null; officialFailed?: string | null;
-                     playButton: (name: string, kind?: Mode, abTiming?: boolean) => ReactNode}): Shown {
+                     playButton: (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => ReactNode}): Shown {
   const {status: s, picked: t, selection: sel} = a;
   const circuit = a.mode === "circuit";
   const pinMode = circuit ? "Circuit" : "Route";
@@ -161,23 +186,31 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
     return {badge: ["Done", "ok"], time: fmtTime(r.seconds), body: (
       <>
         <h2 className={styles.title}>{a.installed?.title ?? r.title ?? r.name}</h2>
-        <dl className={styles.stats}>
+        {a.choice ? <SongStats song={{...a.choice, length_m: r.length_m, kn5_bytes: r.kn5_bytes}} /> : <dl className={styles.stats}>
           <Stat label={r.area_m ? "Dimensions" : "Length"} value={fmtSize(r)} />
           {!s.plan && a.installed?.width != null && <Stat label="Corridor" value={`±${Math.round(a.installed.width)} m`} />}
-          <Stat label="Tiles" value={r.tiles} />
+          {!s.plan?.music_song_id && <Stat label="Tiles" value={r.tiles} />}
           <Stat label="Track file" value={fmtBytes(r.kn5_bytes)} />
-        </dl>
-        <TrackTimes stage={abTiming} circuit={r.kind === "circuit"} best={a.installed?.best_lap} />
+        </dl>}
+        <TrackTimes stage={abTiming} circuit={r.kind === "circuit" || r.kind === "highway"} best={a.installed?.best_lap ?? a.choice?.best_lap} />
         <div className={styles.foot}><p className="small muted">Installed in Assetto Corsa.</p>{a.playButton(r.name, r.kind, abTiming)}</div>
       </>)};
   }
   if (a.showResult && s.state === "error") {
     return {badge: ["Error", "bad"], time: fmtTime(s.elapsed), body: (
-      <><p className={styles.err}>{s.error || "The build failed"}</p><p data-testid="build-error-hint" className="small muted">See the Build log.</p></>)};
+      <><p className={styles.err}>{s.error || "The build failed"}</p>{(s.plan || a.tab !== "music") && <p data-testid="build-error-hint" className="small muted">See the Build log.</p>}</>)};
   }
   if (a.showResult && s.state === "stopped") {
     return {badge: ["Stopped", "bad"], time: fmtTime(s.elapsed),
             body: big("Build stopped", "Nothing half-built was left in Assetto Corsa.")};
+  }
+  if (a.tab === "music") {
+    const m = a.choice;
+    return {badge: m ? CHOICE_BADGES[m.state] : ["Ready", ""], time: m?.built ? fmtDate(m.built) : undefined, body: m ? <>
+      <h2 className={styles.title}>{m.title}</h2>
+      <SongStats song={m} />
+      {m.state === "built" && <TrackTimes stage={m.kind === "route"} circuit={musicTiming(m.kind) === "circuit"} best={m.best_lap} />}
+    </> : big("Choose a song", "Import one or pick it from the list.")};
   }
   if (a.tab === "mine" && a.group === "kunos") {
     const k = a.kunos;
@@ -190,6 +223,14 @@ function shownOf(a: {status: BuildStatus; showResult: boolean; tab: Tab; mode: M
         {k.pitboxes != null && <Stat label="Pit boxes" value={k.pitboxes} />}
       </dl>
     </> : big("No layout selected", "")};
+  }
+  if (a.tab === "mine" && a.group === "songs") {
+    const m = a.song;
+    return {badge: ["Song", m ? "ok" : ""], time: m && fmtDate(m.built), body: m ? <>
+      <h2 className={styles.title}>{m.title}</h2>
+      <SongStats song={m} />
+      <TrackTimes stage={m.kind === "route"} circuit={musicTiming(m.kind) === "circuit"} best={m.best_lap} />
+    </> : big("No song track selected", "")};
   }
   if (t?.official) {
     const o = t.official;
@@ -274,15 +315,18 @@ export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: React
     return () => observer.disconnect();
   }, []);
   const {badge, time, body} = shownOf(props);
-  const {status, picked, selection, installed} = props;
+  const {status, picked, selection, installed, choice} = props;
+  const music = props.tab === "music";
   const building = status.state === "running" || status.state === "stopping";
   const job = building || (props.showResult && status.state !== "idle");
-  const preview = picked ? !picked.edited && !picked.official : props.tab === "new" && selection?.ok;
+  const preview = music ? choice && choice.state !== "built" : picked ? !picked.edited && !picked.official : props.tab === "new" && selection?.ok;
   const showPlan = job ? building || status.plan || status.progress || status.result : preview;
   const area = job && status.plan ? !status.plan.phases.includes("route") : job ? status.progress?.steps === AREA_STEPS.length || !!status.result?.area_m || !!installed?.area
     : picked ? !!picked.area : props.mode === "area";
   const options = job ? status.plan?.options ?? installed : props.options;
-  const phases = (job && status.plan?.phases) || (area ? AREA_STEPS : ROUTE_STEPS);
+  const songJob = job ? !!status.plan?.music_song_id : music;
+  const generateAiLine = music && !job ? choice?.generate_ai_line : options?.generate_ai_line;
+  const phases = (job && status.plan?.phases) || (songJob ? SONG_STEPS : area ? AREA_STEPS : ROUTE_STEPS);
   const corridor = job ? status.plan?.width : picked && !area ? props.width : undefined;
   return (
     <div className={styles.card} data-job={job || undefined} data-testid="status-card">
@@ -294,11 +338,11 @@ export function StatusCard(props: Parameters<typeof shownOf>[0] & {footer: React
         <div className={styles.body}>
           {body}
           {showPlan && <div className={styles.plan}>
-            {(job || props.tab === "new") && <>
+            {(job || music || props.tab === "new") && <>
               <h3>Build steps</h3>
-              <BuildSteps phases={phases} status={job ? status : undefined} generateAiLine={options?.generate_ai_line} />
+              <BuildSteps phases={phases} status={job ? status : undefined} generateAiLine={generateAiLine} />
             </>}
-            {options && <><h3>Build options</h3><OptionsSummary options={options} width={corridor} area={area} /></>}
+            {options && !songJob && <><h3>Build options</h3><OptionsSummary options={options} width={corridor} area={area} /></>}
           </div>}
         </div>
         {props.footer}

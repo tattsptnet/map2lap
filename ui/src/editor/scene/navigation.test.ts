@@ -16,6 +16,28 @@ function navigation(ground: number | null = 0) {
   return {nav, camera, changes: () => changes};
 }
 
+test("jumping to a song section positions the road camera and pauses the ride", () => {
+  const {nav, camera} = navigation(9);
+  nav.setRide(10, 3);
+  nav.toggleRide();
+  nav.seekRide(75);
+  nav.rideOn(.1);
+  expect(camera.position.toArray()).toEqual([0, 12, 75]);
+  expect(nav.ride?.moving).toBe(false);
+  nav.seekRide(120);
+  expect(camera.position.z).toBe(100);
+});
+
+test("a layout without a grid starts over the AI line and rides at its measured road height", () => {
+  const {nav, camera} = navigation(null);
+  nav.placeCamera({...track, start: null, route: [[5, 0, 100], [5, 100, 110]]});
+  expect(camera.position.x).toBe(5);
+  expect(camera.position.y).toBeGreaterThan(100);
+  nav.setRide(10, 3);
+  nav.seekRide(50);
+  expect(camera.position.toArray()).toEqual([5, 108, 50]);
+});
+
 test("Home restores the start after movement and stops a route ride", () => {
   const {nav, camera, changes} = navigation();
   const start = camera.position.clone(), moving: boolean[] = [];

@@ -1,0 +1,5 @@
+{
+  "native/weatherworker/main.rs": "33c60e436565ea90c88db66e110b0d0c94a83f5a3450f35985b08c5ae6f2c233",
+  "tools/build_weather_worker.py": "f3d71bda6f8ded48fe13fbf0c092d6f59aad66fabd4f8e1c6c4cb73234e6f136",
+  "src/bin/weather-worker.exe": "c0db6304adf4ad41e279c6b2348a1bbb67483fdc58defdea04a056e7b920dce8"
+}

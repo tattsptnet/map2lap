@@ -49,6 +49,26 @@ function bc7Dds(width: number, height: number, levels: number) {
   return bytes;
 }
 
+test("Kunos terrain masks and greyscale images preserve all channels down to the last mip", async () => {
+  for (const [flags, bits, masks, pixel, expected] of [
+    [0x41, 16, [0xf00, 0xf0, 0xf, 0xf000], 0x8f12, [255, 17, 34, 136]],
+    [0x41, 16, [0x7c00, 0x3e0, 0x1f, 0x8000], 0xfc10, [255, 0, 132, 255]],
+    [0x20001, 16, [0xff, 0, 0, 0xff00], 0x4090, [144, 144, 144, 64]],
+    [0x20000, 8, [0xff, 0, 0, 0], 0x90, [144, 144, 144, 255]],
+  ] as const) {
+    const bytes = new ArrayBuffer(128 + 3 * bits / 8), header = new Uint32Array(bytes, 0, 32);
+    header.set([0x20534444, 124, 0xa1007, 1, 2, 0, 0, 2]);
+    header.set([32, flags, 0, bits, ...masks], 19);
+    if (bits === 16) new Uint16Array(bytes, 128)[2] = pixel;
+    else new Uint8Array(bytes, 128)[2] = pixel;
+    const texture = await makeTexture(bytes, "mask.dds", 1, true) as THREE.DataTexture;
+    expect(texture.mipmaps).toHaveLength(2);
+    expect(Array.from((texture.mipmaps as ImageData[])[1].data)).toEqual([...expected]);
+    texture.dispose();
+    await expect(makeTexture(bytes.slice(0, -1), "short.dds", 1)).rejects.toThrow("length");
+  }
+});
+
 test("a BC7 tile image goes to the GPU as BPTC blocks with every mip level, as AC draws it", async () => {
   const texture = await makeTexture(bc7Dds(8, 4, 3), "ground_0_0.dds", 8) as THREE.CompressedTexture;
   expect(texture.format).toBe(THREE.RGBA_BPTC_Format);

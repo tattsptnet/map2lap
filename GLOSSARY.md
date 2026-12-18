@@ -19,11 +19,11 @@ relationships. TreeFX placements have their own section (`track/objectlist.py`).
 
 **Tree spacing**:
 The Editor's reversible minimum distance between tree trunks, applied to selected trees or all trees. Zero restores its
-hidden trees; the layer survives Save and reopening separately from manual deletion ([editor-tools.md](docs/editor-tools.md#tree-spacing)).
+hidden trees; the layer survives Save and reopening separately from manual deletion ([editor-tools.md](docs/editor-tools.md), `app/treespacing.py`).
 
 **Car density**:
 The Editor's reversible percentage of selected or all editable parked cars. Returning to 100% restores density-hidden cars
-from the retained source, while manual deletions stay ([editor-tools.md](docs/editor-tools.md#parked-car-density)).
+from the retained source, while manual deletions stay ([editor-tools.md](docs/editor-tools.md), `app/cardensity.py`).
 
 **Object group**:
 A reusable Library mixture of models, weights, size ranges and randomization settings. The Groups brush plants
@@ -57,12 +57,12 @@ Green shows selected road, faint green the terrain transition; the driving route
 
 **Built road query**:
 The Editor's shared road selection and height reading (`app/builtroad.py`): map facts give connections and road IDs, the
-road's own deck faces or graded ground give its level and height; see [editor-tools.md](docs/editor-tools.md#selecting-a-built-road).
+road's own deck faces or graded ground give its level and height; see [editor-tools.md](docs/editor-tools.md#rules-and-traps).
 
 **Auto-Stitch**:
 The build option that stitches bridge and tunnel ends along the route over the full road width and writes those stitches
 into the finished kn5 as part of the built road, not as Editor stitches (`app/autostitch.py`); see
-[architecture.md](docs/architecture.md#auto-stitch).
+[architecture.md](docs/architecture.md#build-switches).
 
 **Racing kerb**:
 An Editor-added, red-white `1KERB_` collision mesh following one selected mapped road edge between two clicks.
@@ -146,7 +146,7 @@ The unchanged pre-Save KN5/object list retained under `out/sources` and shared b
 its recipe matches, allowing baked deletions to be restored; it belongs to one AC folder.
 
 **Edit list**:
-The draft at `out/edits/<track>.json`, bound to the shown source revision (`app/trackedits.py`). It records object,
+The draft in `out/edits/<track>.sqlite3` (`app/draftstore.py`), bound to the shown source revision (`app/trackedits.py`). It records object,
 scenery, surface, road and AI edits. A new build drops the draft and its Undo history.
 
 **Build facts**:
@@ -171,7 +171,7 @@ A 256 m square of the anchor frame (`roads.TILE`); a build makes roads, terrain 
 _Avoid_: block, chunk, cell
 
 **Tile image**:
-A tile’s baked ground texture: 2048 px in SD, 4096 px in HD, with 1/64 of each edge reserved for a repeated-edge guard, at world phase
+A tile’s baked ground texture, finer in HD, with a repeated-edge guard ring, at world phase
 (`scenery/ground.phased`). Save reuses it as a layer. _Avoid_: base copy, ring image.
 
 **Ground dryness**:
@@ -192,7 +192,7 @@ The line just behind the face of a wall between two roads at two levels, along w
 in `tiles/wallcuts_<tx>_<ty>.json`).
 
 **Terrain cell**:
-One square of the terrain grid, normally 2 m wide; [build options](docs/architecture.md#terrain-and-scenery-build-options) also allow 1 m.
+One square of the terrain grid; its spacing is a [build switch](docs/architecture.md#build-switches) (`engine/acgrid.py`).
 _Avoid_: cell, pixel
 
 **Cut cell**:
@@ -255,8 +255,25 @@ A track through ordered pins, which can end near its start. A point-to-point Rou
 before the start and runout beyond the finish.
 
 **Circuit**:
-A track explicitly routed back to its first pin for lap timing. The build places start/finish, sectors and grid on
-the driven lap. [Timing and grid placement](docs/ac-rules.md#timing-grid-and-driving-sessions)
+A [mapped lap](docs/ac-rules.md#timing-grid-and-driving-sessions) explicitly routed back to its first pin, or a
+[song lap](docs/music.md) with apexes placed at musical accents.
+Both have a grid, start/finish and sector gates.
+
+**Highway**:
+An older song track with a closed loop and sweeping bends. Existing Highways can still be driven from My tracks.
+[Song tracks](docs/music.md)
+
+**Design**:
+A song track's world (Alien, City, Desert, Ice, Jungle, Lava, Ocean, Space): surroundings, runoff, tunnels and effects,
+independent of the layout (`songtrack.resolve_design`). _Avoid_: preset (the graphics preset for playback).
+
+**Shuffle**:
+Playing other local recordings after the installed one on a song track, through the music helper
+([rust.md](docs/rust.md#csp-music-helper)). The road, gates and AI line stay those of the original song.
+
+**Radio Route**:
+A live song drive whose road ahead is built from an Internet radio broadcast while driving (`track/songradio.py`,
+`track/songlive.py`). No timing, traffic or AI.
 
 **Corridor**:
 The width either side of the route that a build covers.
@@ -288,7 +305,7 @@ Making the ground follow the plans: roads level and smooth, the ground around th
 The terrain after grading; what the car drives on beside bridges and tunnels.
 
 **Road lift**:
-The 4 cm the physics ground is raised under roads (`ROAD_LIFT`); it is in the mesh, not in a plan's heights.
+The small lift of the physics ground under roads (`ROAD_LIFT`); it is in the mesh, not in a plan's heights.
 
 **Deck**:
 A bridge's driving surface: its slab's top is the road there, `1ROAD_` with its road's id.
@@ -352,7 +369,7 @@ _Avoid_: lake for all of them
 A stream or river the map has only as a line: painted into the ground's texture, with no water mesh and no lowering.
 
 **Water level**:
-A water area's surface height in a tile: the 25th percentile of the raw elevation inside it; on a river it runs downhill
+A water area's surface height in a tile, from a low percentile of the raw elevation inside it; on a river it runs downhill
 with the bed.
 
 **Lowering**:
@@ -369,7 +386,7 @@ The surface drawn on a water level: the objects `nocol_water_*`, and `nocol_foam
 One run of the generator: route, tiles, scenery, distant view, kn5, into a track folder in AC.
 
 **Distant view**:
-The coarse terrain around the corridor up to 40 km, coloured from ESA WorldCover (`scenery/farview.py`, the OBJ part `far.obj`). It uses the raw elevation:
+The coarse terrain far around the corridor, coloured from ESA WorldCover (`scenery/farview.py`, the OBJ part `far.obj`). It uses the raw elevation:
 no grading, no lowering. `measure.py --build` and `from_debug.py --upto obj` leave it out.
 _Avoid_: horizon, far terrain
 
@@ -441,7 +458,7 @@ Assetto Corsa's model file of a track; Map2Lap writes it with its own writer.
 AC's `ai/fast_lane.ai` gives opponents a driving path. Map2Lap samples it on the finished track's collision road.
 
 **Danger zone**:
-A stretch of the AI line marked with the [Danger zone](docs/editor-tools.md#danger-zone) tool where an AI passing hint
+A stretch of the AI line marked with the Danger zone tool where an AI passing hint
 reserves space along either edge. Each side can be Off or set to a distance in metres.
 
 **Surface prefix**:
@@ -461,6 +478,10 @@ A spot saved from AC by the Track Debug app, with the focused car's telemetry ar
 A finished track the author published, installed from My tracks → Map2Lap (`app/official.py`): the folder `m2l_<id>`
 with `"official": {"id", "version"}` in `data/map2lap.json`, the same for every user. Never edited or rebuilt; a newer
 version replaces it whole.
+
+**Kunos import**:
+An installed Kunos layout copied into an editable Map2Lap track (`app/kunosimport.py`, objects by `track/kunosobjects.py`).
+Its visible ground on the physics (`kunos_ground`) can be picked but never moved or deleted.
 
 **Comic look**:
 Map2Lap's drawn style: textures painted in code, not photos.
@@ -483,7 +504,7 @@ see [buildings.md](docs/buildings.md).
 
 **Architecture profile**:
 An optional rule set selected by a building's architectural-style metadata. The registry is currently empty;
-buildings retain their regional appearance ([buildings.md](docs/buildings.md#architectural-style-extension-point)).
+buildings retain their regional appearance ([buildings.md](docs/buildings.md), `buildings/architecture.py`).
 
 ## BeamNG.Earth
 

@@ -3,6 +3,38 @@ import {centre, dragMouse, expect, openEditor as loadEditor, openSettings, scene
 
 const box = (page: import("@playwright/test").Page) => page.locator("#hover-box");
 
+test("the Editor filters File by source and previews the selected Kunos layout", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-editor").click();
+  const editor = page.locator("#editor");
+  await expect(editor.locator("#edit-track option")).toHaveText(["Choose a track", "Alpha Test", "Beta Test", "Gamma Old"]);
+  await editor.getByRole("button", {name: "Kunos", exact: true}).click();
+  await expect(editor.locator("#edit-track option")).toHaveText(["Choose a track", "Brands Hatch - Gp", "Brands Hatch - Indy"]);
+  await editor.locator("#edit-track").selectOption({label: "Brands Hatch - Indy"});
+  await expect(editor.locator("#edit-status")).toContainText("parts loaded");
+  await expect(editor.getByText("View only")).toBeVisible();
+  await expect(editor.locator("#edit-save")).toHaveCount(0);
+  await editor.getByRole("button", {name: "Built", exact: true}).click();
+  await expect(editor.locator("#edit-track")).toHaveValue("");
+  await editor.locator("#edit-track").selectOption("alpha");
+  await expect(editor.locator("#edit-save")).toBeVisible();
+});
+
+test("a Kunos layout is imported into a new track that the Editor edits with object tools only", async ({page}) => {
+  await page.goto("/");
+  await page.getByTestId("nav-editor").click();
+  const editor = page.locator("#editor");
+  await editor.getByRole("button", {name: "Kunos", exact: true}).click();
+  await expect(editor.getByTestId("kunos-import")).toHaveCount(0);
+  await editor.locator("#edit-track").selectOption({label: "Brands Hatch - Indy"});
+  await editor.getByTestId("kunos-import").click();
+  await expect(editor.getByRole("button", {name: "Built", exact: true})).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.locator("#edit-track")).toHaveValue("ks_brands_hatch_indy");
+  await expect(editor.locator("#edit-save")).toBeVisible();
+  await expect(page.locator("#edit-move")).toBeVisible();
+  for (const id of ["edit-smooth", "edit-bank", "edit-elevation", "edit-ai-move"]) await expect(page.locator(`#${id}`)).toHaveCount(0);
+});
+
 test("the empty Editor shows its disabled panels and opens a track by search", async ({page}) => {
   await page.goto("/");
   await page.getByTestId("nav-editor").click();

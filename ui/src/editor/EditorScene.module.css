@@ -1,8 +1,10 @@
 /* The 3D view over the map (the map underneath keeps its place) */
 .layout { --inspector-space: min(325px, 48%); position: absolute; inset: 0; z-index: 1500; background: var(--bg); overflow: hidden; }
-.scene { --help-toggle-width: 64px; position: absolute; inset: 0; right: var(--inspector-space); background: var(--bg); overflow: hidden; z-index: 0; container-type: size; }
+.scene { --help-toggle-width: 64px; position: absolute; inset: 0; right: var(--inspector-space, 0); background: var(--bg); overflow: hidden; z-index: 0; container-type: size; }
 .inspectorHost { position: absolute; right: 0; top: 0; bottom: 0; width: var(--inspector-space); display: flex; }
 .view { position: absolute; inset: 0; }
+.preview { --inspector-space: 0px; }
+.preview .scene { --help-toggle-width: 0px; }
 .view canvas { display: block; outline: none; }
 .rectangle { position: absolute; pointer-events: none; z-index: 2; border: 1px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 15%, transparent); }

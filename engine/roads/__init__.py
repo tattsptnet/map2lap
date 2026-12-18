@@ -15,7 +15,10 @@ The parts, each importing only the ones above it (tests/test_part_order.py):
     decks     a bridge's height profile: end joins, curves, deck heights, what covers a road
     bridges   BridgeProfiles: the deck profiles of a tile, its crossings and piers
     chains    ChainStore, ChainView: parts chained across tiles
+    rows      canonical cross sections (end rows) where mapped ground meets a structure
+    groundedges  terrain triangles held back where a hillside between road levels cuts into the pavement
     deckmesh  a bridge's meshes: chunks, abutments, tilted rows, pads
+    sharedtube   common tunnel vaults and their floors before tile clipping, in the anchor frame
     tunnels   TunnelProfiles: floors, portals and their approaches, holes in the terrain, tunnel meshes
     walls     parapets, cliffs and retaining walls
     build     one tile: build_tile, write_tile and what collides

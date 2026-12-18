@@ -3,6 +3,7 @@ import {post} from "./api";
 import styles from "./App.module.css";
 import {BuildPanel} from "./components/BuildPanel";
 import {BuildLog} from "./components/BuildLog";
+import {useDeleteSongTrack} from "./components/DeleteSongTrack";
 import {EditorPanel} from "./components/EditorPanel";
 import {ErrorBoundary} from "./components/ErrorBoundary";
 import {InstallationToast} from "./components/InstallationToast";
@@ -15,16 +16,17 @@ import {installationNotice, type InstallationTarget} from "./components/installa
 import {activeInstallation, settingsAttention} from "./components/settingsAttention";
 import {FeedbackDialog} from "./components/FeedbackDialog";
 import {useFeedback} from "./hooks/useFeedback";
-import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
-import {MyTracksPane, trackMode, type TrackFilter} from "./components/MyTracksPane";
+import {BugIcon, EditorIcon, GearIcon, MultiplayerIcon, MusicIcon, MyTracksIcon, NewTrackIcon} from "./components/icons";
+import {MyTracksPane, TRACK_SOURCES, trackMode, typeLabels, type TrackFilter} from "./components/MyTracksPane";
 import {MULTIPLAYER_KINDS, Multiplayer, type MultiplayerKind, type MapCourse, type RaceMapCourses} from "./components/Multiplayer";
 import {isOn, type FollowTarget, type RaceCamera} from "./components/liveRace";
 import {useLiveRace} from "./hooks/useLiveRace";
 import {fmtBytes} from "./format";
+import {MusicPane} from "./components/MusicPane";
 import {NewTrackPane} from "./components/NewTrackPane";
 import {SettingsDialog} from "./components/SettingsDialog";
 import {CardCode, PlayButton, StatusCard} from "./components/StatusCard";
-import {KunosMap} from "./components/KunosMap";
+import {LayoutMap} from "./components/LayoutMap";
 import {TrackMap} from "./components/TrackMap";
 import {ThemeSwitch} from "./components/ThemeSwitch";
 import {useBuild} from "./hooks/useBuild";
@@ -36,8 +38,10 @@ import {usePlay} from "./hooks/usePlay";
 import {useRelease} from "./hooks/useRelease";
 import {useSettings} from "./hooks/useSettings";
 import {useStored} from "./hooks/useStored";
-import {fetchTrackEditorState, useTrackEditorState, kunosKey, useKunosTracks, useTracks} from "./hooks/useTracks";
-import type {BuildOptions, EditorLoadStatus, Mode, Tab, TimedMode, Track, TrackGroup} from "./types";
+import {fetchTrackEditorState, useTrackEditorState, kunosKey, useKunosTracks, useMusicTracks, useTracks} from "./hooks/useTracks";
+import {useKunosImport} from "./hooks/useKunosImport";
+import {KIND_LABELS, musicTiming, settingLabel} from "./musicSettings";
+import type {BuildOptions, EditorLoadStatus, Mode, MusicKind, SongChoice, SongDrive, Tab, TimedMode, Track, TrackGroup} from "./types";
 
 const RaceScene = lazy(() => import("./components/RaceScene"));
 /** The installed KN5 matching a race course, including its published version when specified. Pure. */
@@ -47,11 +51,11 @@ function installedCourse(tracks: Track[], course: MapCourse | undefined) {
 
 const EditorScene = lazy(() => import("./editor/EditorScene"));
 
-const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer"];
-const GROUPS: readonly TrackGroup[] = ["built", "official", "kunos"];
+const TABS: readonly Tab[] = ["new", "mine", "edit", "multiplayer", "music"];
+const GROUPS = TRACK_SOURCES.map(([source]) => source);
 
 const NO_AC = "Assetto Corsa not found: choose its folder under Settings";
-const timedMode = (kind?: Mode, abTiming?: boolean): TimedMode | undefined =>
+const timedMode = (kind?: Mode | MusicKind, abTiming?: boolean): TimedMode | undefined =>
   kind === "circuit" ? "circuit" : abTiming ? "route" : undefined;
 const HINTS: Record<Mode | Exclude<Tab, "new">, string> = {
   route: "Click to set start, finish and waypoints · drag to move · right-click to remove",
@@ -60,7 +64,11 @@ const HINTS: Record<Mode | Exclude<Tab, "new">, string> = {
   mine: "Pick one of your tracks to see it on the map",
   edit: "",
   multiplayer: "",
+  music: "",
 };
+
+const balanceSteps = Array.from({length: 101}, (_, i) => String(i));
+const SONG_START_HOUR = 21;
 
 export function App() {
   const [tab, setTab] = useStored<Tab>("map2lap.tab", "new", TABS);
@@ -78,6 +86,8 @@ export function App() {
   const [trackSearch, setTrackSearch] = useState("");
   const [group, setGroup] = useStored<TrackGroup>("map2lap.myTracks", "built", GROUPS);
   const [editTrack, setEditTrack] = useStored<string>("map2lap.editTrack", "");
+  const [editSource, setEditSource] = useStored<TrackGroup>("map2lap.editSource",
+    editTrack.startsWith("map2lap_music_") ? "songs" : "built", GROUPS);
   const [editStatus, setEditStatus] = useState<EditorLoadStatus>({text: ""});
   const reportEditLoad = useCallback<Say>((text, progress, about) => setEditStatus({text, progress, ...about}), []);
   const [loadDismissed, setLoadDismissed] = useState<EditorLoadStatus | null>(null);   // (a failure ×'d: away until another one)
@@ -99,7 +109,7 @@ export function App() {
 
   const {tracks, car, reload} = useTracks();
   const [mapRace, setMapRace] = useState<RaceMapCourses>({scheduled: {name: ""}});
-  const [raceMode, setRaceMode] = useState<"2d" | "3d">("2d");
+  const [raceMode, setRaceMode] = useState<"auto" | "2d" | "3d">("auto");
   const [raceCamera, setRaceCamera] = useState<RaceCamera>("follow");
   const [cameraChoice, setCameraChoice] = useState<{target: FollowTarget; raceId?: string | null}>({target: "leader"});
   const [sessionHost, setSessionHost] = useState<HTMLElement | null>(null);
@@ -108,6 +118,8 @@ export function App() {
   const [multiplayerKind, setMultiplayerKind] = useStored<MultiplayerKind>("map2lap.multiplayer", "official",
     MULTIPLAYER_KINDS.map(([k]) => k));
   const raceTrack = tracks.find(t => t.name === mapRace.scheduled.name);
+  const [musicView, setMusicView] = useState<HTMLDivElement | null>(null);
+  const [musicDetails, setMusicDetails] = useState<HTMLElement | null>(null);
   const mapSpace = useRef<HTMLDivElement>(null);
   const watchingRace = tab === "multiplayer" && multiplayerKind === "official" && !settingsOpen && !feedbackOpen;
   const {live, trail} = useLiveRace(watchingRace, mapSpace);
@@ -117,15 +129,16 @@ export function App() {
     : cameraChoice.raceId !== liveRace?.race_id ? "leader"
     : liveRace?.cars.some(car => car.slot === cameraChoice.target) ? cameraChoice.target : "free";
   const viewedTrack = liveRace?.track ? tracks.find(t => t.name === liveRace.track) : raceTrack;
-  const raceCourse = liveRace?.track ? {name: liveRace.track, version: liveRace.track_version} : mapRace.scheduled;
+  const liveCourse = liveRace ? [mapRace.scheduled, mapRace.finished].find(course =>
+    course && course.raceId === liveRace.race_id && course.name === liveRace.track) : undefined;
+  const raceCourse = liveRace?.track ? {name: liveRace.track, title: liveCourse?.title || viewedTrack?.title, raceId: liveRace.race_id ?? undefined,
+    version: liveRace.track_version ?? liveCourse?.version} : mapRace.scheduled;
   const scheduledTrack = installedCourse(tracks, raceCourse);
   const sceneTrack = scheduledTrack ?? (!liveRace ? installedCourse(tracks, mapRace.finished) : undefined);
-  const sceneCourse = liveRace
-    ? [mapRace.scheduled, mapRace.finished].find(course => course && course.raceId === liveRace.race_id && course.name === liveRace.track)
-    : scheduledTrack ? mapRace.scheduled : mapRace.finished;
-  const show3D = officialMap && raceMode === "3d" && !!sceneTrack;
+  const sceneCourse = liveRace ? liveCourse : scheduledTrack ? mapRace.scheduled : mapRace.finished;
+  const show3D = officialMap && raceMode !== "2d" && !!sceneTrack;
   const showRaceTrack = useCallback((courses: RaceMapCourses) => { setMapRace(courses); void reload(); }, [reload]);
-  const own = tracks.filter(t => !t.official);      // (official ones stand under Official only, never in the Editor)
+  const own = tracks.filter(t => !t.official);
   const official = useOfficial(tab === "mine" && group === "official", () => void reload());
   const settings = useSettings();
   const patch = useCspStatus(settings.settings?.ac_ok ? settings.settings.ac_path : null);
@@ -134,12 +147,15 @@ export function App() {
   const release = useRelease(settings.settings?.version);
   const attention = settingsAttention(installation, release.newer);
   const build = useBuild(() => setShowResult(true), () => void reload());
-  const {starting, choose, dialog: playDialog} = usePlay();
+  const [musicPlayback, setMusicPlayback] = useStored<string>("map2lap.musicPlayback", "loop", ["off", "loop", "shuffle"]);
+  const [musicBalance, setMusicBalance] = useStored<string>("map2lap.musicBalance", "50", balanceSteps);
+  const {starting, choose, dialog: playDialog} = usePlay({
+    music_balance: Number(musicBalance), music_shuffle: musicPlayback === "shuffle", music_off: musicPlayback === "off"});
   const {controls, save: saveControls} = useControls();
 
   const chooseTab = (t: Tab) => {
     setTab(t);
-    if (t !== "multiplayer") setRaceMode("2d");
+    if (t !== "multiplayer") setRaceMode("auto");
     if (t === "mine") setShowResult(false);
     if (t === "edit") setEditorSeen(true);
     if (t !== "new") void reload();
@@ -154,8 +170,11 @@ export function App() {
   const kunos = mine && group === "kunos";
   const groupTracks = group === "built" ? own : group === "official" ? official.tracks : [];
   const query = trackSearch.trim().toLowerCase();
-  const kunosTracks = useKunosTracks(kunos, query, trackFilter);
-  const layout = kunosTracks.picked;
+  const kunosTracks = useKunosTracks(kunos || (tab === "edit" && editSource === "kunos"), query, trackFilter);
+  const layout = kunos ? kunosTracks.picked : undefined;
+  const songs = mine && group === "songs";
+  const songTracks = useMusicTracks(songs || (tab === "edit" && editSource === "songs"), query, trackFilter);
+  const song = songs ? songTracks.picked : undefined;
   const shownTracks = groupTracks.filter(t => (trackFilter === "all" || trackMode(t) === trackFilter)
     && (t.title.toLowerCase().includes(query) || t.name.toLowerCase().includes(query)));
   const picked = mine ? shownTracks.find(t => t.name === pickedName) ?? shownTracks[0] : undefined;
@@ -176,12 +195,20 @@ export function App() {
     if (mine && picked) setRebuildOptions(old => ({...old, [picked.name]: {...old[picked.name], width: value}}));
     else track.setWidth(value);
   };
-  const editing = own.find(t => t.name === editTrack && t.kn5_bytes);      // (deleted meanwhile: none)
-  const shownEditTrack = editing ? editTrack : "";
+  const editing = editSource === "built" ? own.find(t => t.name === editTrack && t.kn5_bytes) : undefined;
+  const viewing = editSource === "songs" ? songTracks.tracks.find(t => t.name === editTrack) : undefined;
+  const editorFiles = editSource === "songs" ? songTracks.tracks.map(t => ({
+    name: t.name, title: [t.title, KIND_LABELS[t.kind], t.preset_label, settingLabel(t.kind, t.setting)].filter(Boolean).join(" · "), built: t.built,
+  })) : editSource === "kunos" ? kunosTracks.tracks.map(t => ({
+    name: `${t.name}~${t.layout}`, title: t.title, built: null,
+  })) : tracks.filter(t => t.kn5_bytes && !!t.official === (editSource === "official"));
+  const editorTrack = editorFiles.find(t => t.name === editTrack);
+  const shownEditTrack = editorTrack?.name ?? "";
   const result = ["done", "error", "stopped"].includes(status.state) && showResult;
   const installed = tracks.find(t => t.name === status.result?.name);
   const outdated = tracks.some(t => t.outdated);
-  const playTitle = (kind?: Mode) => !acOk ? NO_AC : kind === "circuit" ? "Drive this Circuit in Assetto Corsa"
+  const playTitle = (kind?: Mode | MusicKind) => !acOk ? NO_AC : kind === "circuit" ? "Drive this Circuit in Assetto Corsa"
+    : kind === "highway" ? "Drive this Highway in Assetto Corsa"
     : car ? `Practice with ${car}, the car you drove last` : "Practice with the car you drove last";
 
   const pickTrack = (t: Track) => {
@@ -204,9 +231,9 @@ export function App() {
     return refused;
   };
 
-  const editPickedTrack = () => {
-    if (!picked) return;
-    setEditTrack(picked.name);
+  const openEditor = (name: string) => {
+    setEditSource("built");
+    setEditTrack(name);
     chooseTab("edit");
   };
 
@@ -228,12 +255,15 @@ export function App() {
 
   const onGo = () => {
     if (busy) void build.stop();
-    else if (picked?.edited) editPickedTrack();
+    else if (picked?.edited) openEditor(picked.name);
     else if (mine) {
       if (picked) void rebuild(picked);
     }
     else void start("/api/build", track.buildBody());
   };
+
+  /** A Kunos layout imported: the list again, then the new track open under Built. */
+  const kunosImport = useKunosImport(async name => { await reload(); openEditor(name); });
 
   /** Saved in the Editor: the list again (a title or a copy new), and a copy shown once it is in it. */
   const onSaved = useCallback(async (name: string) => {
@@ -241,7 +271,7 @@ export function App() {
     setEditTrack(name);
   }, [reload, setEditTrack]);
 
-  /** One of our tracks deleted, once asked: the one picked in My tracks or the one open in the Editor. */
+  /** One of our tracks deleted, once asked: the one picked in My tracks or open in the Editor. */
   const deleteTrack = async (gone: {name: string; title: string; official?: Track["official"]}) => {
     if (!confirm(`Delete “${gone.title}”?\n\nIt is removed from Assetto Corsa. This cannot be undone.`)) return;
     const r = await post("/api/delete", {name: gone.name});
@@ -253,16 +283,41 @@ export function App() {
     }
   };
 
+  const songDelete = useDeleteSongTrack();
+  const deleteMusicTrack = async (name: string, title: string) => {
+    const gone = await songDelete.ask(name, title);
+    if (gone) build.refresh();      // (the server drops the build result that names it)
+    return gone;
+  };
+
   const goDisabled = status.state === "stopping" || (!busy && (checkingRebuild || !acOk || !(mine ? picked : track.selection?.ok)));
   const goText = busy ? (status.state === "stopping" ? "Stopping …" : "Stop build") : !mine ? "Build track"
     : picked?.edited ? "Edit" : checkingRebuild ? "Checking …" : "Rebuild";
   const goTitle = busy ? undefined : !acOk ? NO_AC : !mine ? undefined : picked?.edited ? "Open it in the Editor" : "Build it again with this version and replace it";
 
-  const startPlay = (name: string, kind?: Mode, abTiming?: boolean) => {
+  const startPlay = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => {
     choose(name, timedMode(kind, abTiming));
   };
-  const playButton = (name: string, kind?: Mode, abTiming?: boolean) => (
-    <PlayButton title={playTitle(kind)} disabled={!acOk || starting} starting={starting} onClick={() => void startPlay(name, kind, abTiming)} />
+  const playSong = (name: string, song: SongDrive) => choose({name, song}, musicTiming(song.kind), SONG_START_HOUR);
+  const playButton = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => (
+    <PlayButton title={playTitle(kind)} disabled={!acOk || starting} starting={starting} onClick={() => {
+      const plan = status.plan;
+      if (plan?.music_song_id && plan.music_kind && status.result?.name === name) {
+        playSong(name, {kind: plan.music_kind, lanes: plan.music_lanes, mixed_lanes: plan.music_mixed_lanes});
+      } else startPlay(name, kind, abTiming);
+    }} />
+  );
+
+  /** The details card. showDone: a finished build in it is the shown track's. choice: what Music tracks has chosen. */
+  const statusCard = (showDone = showResult, choice?: SongChoice) => (
+    <StatusCard status={status} showResult={showDone} tab={tab} mode={track.mode} group={group} picked={picked} kunos={layout} song={song} choice={choice} repair={pickedEditor?.repair}
+                installed={installed} title={track.title.trim()} selection={track.selection} width={width}
+                options={options} hasTracks={groupTracks.length > 0} version={version}
+                officialInstalling={installingPicked ? installingPicked.part : undefined}
+                officialFailed={official.failed && official.failed.id === pickedOfficial?.id ? official.failed.error : null}
+                playButton={playButton} footer={!busy && !result && picked && !picked.edited && !picked.official && (
+                  <CardCode code={picked.code ?? ""} />
+                )} />
   );
 
   const workspaceButton = (t: Tab, name: string, testId: string, icon: ReactNode, detail?: string) => (
@@ -276,7 +331,7 @@ export function App() {
   const feedback = useFeedback();
   const unread = feedback.reports.some(feedback.unread);
   const openFeedback = () => { setFeedbackOpen(true); void feedback.reload(true); };
-  const hint = !kunos && HINTS[tab === "new" ? track.mode : tab];
+  const hint = !kunos && !songs && HINTS[tab === "new" ? track.mode : tab];
 
   return (
     <>
@@ -293,6 +348,7 @@ export function App() {
             <MultiplayerIcon />
             <span aria-hidden="true" className={styles.count}>Beta</span>
           </>, "Beta")}
+          {workspaceButton("music", "Music tracks", "nav-music", <MusicIcon />, "Generate a track from a song")}
           <span className={styles.indicator} data-testid="nav-indicator" aria-hidden="true" />
         </div>
         <button type="button" data-testid="report-bug" className={`${styles.destination} ${styles.reportBug}`}
@@ -322,19 +378,32 @@ export function App() {
         </div>
 
         <div ref={panelBody} className={styles.panelBody} data-testid="workspace-panel">
-          <EditorPanel tracks={own} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack} />
+          <EditorPanel tracks={editorFiles} source={editSource} onSource={source => {
+            if (source !== editSource) { setEditSource(source); setEditTrack(""); }
+          }} choice={shownEditTrack} status={editStatus} hidden={tab !== "edit"} fileRef={setFileHost} savedRef={setSavedHost} toolsRef={setToolsHost} onChoose={setEditTrack}
+            importing={kunosImport.importing} onImport={() => void kunosImport.run(shownEditTrack, editorTrack?.title ?? shownEditTrack)} />
 
           <Multiplayer visible={tab === "multiplayer"} sessionHost={sessionHost} acOk={acOk} settings={() => openInstallation("ac")}
-            details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
-            kind={multiplayerKind} onKind={kind => { setMultiplayerKind(kind); setRaceMode("2d"); }} middle={lobbyList} />
-          <div id="work" className="view" hidden={tab === "edit" || tab === "multiplayer"}>
+            previewInstall={officialMap && raceMode === "3d" && !sceneTrack ? raceCourse : undefined}
+            dismissPreviewInstall={() => setRaceMode("auto")} details={raceDetails} onTrack={showRaceTrack} localTrack={raceTrack} live={live}
+            kind={multiplayerKind} onKind={kind => { setMultiplayerKind(kind); setRaceMode("auto"); }} middle={lobbyList} />
+          {tab === "music" && <MusicPane view={musicView} detailsHost={musicDetails} details={(choice, ownJob) => <>
+            {statusCard(ownJob, choice)}
+            <BuildLog box={buildLog} text={busy || status.plan?.music_song_id ? build.log : ""} started={status.started} />
+          </>} status={status} busy={busy} acOk={acOk} starting={starting}
+            build={request => start("/api/music/build", request)} stop={build.stop}
+            playback={musicPlayback} setPlayback={setMusicPlayback}
+            balance={Number(musicBalance)} setBalance={setMusicBalance}
+            driveRadio={(live, initialCar) => choose({name: "m2l_live", live, initialCar}, undefined, SONG_START_HOUR)}
+            remove={deleteMusicTrack} play={playSong} openSettings={() => openInstallation("ac")} />}
+          <div id="work" className="view" hidden={tab !== "new" && !mine}>
             <div className={`${styles.panes}${mine ? ` ${styles.mine}` : ""}`}>
               <NewTrackPane track={track} off={tab !== "new"} busy={busy} onMove={setMove} />
               {mine && <MyTracksPane tracks={shownTracks} group={group} pick={pick} search={trackSearch} filter={trackFilter} note={official.note}
-                kunos={kunosTracks}
+                kunos={kunosTracks} songs={{...songTracks, select: t => { songTracks.select(t); setShowResult(false); }}}
                 onFilter={value => { setTrackFilter(value); setShowResult(false); }}
                 onSearch={value => { setTrackSearch(value); setShowResult(false); }}
-                onGroup={value => { setGroup(value); setShowResult(false); }} onPick={pickTrack} />}
+                onGroup={value => { setGroup(value); if (!(trackFilter in typeLabels(value))) setTrackFilter("all"); setShowResult(false); }} onPick={pickTrack} />}
             </div>
 
             {showBuildOptions && <BuildPanel options={options} onOptions={setOptions}
@@ -353,11 +422,17 @@ export function App() {
               {(!mine || group === "built" || busy) && <button data-testid="build-action" id="go" className={busy ? styles.danger : styles.primary} title={goTitle} disabled={goDisabled} onClick={onGo}>{goText}</button>}
               {mine && group === "built" && !picked?.edited && (
                 <button type="button" data-testid="my-tracks-edit" title="Open this track in the Editor"
-                        disabled={busy || !acOk || !picked?.kn5_bytes} onClick={editPickedTrack}>Edit</button>
+                        disabled={busy || !acOk || !picked?.kn5_bytes} onClick={() => picked && openEditor(picked.name)}>Edit</button>
               )}
               {kunos && <button type="button" className={styles.playAct} title={playTitle(layout?.kind)}
                 disabled={busy || starting || !acOk || !layout} onClick={() => { if (layout) choose(layout, layout.kind); }}>
                 {starting ? "Starting …" : "▶ Play"}</button>}
+              {songs && <button type="button" className={styles.playAct} title={playTitle(song?.kind)}
+                disabled={busy || starting || !acOk || !song} onClick={() => { if (song) playSong(song.name, song); }}>
+                {starting ? "Starting …" : "▶ Play"}</button>}
+              {songs && song && !busy && <button type="button" className={styles.delete} disabled={starting}
+                onClick={() => void deleteMusicTrack(song.name, `${song.title} · ${KIND_LABELS[song.kind]} · ${song.preset_label}`)
+                  .then(gone => { if (gone) songTracks.reload(); })}>Delete track</button>}
               {mine && group === "built" && (
                 <button className={styles.playAct} title={playTitle(picked?.kind)} onClick={() => { if (picked) void startPlay(picked.name, picked.kind, picked.ab_timing); }}
                         disabled={busy || !picked?.kn5_bytes || starting || !acOk}>{starting ? "Starting …" : "▶ Play"}</button>
@@ -385,20 +460,24 @@ export function App() {
       <main className={`${styles.main} ${tab !== "edit" ? styles.withDetails : ""}`} inert={settingsOpen}>
         <div ref={setSessionHost} className={styles.sessionHost} />
         <div ref={mapSpace} className={styles.mapSpace}>
-          <div hidden={show3D || kunos}>
+          {tab === "music" && <div ref={setMusicView} />}
+          <div hidden={show3D || kunos || songs || tab === "music"}>
             <TrackMap tab={tab} track={track} picked={tab === "multiplayer" ? viewedTrack : picked} move={move}
                       cars={show3D ? undefined : liveRace?.cars} trail={trail} />
           </div>
-          {layout && <KunosMap key={kunosKey(layout)} track={layout} />}
+          {layout && <LayoutMap key={kunosKey(layout)} title={layout.title}
+            src={`/api/kunos/${[layout.name, layout.layout].filter(Boolean).map(encodeURIComponent).join("/")}/map.png`} />}
+          {song && <LayoutMap key={song.name} title={song.title}
+            src={`/api/music/map?song_id=${encodeURIComponent(song.song_id)}&kind=${song.kind}&preset=${song.preset}&track=${encodeURIComponent(song.name)}`} />}
           {show3D && <ErrorBoundary key={sceneTrack.name} message="The 3D race view could not start">
-            <Suspense fallback={<div className={styles.hint}>Loading 3D view …</div>}>
-              <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} live={liveRace} course={sceneCourse}
+            <Suspense fallback={<TrackLoading title={sceneTrack.title || sceneTrack.name} />}>
+              <RaceScene key={sceneTrack.official?.version ?? sceneTrack.built} name={sceneTrack.name} title={sceneTrack.title || sceneTrack.name} live={liveRace} course={sceneCourse}
                          visible={watchingRace} controls={controls} trail={trail} follow={follow} camera={raceCamera} />
             </Suspense>
           </ErrorBoundary>}
           {officialMap && <div role="toolbar" aria-label="Race view" className={styles.raceViewBar}>
             <button type="button" aria-pressed={!show3D} onClick={() => setRaceMode("2d")}>2D map</button>
-            <button type="button" aria-pressed={show3D} disabled={!sceneTrack} onClick={() => setRaceMode("3d")}
+            <button type="button" aria-pressed={show3D} disabled={!sceneTrack && !raceCourse.name} onClick={() => setRaceMode("3d")}
                     title={sceneTrack ? "View the installed track and live cars" : "Install the matching race track to view it in 3D"}>3D view</button>
             {show3D && <label>Follow
               <select value={follow} onChange={event => {
@@ -422,23 +501,17 @@ export function App() {
             <div ref={setLobbyList} className={styles.lobbies} aria-label="Open lobbies" role="region" />}
         </div>
         {tab === "multiplayer" && <aside ref={setRaceDetails} className={styles.details} aria-label="Race details" />}
-        {tab !== "edit" && tab !== "multiplayer" && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
-          <StatusCard status={status} showResult={showResult} tab={tab} mode={track.mode} group={group} picked={picked} kunos={layout} repair={pickedEditor?.repair}
-                      installed={installed} title={track.title.trim()} selection={track.selection} width={width}
-                      options={options} hasTracks={groupTracks.length > 0} version={version}
-                      officialInstalling={installingPicked ? installingPicked.part : undefined}
-                      officialFailed={official.failed && official.failed.id === pickedOfficial?.id ? official.failed.error : null}
-                      playButton={playButton} footer={!busy && !result && picked && !picked.edited && !picked.official && (
-            <CardCode code={picked.code ?? ""} />
-          )} />
+        {tab === "music" && <aside ref={setMusicDetails} data-testid="track-details" data-music="" className={styles.details} aria-label="Track details" />}
+        {(tab === "new" || mine) && <aside data-testid="track-details" className={styles.details} aria-label="Track details">
+          {statusCard()}
           {showBuildOptions && <BuildLog box={buildLog} text={build.log} started={status.started} />}
         </aside>}
         {editorSeen && (
           <ErrorBoundary message="The 3D view could not start">
-            <Suspense fallback={tab === "edit" && editing ? <TrackLoading title={editing.title} workspace /> : null}>
-              <EditorScene routeTrack={!!editing && editing.kind !== "area"} name={shownEditTrack} title={editing?.title ?? ""} timedMode={timedMode(editing?.kind, editing?.ab_timing)}
+            <Suspense fallback={tab === "edit" && editorTrack ? <TrackLoading title={editorTrack.title} workspace /> : null}>
+              <EditorScene key={editSource} source={editSource} song={viewing} routeTrack={!!editing && editing.kind !== "area"} kunos={!!editing?.kunos} name={shownEditTrack} title={editorTrack?.title ?? ""} timedMode={timedMode(editing?.kind, editing?.ab_timing)}
                            taken={tracks.filter(t => t !== editing).map(t => t.title)}
-                           built={editing?.built ?? null} buildOptions={editing} visible={tab === "edit"} controls={controls} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost}
+                           built={editorTrack?.built ?? null} buildOptions={editing} visible={tab === "edit"} controls={controls} fileHost={fileHost} savedHost={savedHost} toolsHost={toolsHost}
                            onStatus={reportEditLoad} onSaved={onSaved} onDelete={() => { if (editing) void deleteTrack(editing); }} />
             </Suspense>
           </ErrorBoundary>
@@ -451,6 +524,7 @@ export function App() {
                         onClose={closeSettings} />
       )}
       {playDialog}
+      {songDelete.dialog}
       {!feedbackOpen && <ToastHost />}
       {installation && <InstallationToast key={`${settings.settings?.ac_path}:${installation.id}`} notice={installation} hidden={settingsOpen}
         onOpen={openInstallation} onDismiss={() => { if (installation.id.startsWith("csp-version-")) setAcknowledgedCspVersion(installation.id); }} />}

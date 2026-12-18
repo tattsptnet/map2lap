@@ -101,13 +101,15 @@ def _materials(r):
     return materials
 
 
-def scan(path, *, point_offsets=False, node_names=False):
+def scan(path, *, point_offsets=False, node_names=False, rigid_frames=False, model_frame=None):
     """Where everything lies in the kn5 at path, without loading its textures and meshes (a long track's kn5: 9.9 GB):
     {"textures": [(name, offset, size)], "materials": [Material], "meshes": [{name, material, offset, vertices, indices,
     lod_in, lod_out, center, radius, renderable}], "points": {name: matrix}}. A mesh's offset is its vertices', its
     index count (int32) and indices follow them. Points: the nodes with a matrix and no children (AC_START_0, ...).
     With point_offsets, also return the byte offsets of point names, after their length fields.
-    With node_names, include names of parent nodes too (Kunos grid dummies often have children)."""
+    With node_names, include names of parent nodes too (Kunos grid dummies often have children).
+    With rigid_frames, carry nested rigid transforms to each mesh and locate its sphere in world space.
+    model_frame is the outer placement of a model within a layout."""
     textures, meshes, points, offsets = [], [], {}, {}
     names = set() if node_names else None
     with open(path, "rb") as f:
@@ -122,7 +124,7 @@ def scan(path, *, point_offsets=False, node_names=False):
             r.skip(size)
         materials = _materials(r)
 
-        def node():
+        def node(frame=None):
             cls = r.take("<i")
             name_at = f.tell() + 4 if cls == 1 and point_offsets else None
             name = r.string()
@@ -132,8 +134,16 @@ def scan(path, *, point_offsets=False, node_names=False):
             active = r.take("<B")
             if cls == 1:
                 matrix = r.take("<16f")
-                if not nchildren:
-                    points[name] = matrix
+                if rigid_frames and nchildren:
+                    # KN5 row vectors visit the rotor pivot before the mount on the tunnel roof.
+                    local = np.asarray(matrix).reshape(4, 4)
+                    if not np.array_equal(local, np.eye(4)):
+                        frame = local if frame is None else local @ frame
+                if not nchildren or (rigid_frames and name == "AC_START_0"):
+                    if rigid_frames and frame is not None:
+                        points[name] = tuple((frame if nchildren else np.asarray(matrix).reshape(4, 4) @ frame).ravel())
+                    else:
+                        points[name] = matrix
                     if name_at is not None:
                         offsets[name] = name_at
             elif cls == 2:
@@ -151,11 +161,14 @@ def scan(path, *, point_offsets=False, node_names=False):
                                "lod_in": lod_in, "lod_out": lod_out, "center": center, "radius": radius,
                                "renderable": r.take("<B"), "active": active, "cast_shadows": cast_shadows,
                                "visible": visible, "transparent": transparent, "layer": layer})
+                if frame is not None:
+                    meshes[-1]["frame"] = frame
+                    meshes[-1]["center"] = (center @ frame[:3, :3] + frame[3, :3]).tolist()
             else:
                 raise ValueError(f"node class {cls} ({name}) not supported")
             for _ in range(nchildren):
-                node()
-        node()
+                node(frame)
+        node(model_frame)
     result = {"textures": textures, "materials": materials, "meshes": meshes, "points": points}
     if names is not None:
         result["node_names"] = names
@@ -311,8 +324,10 @@ def _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable=None, col
     start = f.tell()
     cls = r.take("<i")
     name = r.string()
-    assert r.take("<i") == 0, "only the root of a kn5 of ours has children"
+    children = r.take("<i")
     r.take("<B")
+    if children:
+        return _copy_subtree(f, g, r, start, name, cls, children, mesh, going, change, renderable)
     if cls == 1:
         matrix_at = f.tell()
         f.seek(start)
@@ -359,6 +374,46 @@ def _copy_child(f, g, r, mesh, moved, going, scan_, change, renderable=None, col
             struct.pack_into("<f", tail, 4 + 4 + 8 + 12, m["radius"] + change.grow[mesh])
         if renderable and mesh in renderable: tail[-1] = renderable[mesh]
         g.write(tail)
+    return mesh
+
+
+def _skip_body(r, cls):
+    """Skip a node's own data after its active flag; 1 for a mesh, 0 for a node with a matrix."""
+    if cls == 1:
+        r.skip(64)
+        return 0
+    assert cls == 2, f"node class {cls} not supported"
+    r.skip(3)
+    r.skip(r.take("<i") * VERTEX.itemsize)
+    r.skip(r.take("<i") * 2)
+    r.skip(4 + 4 + 8 + 16 + 1)
+    return 1
+
+
+def _skip_children(r, n):
+    """Skip n whole nodes; the number of meshes among them."""
+    meshes = 0
+    for _ in range(n):
+        cls = r.take("<i")
+        r.string()
+        children = r.take("<i")
+        r.take("<B")
+        meshes += _skip_body(r, cls) + _skip_children(r, children)
+    return meshes
+
+
+def _copy_subtree(f, g, r, start, name, cls, children, mesh, going, change, renderable):
+    """A child of the root with children of its own (an imported Kunos layout's AC_* nodes: kunosmerge), from start in f to g
+    as it stands. Nothing in it may change: its meshes keep their own frames, which the Editor never edits. Returns the number
+    of the last mesh passed."""
+    first = mesh + 1
+    mesh += _skip_body(r, cls) + _skip_children(r, children)
+    changed = [i for i in range(first, mesh + 1) if i in going or i in change.vertices or i in renderable]
+    if changed:
+        raise ValueError(f"{name}: meshes inside a node with children are copied as they stand, not changed")
+    end = f.tell()
+    f.seek(start)
+    _copy_bytes(f, g, end - start)
     return mesh
 
 

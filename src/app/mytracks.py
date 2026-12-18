@@ -20,6 +20,7 @@ from app import buildoptions, trackcode, version
 from app.paths import ROOT
 
 FILE = os.path.join("data", "map2lap.json")
+MUSIC_FILE = os.path.join("data", "map2lap_music.json")
 AUTHORS = ("Map2Lap", "ac-export")      # (ui_track.json: the authors our tracks carry)
 LINE_MAX = 2000                         # points of the route shown on the map, at most
 
@@ -62,9 +63,15 @@ def load(track_dir):
 
 
 def is_circuit(track_dir):
-    """Whether the installed track directory describes a Circuit."""
+    """Whether the installed track directory describes a Circuit or a song's Highway, which is a closed loop too."""
     info = load(track_dir)
-    return isinstance(info, dict) and _kind(info) == "circuit"
+    if isinstance(info, dict):
+        return _kind(info) == "circuit"
+    try:
+        with open(os.path.join(track_dir, MUSIC_FILE), encoding="utf-8") as f:
+            return json.load(f).get("kind") in ("circuit", "highway")
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _from_work(track_dir):
@@ -114,9 +121,13 @@ def copy_name(ac_path, name, title):
     return f"{name}_{k}", f"{title} ({k})"
 
 
-def free_name(ac_path, name):
-    """name, or name_2, name_3 ...: the first no track and no work folder has (Save as copy in the Editor)."""
+def free_name(ac_path, name, after=None):
+    """name, or name_2, name_3 ...: the first no track and no work folder has (Save as copy in the Editor).
+    after: an earlier name in this series, whose number and those before it stay used (AC keeps personal bests by name)."""
     k, new = 1, name
+    if after == name or after and after.startswith(name + "_") and after[len(name) + 1:].isdecimal():
+        k = 2 if after == name else int(after[len(name) + 1:]) + 1
+        new = f"{name}_{k}"
     while os.path.exists(os.path.join(ac_path, "content", "tracks", new)) or os.path.exists(os.path.join(ROOT, "out", "tracks", new)):
         k += 1
         new = f"{name}_{k}"
@@ -160,9 +171,13 @@ def listing(ac_path):
             continue
         kn5 = os.path.join(d, name + ".kn5")
         recipe = info.pop("edits", None)
-        edited = bool(isinstance(recipe, dict) and recipe.get("source"))
+        if info.get("kunos"):
+            # An imported Kunos layout (app/kunosimport) has no map settings: like a saved track, no build takes its place. Its
+            # route is no line on the map: the page reads points[0] of every track, so an empty one, not none.
+            info = {"points": [], "line": None, "area": None, **info}
+        edited = bool(isinstance(recipe, dict) and recipe.get("source")) or bool(info.get("kunos"))
         out.append({**info, "name": name, "kind": _kind(info), "kn5_bytes": os.path.getsize(kn5) if os.path.exists(kn5) else None,
-                    "edited": edited, "saved": recipe.get("saved") if edited else None})
+                    "edited": edited, "saved": (recipe or {}).get("saved") if edited else None})
     current = {}
     for t in out:
         t["track_version"] = t.get("track_version", t.get("version"))

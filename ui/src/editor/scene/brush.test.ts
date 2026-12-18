@@ -24,3 +24,13 @@ test("Delete's brush takes the TreeFX trees whose foot its stroke passes, not th
   brush.showGone(["trees#1"]);                                    // (taken by the stroke under way: still taken when it ends)
   expect(brush.objectsAlong([[0, 0, 0]], 5).map(o => o.id)).toEqual(["trees#1"]);
 });
+
+test("Delete leaves an imported Kunos layout's ground: its brush passes over it and a click's pick is fixed", () => {
+  const kunos = {at: [[0, 0, 0], [1, 0, 0]], kinds: ["kunos", "kunos_ground"], sorts: ["tyres", "asph"], parents: [-1, -1],
+                 faces: [[[0, 0, 1]], [[1, 0, 1]]]};
+  const view = {data: {objects: {kunos}}, pivotOf: (id: string) => id === "kunos#0" ? [0, 0, 0] : [1, 0, 0]};
+  const objects = objectsOf(view);
+  const brush = brushOf({...view, objects});
+  expect(brush.objectsAlong([[0, 0, 0]], 5).map(o => o.id)).toEqual(["kunos#0"]);
+  expect([objects.fixed("kunos#0"), objects.fixed("kunos#1"), objects.fixed("t_0_0#3")]).toEqual([false, true, false]);
+});

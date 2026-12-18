@@ -84,6 +84,7 @@ export interface MeshInfo {
   kerb_id?: string;
   stitch_surface?: string;
   approach_strip?: boolean;
+  collision?: boolean;           // a wall of its own of an imported Kunos layout: AC never draws it, the Editor shows it see-through
   verge_source?: {mesh: string; faces: [number, number][]};
   i: number;
   name: string;
@@ -128,7 +129,13 @@ export interface HouseWindowsEntry {
   anchor?: {mesh: number; face: number; points: number[][]};
 }
 
+export interface SongProfile {
+  points: [metre: number, time: number, energy: number][];
+  sections: {metre: number; time: number; energy: number}[];
+}
+
 export interface TrackIndex {
+  song?: SongProfile | null;
   house_windows?: Record<string, HouseWindowsEntry>;
   mesh_batch?: number;              // maximum source meshes per request when the server supports batching
   wall_hidden?: [number, number, number][];

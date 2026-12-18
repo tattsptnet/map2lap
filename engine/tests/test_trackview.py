@@ -35,6 +35,60 @@ def mesh(name, n, material=0, renderable=1):
 
 
 class TrackViewTest(unittest.TestCase):
+    def test_song_rotors_follow_their_mounts_in_the_preview(self):
+        from app import raceview
+        name = "map2lap_music_fans"
+        folder = Path(self.ac, "content/tracks", name)
+        (folder/"data").mkdir(parents=True)
+        (folder/mytracks.MUSIC_FILE).write_text("{}")
+        # A local rotor hub two metres along X, in a mount facing along world Z.
+        mount = (0., 0., 1., 0., 0., 1., 0., 0., -1., 0., 0., 0., 10., 6., 500., 1.)
+        hub = (*IDENTITY[:12], 2., 0., 0., 1.)
+        blade = mesh("blade", 3)
+        blade.vertices["normal"][:, 0] = 1.
+        rotor = kn5.Node(1, "rotor", 1, matrix=hub, children=[blade])
+        fan = kn5.Node(1, "fan", 1, matrix=mount, children=[rotor])
+        root = kn5.Node(1, "root", 1, matrix=IDENTITY, children=[mesh("deck", 3), fan])
+        kn5.write(folder/(name+".kn5"), [], kn5.scan(self.path)["materials"], root)
+        data, _ = raceview.asset(self.ac, name, None, None, None)
+        np.testing.assert_allclose(data["meshes"][1]["center"], [7, 8, 503])
+        raw, _ = raceview.asset(self.ac, name, "mesh", "1", data["revision"])
+        batch, _ = raceview.asset(self.ac, name, "meshes", "0,1", data["revision"])
+        self.assertTrue(batch.endswith(raw))
+        vertices = np.frombuffer(raw, kn5.VERTEX, 3)
+        np.testing.assert_allclose(vertices["pos"][1], [10, 6, 503])
+        np.testing.assert_allclose(vertices["normal"][1], [0, 0, 1])
+
+    def test_installed_song_is_viewable_without_edit_files_or_a_recording(self):
+        from app import raceview, musicsource
+        name = "map2lap_music_test"
+        folder = Path(self.path).parent.rename(Path(self.path).parent.with_name(name))
+        (folder / "t.kn5").rename(folder / (name+".kn5"))
+        (folder / mytracks.FILE).unlink()
+        with self.assertRaises(trackview.NotOurs):
+            raceview.asset(self.ac, name, None, None, None)
+        marker = folder / mytracks.MUSIC_FILE
+        marker.write_text(json.dumps(dict(song_id="missing", kind="route", built=1)))
+        (folder / "data/map2lap_route.txt").write_text("0 0\n0 600\n")
+        with self.assertRaises(trackview.NotOurs):
+            trackview.index(self.ac, name)
+        data, _ = raceview.asset(self.ac, name, None, None, None)
+        self.assertEqual(len(data["meshes"]), 2)
+        self.assertIsNone(data.get("song"))
+        mesh, _ = raceview.asset(self.ac, name, "mesh", "0", data["revision"])
+        self.assertTrue(mesh)
+        notes = dict(duration=20, window_dt=10, energy=[0., 1.],
+                     sections=[dict(start_t=0, mean_energy=0.), dict(start_t=10, mean_energy=1.)])
+        analysis = dict(notes, energy=[1., 0.], notes=notes)
+        with mock.patch.object(musicsource, "analysis", return_value=("Test", analysis)):
+            for kind, at in (("route", 240.), ("highway", 360.), ("circuit", 360.)):
+                marker.write_text(json.dumps(dict(song_id="test", kind=kind, built=1)))
+                data, _ = raceview.asset(self.ac, name, None, None, None)
+                self.assertEqual(data["song"]["sections"][1]["metre"], at)
+                self.assertEqual(data["song"]["sections"][1]["time"], 10.)
+                self.assertEqual(data["song"]["points"][0][2], 0. if kind == "route" else 1.)
+                self.assertEqual(data["song"]["points"][-1][:2], [600., 20.])
+
     def test_parallel_editor_requests_share_one_metadata_read_until_replaced(self):
         info = Path(self.path).parent / mytracks.FILE
         info.write_text('{"official":0}', encoding="utf-8")
@@ -324,6 +378,35 @@ class EditorRequestsTest(TrackViewTest):
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+
+    def test_view_only_layout_combines_its_installed_models_and_checks_revisions(self):
+        root = Path(self.ac, "content/tracks/ks_brands_hatch")
+        (root/"indy/data").mkdir(parents=True)
+        (root/"indy/data/surfaces.ini").touch()
+        (root/"ui/indy").mkdir(parents=True)
+        (root/"ui/indy/ui_track.json").write_text('{"name":"Indy"}')
+        (root/"models_indy.ini").write_text("[MODEL_0]\nFILE=a.kn5\n[MODEL_1]\nFILE=b.kn5\nPOSITION=10,0,0\n")
+        (root/"a.kn5").write_bytes(Path(self.path).read_bytes())
+        mat = kn5.Material("finish", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, "finish.png")])
+        kn5.write(root/"b.kn5", [("finish.png", b"second")], [mat],
+                  kn5.Node(1, "root", 1, matrix=IDENTITY, children=[mesh("finish", 3)]))
+        self.url = self.url.split("/api/")[0]+"/api/kunos/view/ks_brands_hatch~"
+        self.assertEqual(self.get("gp/index")[0], 404)
+        code, raw = self.get("indy/index")
+        self.assertEqual(code, 200)
+        data = json.loads(raw)
+        self.assertEqual([m["name"] for m in data["meshes"]], ["1ROAD_x", "nocol_y", "finish"])
+        self.assertEqual(data["meshes"][-1]["material"], 1)
+        self.assertEqual(data["start"]["pos"], [5., 6., 7.])
+        rev = data["revision"]
+        i, j = (m["i"] for m in data["meshes"][1:])
+        parts = [self.get(f"indy/mesh/{n}?r={rev}")[1] for n in (i, j)]
+        self.assertEqual(self.get(f"indy/meshes/{i},{j}?r={rev}"), (200, b"".join(parts)))
+        self.assertEqual(np.frombuffer(parts[1], kn5.VERTEX, 3)["pos"][0,0], 10.)
+        self.assertEqual(self.get(f"indy/texture/2?r={rev}"), (200, b"second"))
+        with (root/"b.kn5").open("ab") as f:
+            f.write(b"changed")
+        self.assertEqual(self.get(f"indy/mesh/{i}?r={rev}")[0], 409)
 
     def test_an_apply_running_tells_its_progress_and_none_once_done(self):
         from app import trackedits

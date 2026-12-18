@@ -74,14 +74,14 @@ def main(kind='snow'):
                     struct.pack_into('<I', shared, 20, 1)
     target = COMMON_ROOT / ('out/rust-' + kind)
     target.mkdir(parents=True, exist_ok=True)
-    exe = target / (kind + '-worker.exe')
+    exe = target / ('weather-worker.exe' if kind == 'snow' else 'rain-worker.exe')
     if not args.no_build:
         subprocess.run(['rustc', '--edition=2021', '-C', 'opt-level=3', '-C', 'panic=abort',
                     '--remap-path-prefix', str(COMMON_ROOT) + '=workspace',
-                        str(COMMON_ROOT / 'native/snowworker/main.rs' if kind == 'snow'
+                        str(COMMON_ROOT / 'native/weatherworker/main.rs' if kind == 'snow'
                             else Path(__file__).with_name(kind + '_worker.rs')), '-o', str(exe)], check=True)
     elif not exe.exists():
-        raise RuntimeError('Build ' + kind + '-worker.exe once with ' + kind + '_rust.py before automatic startup')
+        raise RuntimeError('Build ' + exe.name + ' once with ' + kind + '_rust.py before automatic startup')
     log = target / 'worker.stdout'
     with log.open('w') as stdout, (target / 'worker.stderr').open('w') as stderr:
         process = subprocess.Popen([str(exe), str(session['pid'])], cwd=target, stdout=stdout, stderr=stderr,

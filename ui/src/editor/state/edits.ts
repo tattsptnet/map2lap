@@ -696,8 +696,11 @@ export class TrackEdits {
       last one into one step to undo if that had the same key and came a moment ago (the notches of a wheel). */
   place(items: Placement[], join?: string, previewed?: Set<number>) {
     const ids = new Set(items.map(p => p.id));
-    const placed = [...this.now.placed.filter(p => !ids.has(p.id)), ...items.filter(p => !isUnplaced(p))];
-    this.change({...this.edits(), placed}, join, previewed);
+    const moved = items.filter(p => !isUnplaced(p));
+    const placed = [...this.now.placed.filter(p => !ids.has(p.id)), ...moved];
+    // Inverting a rotation or scale on float32 vertices leaves rounding errors. When a pose
+    // returns to its source, replace the immediate preview with the exact mesh from the server.
+    this.change({...this.edits(), placed}, join, moved.length === items.length ? previewed : undefined);
   }
 
   /** How the object id is placed now, undefined: as built. */

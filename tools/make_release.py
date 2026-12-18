@@ -53,7 +53,8 @@ SKIP = ("tools/", "docs/", ".githooks/", ".gitignore", ".gitattributes", "AGENTS
 # what only the other system needs
 ONLY = {"win": ("Start Map2Lap.bat", "engine/earthfast.pyd", "src/bin/modelconvert-win64.exe"),
         "linux": ("start.sh", "Map2Lap.desktop", "engine/earthfast.abi3.so", "src/bin/modelconvert-linux-x64")}
-EXECUTABLE = ("start.sh", "Map2Lap.desktop", "src/bin/modelconvert-linux-x64", "src/bin/snow-worker.exe")
+EXECUTABLE = ("start.sh", "Map2Lap.desktop", "src/bin/modelconvert-linux-x64", "src/bin/weather-worker.exe",
+              "src/bin/music-worker.exe")
 TEXTURES = os.path.join("assets", "textures")
 LIBRARY = os.path.join("assets", "library")
 
@@ -69,17 +70,32 @@ def _check_receipt(receipt, names, label, builder):
         raise SystemExit(f'Missing or stale {label}: run {builder} before packaging') from None
 
 
-def check_snow_worker():
-    """Check the shipped snow helper against its source and builder."""
-    builder = 'tools/build_snow_worker.py'
-    _check_receipt('src/bin/snow-worker.json', ('native/snowworker/main.rs', builder, 'src/bin/snow-worker.exe'),
-                   'snow helper', builder)
+def check_weather_worker():
+    """Check the shipped weather helper against its source and builder."""
+    builder = 'tools/build_weather_worker.py'
+    _check_receipt('src/bin/weather-worker.json', ('native/weatherworker/main.rs', builder, 'src/bin/weather-worker.exe'),
+                   'weather helper', builder)
+
+
+def check_music_worker():
+    """Check the shipped shuffle helper and decoder notices."""
+    from build_music_worker import INPUTS
+    _check_receipt('src/bin/music-worker.json', INPUTS, 'music helper', 'tools/build_music_worker.py')
 
 
 def check_acplugin():
     """Check the shipped AC plugin DLL (timing, AI spacing, rollover) against its sources and builder."""
     from build_acplugin import DLL, INPUTS
     _check_receipt('src/bin/map2lap.json', (*INPUTS, DLL), 'AC plugin', 'tools/build_acplugin.py')
+
+
+def release_asset(name):
+    """Only distribute finished models and the bundled Jupiter recording and analysis. Pure."""
+    if name in ("assets/music/songs/Jupiter/playback.ogg", "assets/music/songs/Jupiter/track.json"):
+        return True
+    suffix = Path(name).suffix.lower()
+    return (not suffix.startswith(".blend") and not name.startswith("assets/music/songs/")
+            and suffix not in (".ogg", ".mp3", ".wav", ".flac", ".m4a", ".opus", ".aac"))
 
 
 def files(system):
@@ -89,7 +105,7 @@ def files(system):
                          capture_output=True, check=True).stdout.decode("utf-8").split("\0")
     other = tuple(f for s, fs in ONLY.items() if s != system for f in fs)
     return sorted(f for f in set(out) if f and not f.startswith(SKIP) and f not in other
-                  and os.path.isfile(os.path.join(HERE, f)))
+                  and release_asset(f) and os.path.isfile(os.path.join(HERE, f)))
 
 
 def textures():
@@ -106,7 +122,7 @@ def library():
     paths = sorted(p for p in glob.glob(os.path.join(HERE, LIBRARY, "*", "*", "**", "*"), recursive=True) if os.path.isfile(p))
     if not paths:
         raise SystemExit("Shipped library missing: build assets/library first")
-    return [(p, os.path.relpath(p, HERE).replace(os.sep, "/")) for p in paths]
+    return [(p, os.path.relpath(p, HERE).replace(os.sep, "/")) for p in paths if release_asset(p)]
 
 
 def fetch(url, sha256=None):
@@ -150,7 +166,8 @@ def embedded_python(dst):
 
 
 def build_win():
-    check_snow_worker()
+    check_weather_worker()
+    check_music_worker()
     check_acplugin()
     zname = f"Map2Lap-{version.VERSION}-win64"
     dst = os.path.join(DIST, NAME)
@@ -181,7 +198,8 @@ def _add(tar, path, name, mode):
 
 
 def build_linux():
-    check_snow_worker()
+    check_weather_worker()
+    check_music_worker()
     check_acplugin()
     tname = f"Map2Lap-{version.VERSION}-linux-x64"
     if PY_VERSION not in PBS_SHA256:

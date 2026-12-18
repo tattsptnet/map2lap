@@ -31,6 +31,59 @@ test("the track placeholder appears before the 3D module loads and lifts on the 
   } finally { scripts.release(); index.release(); textures.release(); }
 });
 
+test("the multiplayer install toast opens the 3D view with the Editor loading screen", async ({page}) => {
+  const scripts = gate(), index = gate(), textures = gate();
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await page.getByRole("button", {name: "3D view"}).click();
+  const notice = page.getByLabel("Notifications").getByRole("status").filter({hasText: "3D view"});
+  const preview = page.getByRole("status", {name: "Opening track"});
+  await expect(notice.getByRole("button", {name: "Install", exact: true})).toBeVisible({timeout: 3000});
+  await page.route("**/*.js", async route => { await scripts.waiting; await route.continue(); });
+  await page.route("**/m2l_delta/index", async route => { await index.waiting; await route.continue(); });
+  await page.route("**/m2l_delta/texture/*", async route => { await textures.waiting; await route.continue(); });
+  try {
+    await notice.getByRole("button", {name: "Install", exact: true}).click();
+    await expect(preview).toContainText("Delta Official");
+    await expect(page.getByRole("region", {name: "3D race view"})).toHaveCount(0);
+    scripts.release();
+    const scene = page.getByRole("region", {name: "3D race view"});
+    await expect(scene.getByRole("status", {name: "Opening track"})).toBeVisible();
+    index.release();
+    await expect(preview).toBeHidden();
+    await expect(scene.locator("canvas")).toBeVisible();
+    await expect(notice).toBeHidden();
+  } finally { scripts.release(); index.release(); textures.release(); }
+});
+
+test("the multiplayer install toast follows the track download through unpacking", async ({page}) => {
+  let download: {state: string; id: string; done: number; total: number} | null = null;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    await route.fulfill({response, json: {...grid, install_progress: download ?? grid.install_progress}});
+  });
+  await page.route("**/api/multiplayer/install", route => {
+    download = {state: "downloading", id: "delta", done: 25_000_000, total: 100_000_000};
+    return route.fulfill({json: {ok: true}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await page.getByRole("button", {name: "3D view"}).click();
+  const toast = page.getByTestId("toast-race-preview-install");
+  await toast.getByRole("button", {name: "Install", exact: true}).click();
+  const bar = toast.getByRole("progressbar");
+  await expect(bar).toHaveAttribute("value", "0.25", {timeout: 5000});
+  await expect(toast).toContainText("25%");
+  await expect(toast).toContainText("25 MB of 100 MB");
+  download!.done = 75_000_000;
+  await expect(bar).toHaveAttribute("value", "0.75");
+  await expect(toast).toContainText("75%");
+  download!.done = download!.total;
+  await expect(toast).toContainText("Installing the downloaded track");
+  await expect(bar).toHaveAttribute("value", "1");
+});
+
 test("one loading bar covers reading, parts, textures and selection preparation", async ({page}) => {
   const index = gate(), textures = gate(), selection = gate();
   await page.route("**/alpha/index", async route => { await index.waiting; await route.continue(); });

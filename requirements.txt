@@ -11,3 +11,7 @@ duckdb==1.5.6       # GEOMETRY and ST_AsWKB in core: no extension is installed o
 fsspec==2026.9.0    # DuckDB reads the remote files through rangeread.NetfetchFS
 certifi==2026.10.23 # CA certificates; no module of ours imports it (BeamNG.Earth's launcher did): to drop?
 truststore==0.10.5  # Windows' own certificate store for HTTPS (native CryptoAPI chain validation)
+soundfile==0.14.0   # local music imports; Windows and Linux wheels include libsndfile
+cffi==2.1.1
+pycparser==3.12
+typing-extensions==4.16.0

@@ -169,3 +169,8 @@ BWM_Weather, TAA Standalone, PerformanceTweaker, Enhanced Vehicle FX, Realistic 
 Dynamic Damage Particles, Dynamic Scratches, SparkMod: other authors' mods the project owner uses;
 BeamNG.Earth only coexists with them (e.g. the weather module backs off when BWM_Weather drives the
 weather). The pause-menu integration follows the pattern of the TAA Standalone mod.
+
+## Music tracks
+
+- Music imports use python-soundfile (BSD-3-Clause) and the libsndfile library bundled in its wheels (LGPL-2.1-or-later).
+- The music track picker uses Kenney's CC0 starfield from [Space Shooter Redux](https://opengameart.org/content/space-shooter-redux).

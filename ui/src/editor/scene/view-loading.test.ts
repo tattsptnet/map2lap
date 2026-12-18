@@ -75,32 +75,75 @@ test("obsolete model mesh descriptors never start a download or a retry", async 
   } finally { globalThis.fetch = before; }
 });
 
-test("opening a track batches nearby source parts and attaches every complete buffer before reporting ready", async () => {
-  const before = globalThis.fetch, requests: string[] = [], attached: number[] = [];
-  const meshes = Array.from({length: 48}, (_, i) => info(i, 3 * (1 + i % 4)));
+async function loadParts(meshes: ReturnType<typeof info>[], materials: {name: string; shader: string}[] = [], spectator: boolean | "kunos" = false,
+                         objects: Record<string, unknown> = {}) {
+  const before = globalThis.fetch, requests: string[] = [], attached: ReturnType<typeof info>[] = [];
   globalThis.fetch = (async input => {
     const url = String(input); requests.push(url);
     if (url.endsWith("/index")) return Response.json({revision: "source", mesh_batch: 16,
-      meshes, objects: {}, materials: [], textures: [], route: [], start: null});
+      meshes, objects, materials, textures: [], route: [], start: null});
     const ids = /\/mesh(?:es)?\/([0-9,]+)/.exec(url);
     return new Response(new Blob(ids![1].split(",").map(i => bytes(meshes[Number(i)].vertices))));
   }) as typeof fetch;
   const view = Object.create(TrackView.prototype);
-  Object.assign(view, {token: 1, trackName: "alpha", loading: new AbortController(), camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(),
+  Object.assign(view, {spectator, token: 1, trackName: "alpha", loading: new AbortController(), camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(),
     renderer: {domElement: {focus() {}}}, applyLight() {}, settings: {memoryGb: 8}, usedBytes: 0,
     heightsVersion: 0, byNumber: new Map(), objects: objectsOf(view), textures: plainTextures(), onIndexed() {},
-    addMesh(_name: string, _data: unknown, part: {i: number; vertices: number}, geometry: {buffer: ArrayBuffer}) {
+    addMesh(_name: string, _data: unknown, part: ReturnType<typeof info>, geometry: {buffer: ArrayBuffer}) {
       expect(new Uint8Array(geometry.buffer)).toEqual(new Uint8Array(bytes(part.vertices)));
-      attached.push(part.i);
+      attached.push(part);
     }});
   sceneModules(view);
   const statuses: string[] = [];
   try {
     await view.load("alpha", 1, view.loading.signal, (s: string) => statuses.push(s));
-    expect(attached.sort((a, b) => a - b)).toEqual(meshes.map(m => m.i));
-    expect(statuses.at(-1)).toBe("48 parts loaded");
-    expect(requests.length).toBeLessThan(20);
+    return {attached: attached.sort((a, b) => a.i - b.i), status: statuses.at(-1), requests};
   } finally { globalThis.fetch = before; }
+}
+
+test("opening a track batches nearby source parts and attaches every complete buffer before reporting ready", async () => {
+  const meshes = Array.from({length: 48}, (_, i) => info(i, 3 * (1 + i % 4)));
+  const {attached, status, requests} = await loadParts(meshes);
+  expect(attached.map(m => m.i)).toEqual(meshes.map(m => m.i));
+  expect(status).toBe("48 parts loaded");
+  expect(requests.length).toBeLessThan(20);
+});
+
+test("the Kunos overview keeps a single terrain and road layer beyond the last LOD, retaining prop ranges", async () => {
+  const materials = [{name: "base", shader: "ksMultilayer_fresnel_nm"}, {name: "road2", shader: "ksPerPixelMultiMap_NMDetail"},
+    {name: "road_signs", shader: "ksPerPixelReflection"}];
+  const meshes = materials.flatMap((_, material) => [
+    {...info(material * 2, 3), material, name: "EnvHI_044", lod_out: 650},
+    {...info(material * 2 + 1, 3), material, name: "EnvLOW_044_nosh16", lod_in: 630, lod_out: 2000},
+  ]);
+  const {attached, status} = await loadParts(meshes, materials, "kunos");
+  expect(attached.map(m => [m.i, m.lod_in, m.lod_out])).toEqual([[0, 0, 0], [2, 0, 0], [4, 0, 650], [5, 630, 2000]]);
+  expect(status).toBe("4 parts loaded");
+  expect((await loadParts(meshes, materials, true)).attached).toEqual(meshes);
+});
+
+test("an imported Kunos layout keeps its ground at any distance and its objects' LODs", async () => {
+  // (Barcelona: the asphalt ends at 30 m and its far copy at 200 m, so a view from above showed the sky through the track)
+  const meshes = [
+    {...info(0, 3), name: "Object75870_SUB9", material: 0, lod_out: 30},
+    {...info(1, 3), name: "Object75870_SUB9_LOD", material: 0, lod_in: 28, lod_out: 200},
+    {...info(2, 3), name: "backdrop", material: 1, lod_in: 500, lod_out: 5000},
+    {...info(3, 3), name: "GSTAND_BASE_LODA_004", material: 2, lod_out: 120},
+  ];
+  const kunos = {kinds: ["kunos_ground", "kunos_ground", "kunos_ground", "kunos"], at: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    parents: [-1, -1, -1, -1], faces: [[[0, 0, 1]], [[1, 0, 1]], [[2, 0, 1]], [[3, 0, 1]]]};
+  const {attached} = await loadParts(meshes, [], false, {kunos});
+  expect(attached.map(m => [m.i, m.lod_in, m.lod_out])).toEqual([[0, 0, 0], [2, 500, 0], [3, 0, 120]]);
+});
+
+test("the distant rock faces stay over their terrain shadows without extending the denser rock models", async () => {
+  const meshes = [
+    {...info(0, 3), name: "ROCKS_HI_75", lod_out: 150},
+    {...info(1, 3), name: "ROCKS_MID_75", lod_in: 145, lod_out: 300},
+    {...info(2, 3), name: "ROCKS_LOW_75", lod_in: 295, lod_out: 2000},
+  ];
+  const {attached} = await loadParts(meshes, [{name: "rocks_big", shader: "ksPerPixelMultiMap_NMDetail"}], "kunos");
+  expect(attached.map(m => [m.lod_in, m.lod_out])).toEqual([[0, 150], [145, 300], [295, 0]]);
 });
 
 test("a held library GLB lets the camera and first road appear while loading remains pending", async () => {

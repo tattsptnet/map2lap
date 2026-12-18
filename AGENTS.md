@@ -12,11 +12,12 @@ Read only the references needed for the task; the topic guides link to their imp
 - Start with [GLOSSARY.md](GLOSSARY.md); keep definitions to one or two sentences, with details in the topic guide.
 - Before writing a probe, consult the [tool catalogue](tools/README.md); each tool has `--help`.
 - Frontend changes: [ui/AGENTS.md](ui/AGENTS.md). Editor data flow, saving and topic index: [docs/editor.md](docs/editor.md).
-- Physics, materials or kn5 writing: [docs/ac-rules.md](docs/ac-rules.md).
+- Physics, materials or kn5 writing: [docs/ac-rules.md](docs/ac-rules.md). Song tracks: [docs/music.md](docs/music.md).
+- Buildings: [docs/buildings.md](docs/buildings.md). The native AC plugin: [docs/ac-plugins.md](docs/ac-plugins.md).
 - Reports or marks from AC: [docs/ac-reports.md](docs/ac-reports.md).
 - Rust: [docs/rust.md](docs/rust.md). Releases or Linux: [docs/release.md](docs/release.md).
 - Rust runtime components are precompiled for users: keep the shipped WASM, native modules and helpers current;
-  users need no Rust compiler. The CSP snow worker's build and session lifecycle are in [docs/rust.md](docs/rust.md).
+  users need no Rust compiler. The CSP weather worker's build and session lifecycle are in [docs/rust.md](docs/rust.md).
 - Build execution, caches or output comparisons: [docs/architecture.md](docs/architecture.md).
 
 ## Check a change
@@ -82,7 +83,7 @@ Commands, browser-test requirements and React/CSS rules: [ui/AGENTS.md](ui/AGENT
 
 ## Packages
 
-`roads/`, `grading/` and `buildings/` in `engine/` are read by the package's name (`roads.portal_apron`). A name new to the
+`roads/`, `grading/` and `buildings/` in `engine/` are read by the package's name (`roads.road_specs`). A name new to the
 outside goes into `__init__.py`. A package's parts stand in one order, the `from . import` line of its `__init__.py`: a
 part imports only parts before it, at its top, so a name two parts read lives in the earlier one
 (`engine/tests/test_part_order.py`). Set a switch through the package (`roads.NAME = x`): that reaches every part's copy.

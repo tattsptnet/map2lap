@@ -35,22 +35,28 @@ def models_name(layout):
 
 @lru_cache(maxsize=128)
 def _models(path, mtime_ns, size):
-    """Static KN5 names in the model list at path, cached until its mtime_ns or size changes."""
+    """Static models and their poses at path, cached until its mtime_ns or size changes."""
     ini = configparser.ConfigParser(interpolation=None, strict=False)
     ini.read_string(path.read_text(encoding="utf-8-sig"))
-    names = tuple(ini[section]["FILE"] for section in ini.sections() if section.startswith("MODEL_"))
-    if any(Path(name).name != name for name in names):
+    models = tuple((ini[s]["FILE"], ini[s].get("POSITION", "0,0,0"), ini[s].get("ROTATION", "0,0,0"))
+                   for s in ini.sections() if s.startswith("MODEL_"))
+    if any(Path(name).name != name for name, _, _ in models):
         raise ValueError("Invalid layout model filename")
-    return names
+    return models
+
+
+def layout_models(folder, layout):
+    """Static models and their poses loaded by AC for the selected layout."""
+    manifest = folder / models_name(layout)
+    if not layout and not manifest.is_file():
+        return ((f"{folder.name}.kn5", "0,0,0", "0,0,0"),)
+    stat = manifest.stat()
+    return _models(manifest, stat.st_mtime_ns, stat.st_size)
 
 
 def _layout_models(folder, layout):
     """Static model names loaded by AC for the selected layout."""
-    manifest = folder / models_name(layout)
-    if not layout and not manifest.is_file():
-        return (f"{folder.name}.kn5",)
-    stat = manifest.stat()
-    return _models(manifest, stat.st_mtime_ns, stat.st_size)
+    return tuple(name for name, _, _ in layout_models(folder, layout))
 
 
 def _installed_models(folder, layout):

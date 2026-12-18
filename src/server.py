@@ -22,6 +22,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -43,8 +44,9 @@ import plancache  # noqa: E402  (the engine's: generator put it on the path)
 from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapcache, materiallibrary, objectlibrary, modeldata, mytracks, railbridges, roadbend, roadnet, roadregion, roadseparation, settings, sidewalkcuts, system, trackband, trackcode, trackcopy, trackedits, trackheights, trackkerbs, tracknative, trackstitch, tracksource, tracksurfaces,  # noqa: E402
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
-from app import multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
-from app import kunostracks, lobby, lobbydigest, lobbyfresh  # noqa: E402
+from track import songpresets  # noqa: E402
+from app import musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
+from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
 from server_roadtools import RoadToolHandlers  # noqa: E402
@@ -63,6 +65,7 @@ BUILD_LOG = "build.log"     # a build's log among its build files (out/tracks/<n
 EDITOR_PATH = re.compile(r"/api/editor/([^/]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+)(?:&d=\d+)?(?:&c=[a-f0-9]*)?(?:&p=[a-f0-9]{64})?)")
 MESH_BATCH_PATH = re.compile(r"/api/editor/([^/]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
 RACE_TRACK_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(?:index|(mesh|texture|parked)/(\d+)\?r=([\w-]+))")
+KUNOS_VIEW_PATH = re.compile(r"/api/kunos/view/([a-z0-9_-]+)~([a-z0-9_-]*)/(?:index|(mesh|meshes|texture)/(\d+(?:,\d+)*)\?r=([\w-]+))")
 RACE_MESH_BATCH_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
 RACE_TREES_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/treefx(?:/([a-z0-9_]+)(?:/([A-Za-z0-9_-]+\.png))?)?")
 COPIES_PATH = re.compile(r"/api/editor/([^/]+)/copies")
@@ -258,6 +261,139 @@ def new_job(title, area, width, options):
     return dict(state="running", log=[], result=None, error=None, progress=None, started=time.time(), ended=None, plan=plan)
 
 
+def _build_blocker():
+    """Why another build cannot begin while the server lock is held."""
+    if job["state"] in ("running", "stopping"):
+        return "A build is already running"
+    if csp.busy():
+        return "CSP is being installed: wait for it, then build"
+    if trackcopy.busy():
+        return "A track is being saved in the Editor: wait for it, then try again"
+    if running["clearing"]:
+        return "The map data is being cleared, try again in a moment"
+    if updater.state["state"] in ("downloading", "restarting"):
+        return "Map2Lap is installing an update"
+    return None
+
+
+def start_music_build(song_id, kind="route", setting=None, mixed_lanes=False, preset="space", lanes=None,
+                      generate_ai_line=True, design="auto", profile=None, curviness=None):
+    """Start the selected song as a stage in the configured AC installation."""
+    ac = settings.ac_path()
+    if not settings.is_ac(ac):
+        return 400, {"error": "Assetto Corsa folder not found: set it in Settings"}
+    from track import songcourse, songtrack
+    try:
+        songpresets.resolve(preset)
+        setting = songtrack.build_setting(kind, setting)
+        lanes = songtrack.build_lanes(kind, lanes)
+        profile = songtrack.build_profile(kind, profile)
+        curviness = songcourse.curviness_percent(curviness)
+        songtrack.resolve_design(kind, song_id, design)
+    except ValueError as error:
+        return 400, {"error": str(error)}
+    if not isinstance(mixed_lanes, bool):
+        return 400, {"error": "Mixed lanes must be true or false"}
+    if not isinstance(generate_ai_line, bool):
+        return 400, {"error": "AI line must be true or false"}
+    song = next((entry for entry in musicsource.songs() if entry["id"] == song_id), None)
+    if song is None:
+        return 404, {"error": "Song not found"}
+    with lock:
+        if error := _build_blocker():
+            return 409, {"error": error}
+        if official_state["state"] == "downloading":
+            return 409, {"error": "A track is already being installed"}
+        if play_lock.locked() or route_race.ac_running():
+            return 409, {"error": "Close Assetto Corsa before generating a music track."}
+        plan = {"title": song["title"], "phases": [*songtrack.BUILD_STEPS, "ai_line", "install"],
+                "options": {"generate_ai_line": generate_ai_line}, "music_song_id": song_id, "music_kind": kind,
+                "music_setting": setting, "music_curviness": curviness, "music_lanes": lanes, "music_mixed_lanes": mixed_lanes,
+                "music_preset": preset, "music_design": design}
+        if profile is not None:
+            plan["music_profile"] = profile
+        started = time.time()
+        job.update(state="running", log=[], result=None, error=None, progress=None, started=started, ended=None, plan=plan)
+    threading.Thread(target=run_music_build,
+                     args=(ac, song_id, started, kind, setting, lanes, mixed_lanes, preset, generate_ai_line, design, profile, curviness),
+                     daemon=True).start()
+    return 200, {"ok": True, "plan": plan}
+
+
+class _MusicStopped(Exception):
+    """Stop was pressed during a music build."""
+
+
+def _music_step(phase):
+    """Set one music build phase, or raise _MusicStopped when Stop was pressed before it."""
+    with lock:
+        if job["state"] == "stopping":
+            raise _MusicStopped
+        phases = job["plan"]["phases"]
+        job["progress"] = {"phase": phase, "done": 0, "total": 1, "step": phases.index(phase) + 1, "steps": len(phases)}
+
+
+def _music_heading(title, analysis, song_id, kind, setting, lanes, mixed_lanes, scene):
+    """The first log lines of a music build: the song and what was chosen for it. Pure."""
+    facts = [title]
+    if duration := analysis.get("duration"):
+        facts.append(f"{int(duration) // 60}:{int(duration) % 60:02d}")
+    if bpm := analysis.get("bpm"):
+        facts.append(f"{bpm:.0f} BPM")
+    saved = "" if song_id == "demo" else " (saved analysis)"
+    layout = f"Route, stage length {setting}%" if kind == "route" else f"Circuit, lap length {setting}%"
+    return [f"Song: {', '.join(facts)}{saved}",
+            f"{layout}, {scene.title()}, {lanes} lanes{', mixed' if mixed_lanes else ''}"]
+
+
+def run_music_build(ac, song_id, started, kind, setting, lanes, mixed_lanes, preset, generate_ai_line,
+                    design="auto", profile=None, curviness=None):
+    """Write the selected stage to a temporary directory, then publish it under a free name."""
+    try:
+        from track import songtrack
+        title, analysis = musicsource.analysis(song_id)
+        scene = songtrack.resolve_design(kind, song_id, design)
+        for line in _music_heading(title, analysis, song_id, kind, setting, lanes, mixed_lanes, scene):
+            log(line)
+        if profile:
+            log(f"Elevation profile: {profile.title()}")
+        if curviness is not None:
+            log(f"Curviness: {curviness}%")
+        with tempfile.TemporaryDirectory(prefix=".map2lap-music-", dir=Path(ac, "content/tracks")) as temp:
+            archive = songtrack.build_song({**analysis, "song_id": song_id}, title, Path(temp), kind=kind, setting=setting,
+                                           lanes=lanes, mixed_lanes=mixed_lanes, preset=preset, design=design, profile=profile,
+                                           curviness=curviness, step=_music_step, say=log)
+            folder, length = musictrack.unpack(archive, temp)
+            musictrack.prepare_playback(folder, song_id, preset=preset)
+            if generate_ai_line:
+                _music_step("ai_line")
+            musictrack.prepare(ac, folder, song_id, started, kind, preset, generate_ai_line=generate_ai_line, log=log)
+            _music_step("install")
+            with lock:
+                if job["state"] == "stopping":
+                    return
+                if route_race.ac_running():
+                    raise ValueError("Close Assetto Corsa and generate the track again.")
+                result = musictrack.install(ac, folder, title, length)
+                ended = time.time()
+                result["seconds"] = ended - started
+                job.update(state="done", result=result, ended=ended)
+                job["progress"]["done"] = 1
+                job["log"].append(f"Installed: content/tracks/{result['name']}")
+    except _MusicStopped:
+        pass        # (finally marks it stopped)
+    except Exception as error:
+        with lock:
+            if job["started"] == started and job["state"] == "running":
+                job["log"].append(traceback.format_exc())
+                job.update(state="error", error=str(error), ended=time.time())
+    finally:
+        with lock:
+            if job["state"] == "stopping" and job["started"] == started:
+                job["log"].append("Stopped.")
+                job.update(state="stopped", ended=time.time())
+
+
 def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=True, tree_spacing_m=0, ground_quality="sd",
                 kind="route", *, circuit_source=None, ai_source=None, auto_stitch=False, generate_ai_line=True, infer_sidewalks=True):
     """Start a build (new and rebuild); returns (HTTP code, response)."""
@@ -287,20 +423,14 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     if clean:
         args.insert(0, "--clean")
     with lock:
-        if job["state"] in ("running", "stopping"):
-            return 409, {"error": "A build is already running"}
-        if csp.busy():
-            return 409, {"error": "CSP is being installed: wait for it, then build"}
-        if trackcopy.busy():            # (asked under the lock a Save asks about builds under: never both at once)
-            return 409, {"error": "A track is being saved in the Editor: wait for it, then try again"}
-        # (here too, not before the lock: a Save that ended since the request was made would be replaced)
+        if error := _build_blocker():
+            return 409, {"error": error}
+        # Check under the same lock as editor saves before replacing a track.
         saved = saved_in_editor(name)
         if saved:
             return saved
-        if running["clearing"]:
-            return 409, {"error": "The map data is being cleared, try again in a moment"}
-        if updater.state["state"] in ("downloading", "restarting"):
-            return 409, {"error": "Map2Lap is installing an update"}
+        if Path(settings.ac_path(), "content/tracks", name, musictrack.MARKER).exists():
+            return 409, {"error": "A music track already uses this name. Choose another track name."}
         job.update(new_job(title, area, width, options))
         started = job["started"]
         plan = job["plan"]
@@ -310,11 +440,14 @@ def start_build(name, title, points, width, area, terrain_cell_m=2, parked_cars=
     return 200, {"ok": True, "plan": plan}
 
 
-def delete_track(name):
+def delete_track(name, song_tracks=False, song_file=False):
     """Delete one of our tracks (My tracks): its AC folder and its work folder; Map2Lap tracks only, not during a
     build. Renamed first: if AC holds the kn5 open that fails and nothing is missing (instead of half deleted);
+    song_tracks and song_file: what else goes with a song track (_delete_music);
     returns (HTTP code, response)."""
     root = os.path.join(settings.ac_path(), "content", "tracks", name)
+    if name and os.path.isfile(os.path.join(root, musictrack.MARKER)):
+        return _delete_music(Path(root), song_tracks, song_file)
     if not name or not os.path.exists(os.path.join(root, mytracks.FILE)):
         return 404, {"error": "That is not a Map2Lap track"}
     try:
@@ -338,17 +471,47 @@ def delete_track(name):
     return 200, {"ok": True}
 
 
+def _delete_music(folder, song_tracks=False, song_file=False):
+    """Delete an installed song track and the build result that names it; returns (HTTP code, response).
+
+    song_tracks: the song's other installed tracks too. song_file: the song's recording too, last and only
+    once every chosen track is gone, so a refused delete can be tried again. "deleted" tells whether folder is gone."""
+    with lock:
+        if job["state"] in ("running", "stopping"):
+            return 409, {"error": "Not while a build is running"}
+        song_id = json.loads((folder / musictrack.MARKER).read_text(encoding="utf-8")).get("song_id")
+        others = [f for f in musictrack.of_song(settings.ac_path(), song_id) if f != folder] if song_tracks else []
+        if not musictrack.remove(folder):
+            return 409, {"error": "Could not delete it: close Assetto Corsa (or Content Manager's preview) and try again"}
+        locked = [other.name for other in others if not musictrack.remove(other)]
+        gone = {folder.name, *(other.name for other in others)} - set(locked)
+        if (job.get("result") or {}).get("name") in gone:
+            job.update(state="idle", result=None, plan=None, progress=None)
+        if locked:
+            return 409, {"deleted": True, "error": "Could not delete " + ", ".join(locked)
+                         + ": close Assetto Corsa (or Content Manager's preview) and try again"}
+        if song_file and not musictrack.remove_recording(settings.ac_path(), song_id):
+            return 409, {"deleted": True, "error": "The track is deleted. Could not delete the song file: close the program that uses it."}
+    return 200, {"ok": True}
+
+
 def track_facts(ac, tracks):
     """tracks (mytracks.listing) with what the page shows beside the settings: build_files, ab_timing (a route's kn5
     has A-B gates) and best_lap from AC's personal bests. Returns tracks."""
-    if not tracks:
-        return tracks
-    times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
-    for track in tracks:
+    for track in best_laps(ac, tracks):
         track["build_files"] = has_build_files(track["name"])
         if track["kind"] == "route" and not track.get("area_m") and track["kn5_bytes"]:
             name = track["name"]
             track["ab_timing"] = _has_ab_timing(os.path.join(ac, "content", "tracks", name, name + ".kn5"))
+    return tracks
+
+
+def best_laps(ac, tracks):
+    """tracks with best_lap from AC's personal bests where there is one. Returns tracks."""
+    if not tracks:
+        return tracks
+    times = personalbest.fastest_by_track(os.path.join(system.documents(ac), "Assetto Corsa"))
+    for track in tracks:
         if (best := times.get(track["name"].casefold())) is not None:
             model, elapsed = best
             track["best_lap"] = {"car": car_name(model), "time_ms": elapsed}
@@ -713,11 +876,11 @@ def _launch_remote(ac, ticket, still_open=lambda: None):
         _start_temporary_session(ac, path, effects)
 
 
-def _start_temporary_session(ac, path, effects):
+def _start_temporary_session(ac, path, effects, shuffle=None):
     """Start AC with the prepared race.ini at path and restore the session if launch fails."""
     try:
         multiplayer.watch(path)
-        system.start_ac(str(ac), weather_effects=effects)
+        system.start_ac(str(ac), weather_effects=effects, shuffle=shuffle)
     except Exception:
         multiplayer.restore(path)
         raise
@@ -1064,9 +1227,10 @@ def shutdown():
     hosting.close()
 
 
-def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False, stock=False):
+def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False, stock=False, disabled_assists=(), music_oncoming=False, live=None):
     """Prepare the track and launch one AC session while status requests remain independent."""
     name = ini.get("RACE", "TRACK")
+    live_folder = None
     if not play_lock.acquire(blocking=False):
         return 409, {"error": "A drive is already being prepared"}
     try:
@@ -1075,7 +1239,30 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 return 409, {"error": error}
         try:
             track_dir = os.path.dirname(track_file)
+            shuffle = None
             if not stock:
+                try:
+                    alternatives = ini.getboolean("MAP2LAP_AUDIO", "SHUFFLE", fallback=False)
+                    if live:
+                        Path(track_dir).mkdir()
+                        live_folder = Path(track_dir)
+                        shuffle = musictrack.prepare_live(ac, live_folder, live, alternatives)
+                        ini["MAP2LAP_AUDIO"]["SHUFFLE"] = "1"
+                    else:
+                        musictrack.prepare_playback(track_dir, ac=ac)
+                    if alternatives and not live:
+                        shuffle = musictrack.prepare_shuffle(ac, Path(track_dir))
+                        if not shuffle:
+                            ini.remove_option("MAP2LAP_AUDIO", "SHUFFLE")
+                except (OSError, ValueError, RuntimeError) as error:
+                    return 409, {"error": f"Could not prepare the stage soundtrack: {error}"}
+                if "MAP2LAP_TRAFFIC" in ini:
+                    try:
+                        traffic = ini["MAP2LAP_TRAFFIC"]
+                        traffic.update(musictrack.prepare_traffic(ac, track_dir, traffic.getint("SPACING"),
+                                                                  oncoming=music_oncoming))
+                    except (OSError, ValueError, KeyError) as error:
+                        return 409, {"error": f"Could not prepare song traffic: {error}"}
                 weather.install_track(track_dir, weather.scenery_options(ini, selected_weather), effects=effects)
             if ini.get('LIGHTING', '__CM_WEATHER_CONTROLLER', fallback='') == 'map2lap':
                 weather.install_controller(ac)
@@ -1100,11 +1287,14 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 except (OSError, UnicodeError) as error:
                     print(f"AC timing plugin could not be installed: {error}", flush=True)
             def start():
-                if stock:
+                nonlocal live_folder
+                if stock or disabled_assists or shuffle or ini.get("RACE", "__CM_CUSTOM_MODE", fallback="") == musictrack.TRAFFIC_MODE:
                     path = Path(race_file)
-                    precipitation = Path(track_dir) if effects and selected_weather["kind"] in ("rain", "snow") else None
-                    multiplayer.prepare_session(path, ini, precipitation=precipitation)
-                    _start_temporary_session(ac, path, effects)
+                    precipitation = Path(track_dir) if stock and effects and selected_weather["kind"] in ("rain", "snow") else None
+                    multiplayer.prepare_session(path, ini, precipitation=precipitation, disabled_assists=disabled_assists,
+                                                shuffle=shuffle, live_folder=live_folder)
+                    live_folder = None  # The session receipt owns cleanup from here.
+                    _start_temporary_session(ac, path, effects, shuffle[0] if shuffle else None)
                     return
                 with open(race_file, "w", encoding="utf-8") as f:
                     ini.write(f, space_around_delimiters=False)
@@ -1122,14 +1312,18 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
             if timed:
                 _watch_best(race_file, name, ini.get("RACE", "MODEL"))
     finally:
+        if live_folder:
+            shutil.rmtree(live_folder, ignore_errors=True)
         play_lock.release()
     return 200, {"ok": True}
 
 
-def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None):
+def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None,
+         music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50,
+         music_shuffle=False, music_off=False, music_live=None):
     """Drive the track in AC (My tracks and the Editor, "Play"): race.ini the way Content Manager writes it, with the last
     settings (car, skin, weather, assists) but this track and offline; then acs.exe (system.start_ac;
-    system.ensure_steam starts Steam if needed). clock: the local hour to start at (the Editor's), else the last one stays.
+    system.ensure_steam starts Steam if needed). clock: local start hour, defaulting to 21 for songs and the last hour elsewhere.
     car: an installed car folder for this session, empty for last driven, None for the saved setting.
     session: Practice, Hotlap or Race; laps and ai are Race options. Without a session, laps selects Race.
     Returns (HTTP code, response)."""
@@ -1138,6 +1332,18 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         return 400, {"error": "The time of day is not an hour of the day"}
     if grip is not None and not weather.valid_grip(grip):
         return 400, {"error": "Choose a track grip preset or percentages between 0 and 100"}
+    if not isinstance(music_shuffle, bool) or not isinstance(music_off, bool) or (music_off and music_shuffle):
+        return 400, {"error": "Choose Off, Loop song or Shuffle"}
+    if not isinstance(music_traffic, bool):
+        return 400, {"error": "Choose traffic on or off"}
+    if not isinstance(music_oncoming, bool):
+        return 400, {"error": "Choose oncoming traffic on or off"}
+    if not isinstance(music_density, str) or music_density not in musictrack.TRAFFIC_SPACING:
+        return 400, {"error": "Choose Light, Normal or Dense traffic"}
+    if type(music_balance) is not int or not 0 <= music_balance <= 100:
+        return 400, {"error": "Choose an audio balance from 0 to 100"}
+    if not isinstance(music_speed, str) or music_speed not in musictrack.TRAFFIC_SPEED:
+        return 400, {"error": "Choose Default, Medium, Fast or Autobahn traffic speed"}
     installed = {c["id"] for c in cars()} if car or ai is not None else set()
     if car is not None and (not isinstance(car, str) or (car and car not in installed)):
         return 400, {"error": "That car is not installed"}
@@ -1146,6 +1352,33 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     except ValueError as error:
         return 400, {"error": str(error)}
     ac = settings.ac_path()
+    if music_live is not None:
+        if (not isinstance(music_live, dict) or ("station" not in music_live and music_live.get("kind") != "route")
+                or session not in (None, "practice") or laps is not None or record or stock_layout is not None
+                or ("song_id" in music_live) == ("station" in music_live)):
+            return 400, {"error": "Choose a song for a live Route or a radio station for Practice."}
+        if "station" in music_live:
+            station = music_live["station"]
+            if not isinstance(station, str) or station not in musictrack.STATIONS:
+                return 400, {"error": "Choose an available radio station."}
+            source = dict(station=station, title=musictrack.STATIONS[station][0])
+            # Radio owns the layout even for a browser opened before the controls changed.
+            music_live = musictrack.radio_options()
+        else:
+            song = next((s for s in musicsource.songs() if s["id"] == music_live["song_id"]), None)
+            if not song:
+                return 400, {"error": "Choose an available song for live Practice."}
+            source = dict(song_id=song["id"], title=song["title"])
+        from track import songlive
+        try:
+            options = songlive.options(music_live)
+        except ValueError as error:
+            return 400, {"error": str(error)}
+        music_live = dict(**source, **options)
+        if not csp.inspect(ac).get("enabled"):
+            return 409, {"error": "Enable CSP before starting a live drive."}
+        name = "map2lap_music_live_" + secrets.token_hex(8)
+        music_traffic = False
     track_dir = os.path.join(ac, "content", "tracks", name)
     track_file = os.path.join(track_dir, name + ".kn5")
     stock = stock_layout is not None or (name in kunostracks.LAYOUTS and not Path(track_dir, mytracks.FILE).is_file())
@@ -1158,7 +1391,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         if session not in options["sessions"] or record:
             return 400, {"error": "This session is unavailable for the selected Kunos layout"}
         selected_weather = selected_weather or weather.parse({})
-    elif not os.path.exists(track_file):
+    elif not music_live and not os.path.exists(track_file):
         return 404, {"error": "This track has no track file (build it again)"}
     circuit = options["kind"] == "circuit" if stock else mytracks.is_circuit(track_dir)
     timed_route = not circuit and (stock or _has_ab_timing(track_file))
@@ -1215,6 +1448,23 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     ini.set("RACE", "TRACK", name)
     ini.set("RACE", "CONFIG_TRACK", stock_layout or "")
     ini.set("RACE", "CARS", "1")
+    ini.remove_option("RACE", "__CM_CUSTOM_MODE")
+    ini.remove_section("MAP2LAP_TRAFFIC")
+    music_stage = bool(music_live) or (not stock and Path(track_dir, musictrack.MARKER).is_file())
+    ini.remove_section("MAP2LAP_AUDIO")
+    if music_stage:
+        if music_off and not music_live:
+            ini["MAP2LAP_AUDIO"] = {**musictrack.audio_mix(0), "OFF": "1"}
+        else:
+            ini["MAP2LAP_AUDIO"] = musictrack.audio_mix(music_balance)
+        if music_shuffle:
+            ini["MAP2LAP_AUDIO"]["SHUFFLE"] = "1"
+    if music_traffic and session == "practice" and music_stage and not record:
+        if not Path(track_dir, "data/traffic.json").is_file():
+            return 409, {"error": "Regenerate this music track once to add traffic, or turn Traffic off."}
+        ini.set("RACE", "__CM_CUSTOM_MODE", musictrack.TRAFFIC_MODE)
+        ini["MAP2LAP_TRAFFIC"] = {"SPACING": str(musictrack.TRAFFIC_SPACING[music_density]),
+                                 "SPEED_MULT": str(musictrack.TRAFFIC_SPEED[music_speed])}
     for sec in ini.sections():
         if (sec.upper().startswith("CAR_") and sec != player) or (sec.startswith("SESSION_") and sec != "SESSION_0"):
             ini.remove_section(sec)
@@ -1225,6 +1475,8 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
             ini.set(sec, "ACTIVE", "0")
     start = {"NAME": "Practice", "TYPE": "1", "DURATION_MINUTES": "0", "SPAWN_SET": "START"}
     if session == "practice":
+        if music_stage:
+            start["SPAWN_SET"] = "PIT"
         if not ini.has_section("SESSION_0"):
             ini.add_section("SESSION_0")
         ini["SESSION_0"].update(start)
@@ -1244,6 +1496,8 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     ini.remove_section("MAP2LAP_AI")
     if session == "race" and not stock:
         ini["MAP2LAP_AI"] = acplugin.AI_SPACING  # opponents race closer (map2lap.dll, race sessions only)
+    if music_stage and clock is None:
+        clock = 21
     if clock is not None:
         if not ini.has_section("LIGHTING"):
             ini.add_section("LIGHTING")
@@ -1254,14 +1508,26 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
         weather.apply_session(ini, selected_weather)
     if stock:
         weather.apply_kunos_date(ini, selected_weather)
+    elif music_stage:
+        # A full-moon evening gives WeatherFX a visible moon and directional light
+        # on fictional song tracks. Keep the separately selected driving time.
+        ini["LIGHTING"]["__CM_DATE"] = "1706140800"  # 2024-01-25 UTC
+        ini["LIGHTING"]["__CM_DATE_USE_TIME"] = "0"
     effects = settings.load()['weather_effects']
     if not ini.has_section('LIGHTING'):
         ini.add_section('LIGHTING')
     ini['LIGHTING']['__MAP2LAP_WEATHER_EFFECTS'] = str(int(effects))
 
+    disabled_assists = ()
+    if music_stage and (music_no_damage or music_no_fuel):
+        if music_no_damage is True:
+            disabled_assists = ("DAMAGE", "VISUALDAMAGE")
+        if music_no_fuel is True:
+            disabled_assists += ("FUEL_RATE",)
+
     def launch():
         return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=not stock and (circuit or timed_route),
-                            record=record, stock=stock)
+                            record=record, stock=stock, disabled_assists=disabled_assists, music_oncoming=music_oncoming, live=music_live)
 
     if not stock and session == "race" and ai[0]:
         return ailanejobs.race(Path(track_file), circuit, lane_choice, launch)
@@ -1444,6 +1710,29 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         return host in LOCAL_HOSTS and (self.headers.get("Content-Type") or "").split(";", 1)[0].strip() == content_type
 
+    def _import_kunos(self):
+        """Import a stock Kunos layout as a new track (kunosimport.run); the answer {name, title} comes when it is whole. One
+        at a time with Save (trackcopy's lock): both decide a free name and the disk's room before they write."""
+        if not self._own_page():
+            return self._send(403, {"error": "Only the page itself can import a track"})
+        try:
+            body = self._body()
+            track, layout = body["track"], body.get("layout", "")
+            if not isinstance(track, str) or not isinstance(layout, str):
+                raise ValueError
+        except (ValueError, AttributeError, KeyError, TypeError):
+            return self._send(400, {"error": "No request"})
+        if not trackcopy._making.acquire(blocking=False):
+            return self._send(409, {"error": "A track is being saved already"})
+        try:
+            self._send(200, kunosimport.run(settings.ac_path(), track, layout))
+        except trackcopy.Refused as e:
+            self._send(409, {"error": str(e)})
+        except OSError as e:
+            self._send(500, {"error": str(e)})
+        finally:
+            trackcopy._making.release()
+
     def _save_track(self, name):
         """Save in the Editor (trackcopy.save): the track name in its place, or (copy) as a new one; the answer comes when it is
         written."""
@@ -1612,15 +1901,19 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif action == "install":
                 value = fresh_grid()
                 target = value.get("join") if body.get("race_id") else value
+                if view_id := body.get("view_race_id"):
+                    target = next((race for race in (value.get("current"), value.get("preparing"), value.get("join"), value)
+                                   if race and (race.get("race_id") or race.get("round_id")) == view_id
+                                   and race.get("track") == body.get("track")), None)
                 if (not target or (body.get("race_id") and target.get("race_id") != body["race_id"])
-                        or target["track"] != body.get("track") or target["track_version"] != body.get("track_version")):
+                        or target["track"] != body.get("track") or target.get("track_version") != body.get("track_version")):
                     raise multiplayer.Refused("The race track changed. Refresh the grid.")
                 if not (ac / "acs.exe").is_file():
                     raise multiplayer.Refused("Choose your Assetto Corsa installation in Settings.")
                 track_id = target["track"].removeprefix("m2l_")
                 if not official.ID.fullmatch(track_id):
                     raise multiplayer.Refused("No Map2Lap download for this track.")
-                if target["track_version"] is None:
+                if target.get("track_version") is None:
                     return self._send(*official_install(track_id), headers=headers)
                 candidate = multiplayer.request(f"track/{track_id}/{target['track_version']}")
                 entries = official.parse_catalog({"schema": 1, "tracks": [candidate]})
@@ -1646,6 +1939,30 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             return self._send(exc.status, {"error": str(exc)}, headers=headers)
         except (ValueError, KeyError, TypeError, OSError):
             return self._send(400, {"error": "Could not prepare the race. Check the track and AC settings."}, headers=headers)
+
+    def _station_preview(self, url):
+        """Play a preset that accepts Map2Lap clients but declines direct HTML audio."""
+        from http.client import HTTPException
+        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
+            return self._send(403, {"error": "Open Radio in Map2Lap."})
+        try:
+            stream = musictrack.open_station(url)
+        except (OSError, HTTPException):
+            return self._send(502, {"error": "Station unavailable"})
+        with stream:
+            self.close_connection = True
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                # 4 KiB is about a quarter second at 128 kbps. Release
+                # the station connection promptly when the user stops.
+                while block := stream.read(4096):
+                    self.wfile.write(block)
+            except (OSError, HTTPException):
+                pass  # The station or the preview closed the stream.
 
     def _live_stream(self):
         """Relay the newest positions to this local race map. Release its upstream interest when it closes."""
@@ -1697,8 +2014,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 return self._send(200, body, mime, headers={"Cache-Control": cache})
             except (ValueError, KeyError, OSError, TypeError, struct.error, configparser.Error, AssertionError):
                 return self._send(404, {"error": "The installed car appearance is unavailable."})
-        if match := RACE_TRACK_PATH.fullmatch(self.path) or RACE_MESH_BATCH_PATH.fullmatch(self.path) or RACE_TREES_PATH.fullmatch(self.path):
-            read = raceview.trees if match.re is RACE_TREES_PATH else raceview.asset
+        if match := (RACE_TRACK_PATH.fullmatch(self.path) or RACE_MESH_BATCH_PATH.fullmatch(self.path)
+                     or RACE_TREES_PATH.fullmatch(self.path) or KUNOS_VIEW_PATH.fullmatch(self.path)):
+            read = {RACE_TREES_PATH: raceview.trees, KUNOS_VIEW_PATH: kunosview.asset}.get(match.re, raceview.asset)
             try:
                 body, mime = read(settings.ac_path(), *match.groups())
                 return self._send(200, body, mime)
@@ -1792,6 +2110,38 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                                headers={"Cache-Control": "no-store"})
         elif (saved_edits := re.fullmatch(r"/api/editor/([^/]+)/edits/saved", self.path)):
             self._edits_answer(lambda: trackedits.saved_edits(settings.ac_path(), generator.slug(saved_edits[1])))
+        elif station := re.fullmatch(r"/api/music/radio/([a-z0-9]+)", self.path):
+            entry = musictrack.STATIONS.get(station[1])
+            if not entry:
+                return self._send(404, {"error": "Unknown station"})
+            if station[1] == "groovesalad":
+                return self._station_preview(entry[1])
+            self._send(302, b"", headers={"Location": entry[1], "Cache-Control": "no-store"})
+        elif self.path == "/api/music/songs":
+            try:
+                ac = settings.ac_path()
+                catalogue = musictrack.catalogue(ac)
+                best_laps(ac, [track for song in catalogue["songs"] for layouts in song.get("variants", {}).values()
+                               for track in layouts.values()])
+                self._send(200, catalogue, headers={"Cache-Control": "no-store"})
+            except (OSError, ValueError) as error:
+                self._send(400, {"error": str(error)})
+        elif self.path == "/api/music/tracks":
+            try:
+                ac = settings.ac_path()
+                self._send(200, {"tracks": best_laps(ac, musictrack.listing(ac))}, headers={"Cache-Control": "no-store"})
+            except (OSError, ValueError) as error:
+                self._send(400, {"error": str(error)})
+        elif urlsplit(self.path).path == "/api/music/map":
+            query = parse_qs(urlsplit(self.path).query)
+            song_id = query.get("song_id", [""])[0]
+            kind = query.get("kind", ["route"])[0]
+            preset = query.get("preset", ["space"])[0]
+            folder = musictrack.installed(settings.ac_path(), name=query.get("track", [None])[0]).get((song_id, kind, preset))
+            if folder and (folder / "map.png").is_file():
+                self._send(200, (folder / "map.png").read_bytes(), "image/png", headers={"Cache-Control": "no-store"})
+            else:
+                self._send(404, {"error": "No installed stage map for this song"})
         elif self.path == "/api/status":
             with lock:
                 st = dict(job)
@@ -1846,7 +2196,41 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             with open(file, "rb") as f:
                 self._send(200, f.read(), WEB_TYPES.get(os.path.splitext(file)[1], "application/octet-stream"))
 
+    def _music_upload(self):
+        """Read one bounded audio upload directly, keeping JSON requests separate."""
+        if not self._own_page("application/octet-stream"):
+            return self._send(403, {"error": "Only the Map2Lap page can import a song"})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            size = 0
+        if not 0 < size <= musicsource.MAX_UPLOAD_BYTES:
+            self.close_connection = True
+            return self._send(413 if size > 0 else 400, {"error": "Choose an audio file of up to 64 MiB"})
+        filename = parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+        try:
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise ValueError("The audio upload was interrupted")
+            song = musicsource.upload(filename, data)
+            self._send(200, {"song": musictrack.song_choice(song)})
+        except (OSError, ValueError) as error:
+            self._send(400, {"error": str(error)})
+
     def do_POST(self):
+        if urlsplit(self.path).path == "/api/music/upload":
+            return self._music_upload()
+        if self.path == "/api/music/build":
+            if not self._own_page():
+                return self._send(403, {"error": "Only the Map2Lap page can build a music track"})
+            try:
+                body = self._body()
+                self._send(*start_music_build(body.get("song_id"), body.get("kind", "route"), body.get("setting"), body.get("mixed_lanes", False),
+                                              body.get("preset", "space"), body.get("lanes"), body.get("generate_ai_line", True),
+                                              body.get("design", "auto"), body.get("profile"), body.get("curviness")))
+            except (AttributeError, OSError, ValueError) as error:
+                self._send(400, {"error": str(error)})
+            return
         if route := re.fullmatch(r"/api/lobby/(host|play|close)", self.path):
             return self._lobby(route[1])
         if route := re.fullmatch(r"/api/lobby/([^/]+)/(join|leave|build|check|drive)", self.path):
@@ -2019,6 +2403,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
         save = SAVE_PATH.fullmatch(self.path)
         if save:
             return self._save_track(save[1])
+        if self.path == "/api/kunos/import":
+            return self._import_kunos()
         brush = BRUSH_PATH.fullmatch(self.path)
         if brush:
             return self._brush(brush[1], bool(brush[2]))
@@ -2161,11 +2547,17 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 else:
                     self._send(*play(generator.slug(body.get("name") or ""), body.get("clock"), body.get("weather"),
                                      body.get("car"), session=body.get("session"), laps=body.get("laps"), ai=body.get("ai"),
-                                     grip=body.get("grip")))
+                                     grip=body.get("grip"), music_no_damage=body.get("music_no_damage", False),
+                                     music_no_fuel=body.get("music_no_fuel", False), music_traffic=body.get("music_traffic", False),
+                                     music_oncoming=body.get("music_oncoming", False),
+                                     music_density=body.get("music_density", "light"), music_speed=body.get("music_speed", "default"),
+                                     music_balance=body.get("music_balance", 50), music_shuffle=body.get("music_shuffle", False),
+                                     music_off=body.get("music_off", False), music_live=body.get("music_live")))
             elif self.path == "/api/official/install":
                 self._send(*official_install(str(body.get("id") or "")))
             elif self.path == "/api/delete":
-                self._send(*delete_track(generator.slug(body.get("name") or "")))
+                self._send(*delete_track(generator.slug(body.get("name") or ""), song_tracks=body.get("song_tracks") is True,
+                                         song_file=body.get("song_file") is True))
             elif self.path == "/api/cache/clear":
                 self._send(*clear_cache())
             elif self.path == "/api/buildfiles/clear":
@@ -2174,6 +2566,9 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                 self._send(*install_update())
             elif self.path == "/api/stop":
                 with lock:
+                    if job["state"] == "running" and (job.get("plan") or {}).get("music_song_id"):
+                        job["state"] = "stopping"
+                        return self._send(200, {"ok": True})
                     p = running["proc"]
                     if job["state"] != "running" or p is None:
                         return self._send(409, {"error": "No build is running"})

@@ -138,7 +138,7 @@ def start(args):
             'SESSION_0': {'NAME': 'Practice', 'TYPE': 1, 'DURATION_MINUTES': 0, 'SPAWN_SET': 'START'},
             'REMOTE': {'ACTIVE': 0}, 'REPLAY': {'ACTIVE': 0}, 'BENCHMARK': {'ACTIVE': 0},
             'RESTART': {'ACTIVE': 0}, '__PREVIEW_GENERATION': {'ACTIVE': 0},
-            'LIGHTING': {'SUN_ANGLE': -32, '__CM_WEATHER_TYPE': 15, '__CM_WEATHER_CONTROLLER': 'base'},
+            'LIGHTING': {'SUN_ANGLE': round(16*(args.clock-13), 2), '__CM_WEATHER_TYPE': 15, '__CM_WEATHER_CONTROLLER': 'base'},
             'WEATHER': {'NAME': '3_clear'}, 'WIND': {'SPEED_KMH_MIN': 0, 'SPEED_KMH_MAX': 0}}),
         video: ini_bytes(video.read_bytes(), {'VIDEO': {'FULLSCREEN': 0, 'WIDTH': 1600, 'HEIGHT': 900}}),
     }
@@ -240,6 +240,8 @@ def main():
     launch.add_argument('--ac-root', type=Path)
     launch.add_argument('--track', default='map2lap_rendering_gallery')
     launch.add_argument('--fixed', type=float, metavar='EXPOSURE', help='Disable auto exposure using a temporary default PP copy (e.g. 0.28)')
+    # 16 degrees an hour from 13:00, as server.sun_angle writes it; music stages start at 22.
+    launch.add_argument('--clock', type=float, default=11., help='Local hour (11 = sun angle -32; 22 for music stages)')
     launch.add_argument('--dump-shaders', action='store_true', help='Linux/DXVK: save executed DXBC and SPIR-V under this session')
     snap = actions.add_parser('capture', help='Set a repeatable camera and save a renderer PNG')
     snap.add_argument('name')

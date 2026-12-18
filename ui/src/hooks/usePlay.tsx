@@ -3,20 +3,23 @@ import {post} from "../api";
 import {PlayDialog} from "../components/PlayDialog";
 import {DEFAULT_WEATHER} from "../editor/scene/weather";
 import type {WeatherOptions} from "../editor/scene/weather";
-import type {TimedMode} from "../types";
+import type {SongDrive, TimedMode} from "../types";
 
 const STARTING_MS = 5000;       // how long Play stays "Starting …": AC's window takes a while, the server answers at once
+export type RadioDrive = {station: string};
 export type SessionMode = "practice" | "hotlap" | "race";
 export type GripEdits = {preset?: string; start?: number; variation?: number};
 export type PlaySession = {car: string; clock?: number; grip?: string | GripEdits; weather: WeatherOptions; session: SessionMode; laps?: number;
+  music_no_damage?: boolean; music_no_fuel?: boolean; music_traffic?: boolean; music_oncoming?: boolean;
+  music_density?: string; music_speed?: string;
   ai?: {opponents: number; strength: number; aggression: number; car: string; recalculate?: boolean; useInstalled?: string}};
 
 /** Start AC with the chosen session, car and conditions. */
-export function usePlay() {
+export function usePlay(musicOptions?: {music_balance: number; music_shuffle: boolean; music_off: boolean}) {
   const [starting, setStarting] = useState(false);
-  const [asking, setAsking] = useState<{name: string; layout?: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
+  const [asking, setAsking] = useState<{name: string; song?: SongDrive; live?: RadioDrive; initialCar?: string; layout?: string; timedMode?: TimedMode; clock?: number; weather: WeatherOptions; saving: boolean; saveFailed: boolean} | null>(null);
 
-  const choose = (track: string | {name: string; layout: string}, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
+  const choose = (track: string | {name: string; song: SongDrive} | {name: string; layout: string} | {name: string; live: RadioDrive; initialCar?: string}, timedMode?: TimedMode, clock?: number, weather: WeatherOptions = DEFAULT_WEATHER,
     saving?: Promise<string | null>) => {
     const request = {...(typeof track === "string" ? {name: track} : track), timedMode, clock, weather: {...weather}, saving: !!saving, saveFailed: false};
     setAsking(request);
@@ -27,7 +30,9 @@ export function usePlay() {
 
   const start = async (session: PlaySession) => {
     const result = await post<{ok: boolean; lane: "manual" | "failed"; token: string}>(
-      asking?.layout === undefined ? "/api/play" : "/api/kunos/play", {name: asking?.name, layout: asking?.layout, ...session});
+      asking?.layout === undefined ? "/api/play" : "/api/kunos/play", {name: asking?.name, layout: asking?.layout, ...session,
+        ...(asking?.song && musicOptions),
+        ...(asking?.live && {music_live: asking.live, music_balance: musicOptions?.music_balance})});
     if (result.ok) {
       setAsking(null);
       setStarting(true);
@@ -37,6 +42,7 @@ export function usePlay() {
   };
 
   return {starting, choose, choosing: !!asking,
-    dialog: asking && <PlayDialog name={asking.name} layout={asking.layout} timedMode={asking.timedMode} initialClock={asking.clock} initialWeather={asking.weather} saving={asking.saving}
+    dialog: asking && <PlayDialog name={asking.name} layout={asking.layout} song={asking.song} radio={!!asking.live}
+      timedMode={asking.timedMode} initialCar={asking.initialCar} initialClock={asking.clock} initialWeather={asking.weather} saving={asking.saving}
       saveFailed={asking.saveFailed} onStart={start} onCancel={() => setAsking(null)} />};
 }

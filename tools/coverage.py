@@ -29,7 +29,7 @@ def run(names, long=False):
     """Build the test tracks under coverage (fresh data) and write out/coverage/coverage.json."""
     with open(os.path.join(HERE, "tools", "test_tracks.json"), encoding="utf-8") as f:
         all_ = json.load(f)
-    names = names or [t for t, v in all_.items() if long or not v.get("long")]
+    names = names or [t for t, v in all_.items() if "song" not in v and (long or not v.get("long"))]
     os.makedirs(OUT, exist_ok=True)
     for f in os.listdir(OUT):
         if f.startswith(".coverage") or f == "coverage.json":

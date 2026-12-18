@@ -21,13 +21,14 @@ class LaneCodeVersionTest(unittest.TestCase):
 
         folder = Path(ailinestate.__file__).parent
         digest = hashlib.sha256()
-        for name in ("fastlane", "airacing", "aicorridor", "aibends", "ailinestate", "aicorrections", "airedraw", "drivenline"):
+        for name in ("fastlane", "airacing", "aicorridor", "aibends", "ailinestate", "aicorrections", "airedraw",
+                     "drivenline", "songline"):
             # Text mode makes the same source hash identical on CRLF and LF checkouts.
             digest.update((folder / f"{name}.py").read_text(encoding="utf-8").encode("utf-8"))
             digest.update(b"\0")
-        expected = (21, "7b75b68f16950ea8e70781d32855dd8f23e4274adfa335d91e1f2478f1aaf16d")
-        self.assertEqual(expected, (ailinestate.CODE_VERSION, digest.hexdigest()),
-                         "Bump CODE_VERSION and update the pair for code changes. "
+        expected = (21, 2, "902a1b98782ec2b2d98a148024189e5bdd6d2b95e0905af13b7f857a2cadced5")
+        self.assertEqual(expected, (ailinestate.CODE_VERSION, ailinestate.SONG_CODE_VERSION, digest.hexdigest()),
+                         "Bump CODE_VERSION or, for song-only changes, SONG_CODE_VERSION. "
                          "For comments or refactors proven to preserve the generated line, update only the digest.")
 
 

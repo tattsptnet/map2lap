@@ -296,7 +296,7 @@ test("the two race countdowns change color in opposite directions, including in 
   await expect.poll(() => color(badge)).toBeLessThan(0);
 });
 
-test("race map starts in 2D and switches to the installed track with live cars in 3D", async ({page}) => {
+test("race map offers installation in 2D and defaults to the installed track with live cars in 3D", async ({page}) => {
   let started = false, waiting = true;
   const carFiles: string[] = [];
   page.on("response", r => {
@@ -315,22 +315,30 @@ test("race map starts in 2D and switches to the installed track with live cars i
   const bar = page.getByRole("toolbar", {name: "Race view"});
   const camera = bar.getByRole("combobox", {name: "Camera", exact: true});
   await expect(camera).toHaveCount(0);
-  await expect(bar.getByRole("button", {name: "3D view"})).toBeDisabled();
+  await bar.getByRole("button", {name: "3D view"}).click();
+  const notice = page.getByLabel("Notifications").getByRole("status").filter({hasText: "3D view"});
+  await expect(notice).toContainText(/install/i);
+  await expect(bar.getByRole("button", {name: "2D map"})).toHaveAttribute("aria-pressed", "true");
+  await notice.getByRole("button", {name: "Dismiss notification"}).click();
+  await expect(notice).toBeHidden();
+  expect(assets).toHaveLength(0);
   await card(page).hover();
   await card(page).getByRole("button", {name: "Install race track"}).click();
   const scene = page.getByRole("region", {name: "3D race view"});
-  await expect(bar.getByRole("button", {name: "2D map"})).toHaveAttribute("aria-pressed", "true");
+  await expect(bar.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
+  await bar.getByRole("button", {name: "2D map"}).click();
   await expect(scene).toHaveCount(0);
-  await expect(bar.getByRole("button", {name: "3D view"})).toBeEnabled();
-  expect(assets).toHaveLength(0);
   const mapBox = (await page.locator(".leaflet-container").boundingBox())!;
   const barBox = (await bar.boundingBox())!;
   expect(Math.abs(barBox.x + barBox.width / 2 - mapBox.x - mapBox.width / 2)).toBeLessThan(2);
   expect(mapBox.y + mapBox.height - barBox.y - barBox.height).toBeCloseTo(12, 0);
-  await bar.getByRole("button", {name: "3D view"}).click();
-  await expect(scene.locator("canvas")).toBeVisible();
+  await page.getByTestId("nav-my-tracks").click();
+  await page.getByTestId("nav-multiplayer").click();
+  await expect(bar.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
+  await expect(scene.getByRole("status")).toHaveCount(0);
+  await expect(scene.locator("canvas:not([aria-hidden])")).toBeVisible();
   // The right mouse button pans the editor camera, including in spectator mode.
-  expect(await scene.locator("canvas").evaluate(canvas =>
+  expect(await scene.locator("canvas:not([aria-hidden])").evaluate(canvas =>
     canvas.dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true})))).toBe(false);
   await expect(scene.getByRole("status")).toHaveCount(0);
   // The installed CSP bank supplies the scenery before the race sends any live positions.
@@ -375,6 +383,31 @@ test("race map starts in 2D and switches to the installed track with live cars i
   await expect(page.locator(".leaflet-marker-pane").getByText("1", {exact: true})).toBeVisible();
 });
 
+test("a different installed version stays in 2D and the prompt identifies the required version", async ({page}) => {
+  let version = 1;
+  await page.route("**/api/multiplayer", async route => {
+    const response = await route.fetch();
+    const grid = await response.json();
+    await route.fulfill({response, json: {...grid, track_version: version}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-multiplayer").click();
+  await page.getByTestId("workspace-panel").getByRole("button", {name: "Install race track"}).click();
+  const three = page.getByRole("button", {name: "3D view"});
+  const two = page.getByRole("button", {name: "2D map"});
+  await expect(three).toHaveAttribute("aria-pressed", "true");
+  version = 2;
+  await expect(two).toHaveAttribute("aria-pressed", "true");
+  await three.click();
+  const notice = page.getByLabel("Notifications").getByRole("status").filter({hasText: "3D view"});
+  await expect(notice).toContainText("v2");
+  await two.click();
+  version = 1;
+  await expect(page.getByTestId("workspace-panel").getByRole("region", {name: "Race track"})).toContainText("v1");
+  await expect(two).toHaveAttribute("aria-pressed", "true");
+  await expect(notice).toBeHidden();
+});
+
 test("3D keeps the finished course when the next track is missing", async ({page}) => {
   let finished = false;
   await page.route("**/api/multiplayer", async route => {
@@ -391,8 +424,8 @@ test("3D keeps the finished course when the next track is missing", async ({page
   const bar = page.getByRole("toolbar", {name: "Race view"});
   await bar.getByRole("button", {name: "3D view"}).click();
   const scene = page.getByRole("region", {name: "3D race view"});
-  await expect(scene.locator("canvas")).toBeVisible();
-  const canvas = await scene.locator("canvas").elementHandle();
+  await expect(scene.locator("canvas:not([aria-hidden])")).toBeVisible();
+  const canvas = await scene.locator("canvas:not([aria-hidden])").elementHandle();
   finished = true;
   await expect(page.getByLabel("Race details").getByText("Finished", {exact: true})).toBeVisible();
   await expect(bar.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
@@ -425,7 +458,7 @@ test("the 3D sky follows the active grid's weather and AC sun angle", async ({pa
   await card(page).getByRole("button", {name: "Install race track"}).click();
   await page.getByRole("button", {name: "3D view"}).click();
   const scene = page.getByRole("region", {name: "3D race view"});
-  const canvas = scene.locator("canvas");
+  const canvas = scene.locator("canvas:not([aria-hidden])");
   await expect(canvas).toBeVisible();
   await expect(scene.getByRole("status")).toHaveCount(0);
   const clear = await raceSky(page);
@@ -449,9 +482,9 @@ test("the scheduled course previews its weather before a grid exists", async ({p
   await page.getByTestId("nav-multiplayer").click();
   await card(page).hover();
   await card(page).getByRole("button", {name: "Install race track"}).click();
-  await page.getByRole("button", {name: "3D view"}).click();
+  await expect(page.getByRole("button", {name: "3D view"})).toHaveAttribute("aria-pressed", "true");
   const scene = page.getByRole("region", {name: "3D race view"});
-  const canvas = scene.locator("canvas");
+  const canvas = scene.locator("canvas:not([aria-hidden])");
   await expect(canvas).toBeVisible();
   await expect(scene.getByRole("status")).toHaveCount(0);
   const clear = await raceSky(page);

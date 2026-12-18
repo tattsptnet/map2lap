@@ -1604,6 +1604,11 @@ def read_route(folder):
         return np.loadtxt(stream, ndmin=2), origin
 
 
+def song_deck(meshes):
+    """Whether the KN5 has the music generator's racing surface. Pure."""
+    return any(key.startswith("1ROAD_deck_music/") for key in meshes)
+
+
 def lane_inputs(model, circuit, log, *, preview=False):
     """Read exactly the geometry, markers and mapped carriageways used for this line."""
     path, origin = read_route(model.parent)
@@ -1618,7 +1623,17 @@ def lane_inputs(model, circuit, log, *, preview=False):
     if error := aicorrections.problem(corrections):
         raise NoLine(error)
     free = preview or any(item["free"] for item in corrections)
-    return path, markers, _roads(model, scan["meshes"], free), mapped, rings, origin, corrections
+    roads = _roads(model, scan["meshes"], free)
+    if not circuit and song_deck(roads) and "M2_GRID_0" not in markers:
+        # Song stages have a straight approach before route metre zero. Even for
+        # older or edited models, never steer through alternate AC_START boxes.
+        grid = _grid(markers)
+        if len(grid):
+            rear = grid[0].copy()
+            axis = _unit(rear[8:11][XZ])
+            rear[[12, 14]] = path[0] + axis * ((rear[[12, 14]] - path[0]) @ axis)
+            markers["M2_GRID_0"] = tuple(rear)
+    return path, markers, roads, mapped, rings, origin, corrections
 
 
 def move_reference(model, inputs, circuit, report_returns, *, preview_sections=None, repair=True):
@@ -1948,6 +1963,15 @@ def _reference_with_redraws(model, inputs, circuit, report_returns, *, diagnosti
 
 def calculate(model, inputs, circuit, lane, log) -> tuple[dict, np.ndarray]:
     """Write the spline to lane and return skipped corrections and its samples' route metres."""
+    if not inputs[-1] and song_deck(inputs[2]):
+        from track import songline
+        start = perf_counter()
+        result = songline.race_line(model, inputs, circuit)
+        if result is not None:
+            points, detail, metres = result
+            _write_lane(lane, points, detail)
+            log(f"AI line: {len(points):,} points on song deck in {perf_counter() - start:.2f} s")
+            return {}, metres
     if inputs[-1]:
         # An authored move or redraw can already cure a blocked reference. Keep
         # every successful recipe, including its original skipped corrections.
@@ -2029,15 +2053,14 @@ def regenerate(model, *, circuit, log=print, previous=None):
         fingerprint = ailinestate.fingerprint(inputs, circuit)
         lane = model.parent / FILE
         if previous is not None and previous.inputs == fingerprint:
-            _write_lane(lane, previous.points, previous.detail)
-            skipped, metres, coverage = previous.skipped, previous.metres, previous.coverage
-            log(f"AI line: reused {len(metres):,} points from the previous build")
-            for message in skipped.values():
+            previous.install(model.parent, circuit)
+            log(f"AI line: reused {len(previous.metres):,} points from the previous build")
+            for message in previous.skipped.values():
                 log(f"AI correction skipped: {message}")
         else:
             skipped, metres = calculate(model, inputs, circuit, lane, log)
             coverage = ailinestate.obstacle_coverage(inputs, circuit)
-        ailinestate.record_ready(model.parent, fingerprint, skipped, circuit=circuit, metres=metres, coverage=coverage)
+            ailinestate.record_ready(model.parent, fingerprint, skipped, circuit=circuit, metres=metres, coverage=coverage)
     except ailinestate.ERRORS as error:
         reason = ailinestate.reason(error)
         ailinestate.clear(model.parent, fingerprint, reason)

@@ -383,7 +383,7 @@ end
 -- The previous Lua loop is the immediate fallback for a missing/stopped worker or a result older than 50 ms.
 rustSnow = {enabled = ac.INIConfig.trackConfig():get('MAP2LAP_WEATHER', 'RUST_SNOW', true) and (not DEBUG or lastFileMode ~= 'snowlua'),
   hasResult = false, used = 0, fresh = 0, fallback = 0, workerUs = 0}
-local function connectSnowWorker()
+local function connectWeatherWorker()
   local ok, mapping = pcall(ac.writeMemoryMappedFile, 'AcTools.CSP.Limited.Map2Lap.SnowGeometry.v1', [[
     uint32_t magic; uint32_t protocol; uint32_t ac_pid; uint32_t request; uint32_t response; uint32_t shutdown;
     uint32_t count; uint32_t drawn; uint32_t sheltered; uint32_t pad; double worker_us;
@@ -399,7 +399,7 @@ end
 function rustSnow.build(count, cx, cy, cz, lx, ly, lz, metrePerPixel, upx, upy, upz, sdx, sdy, sdz, scale)
   local r = rustSnow
   if not r.enabled then return false end
-  if not r.mapping then r.mapping = connectSnowWorker() end
+  if not r.mapping then r.mapping = connectWeatherWorker() end
   local m = r.mapping
   if not m or m.magic ~= 0x4d32534e or m.protocol ~= 1 or m.shutdown ~= 0 or COUNT > 16383 then
     r.hasResult, r.seeded, r.pending = false, false, false

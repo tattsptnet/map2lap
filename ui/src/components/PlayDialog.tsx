@@ -1,27 +1,38 @@
+import {CarSelect, usePlayCar} from "./CarSelect";
+import {OptionSwitch} from "./OptionSwitch";
 import {Seg} from "./Seg";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {get} from "../api";
 import {MAX_WIND_KMH, effectiveSeason, type WeatherOptions} from "../editor/scene/weather";
 import type {GripEdits, PlaySession, SessionMode} from "../hooks/usePlay";
-import type {TimedMode} from "../types";
+import {useStored} from "../hooks/useStored";
+import {DEFAULT_LANES} from "../musicSettings";
+import type {SongDrive, TimedMode} from "../types";
 import styles from "./PlayDialog.module.css";
 
-type Cars = {cars: {id: string; name: string}[]; last: string | null};
 type GripValues = {start: number; variation: number};
 type GripOptions = {presets: (GripValues & {name: string})[]; current: GripValues; last: string | null};
 const LAP_OPTIONS = [2, 4, 8, 16, 32, 64, 128];
-const TABS = [["session", "Session"], ["air", "Air and road"]] as const;
+const TABS = [["session", "Session"], ["air", "Air and road"], ["traffic", "Traffic"]] as const;
 const MODES: Record<SessionMode, string> = {practice: "Practice", hotlap: "Hotlap", race: "Race"};
 
+/** Describe the lane split for the installed song layout. Pure. */
+function oncomingHint(song: SongDrive) {
+  const lanes = song.lanes ?? DEFAULT_LANES[song.kind];
+  return song.mixed_lanes || (song.kind === "route" && lanes === 2)
+    ? "Keep right. Any extra lane goes your way."
+    : `${Math.ceil(lanes / 2)} in your direction · ${Math.floor(lanes / 2)} oncoming on the left`;
+}
+
 /** Configure one drive while the Editor may be saving its track. */
-export function PlayDialog({name, layout, timedMode, initialClock, initialWeather, saving, saveFailed, onStart, onCancel}: {
-  name: string; layout?: string; timedMode?: TimedMode; initialClock?: number; initialWeather: WeatherOptions; saving: boolean; saveFailed: boolean;
+export function PlayDialog({name, layout, song, radio, timedMode, initialCar, initialClock, initialWeather, saving, saveFailed, onStart, onCancel}: {
+  name: string; layout?: string; song?: SongDrive; radio: boolean; timedMode?: TimedMode; initialCar?: string; initialClock?: number; initialWeather: WeatherOptions; saving: boolean; saveFailed: boolean;
   onStart: (session: PlaySession) => Promise<{ok?: boolean; error?: string; lane?: "manual" | "failed"; token?: string}>; onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [cars, setCars] = useState<Cars | null>(null);
-  const [car, setCar] = useState("");
+  const choice = usePlayCar(initialCar);
+  const {cars, car, loadError} = choice;
   const [stockSessions, setStockSessions] = useState<SessionMode[]>(["practice"]);
   const [sessionMode, setSessionMode] = useState<SessionMode>("practice");
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("session");
@@ -33,7 +44,6 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
   const [ai, setAi] = useState({opponents: 5, strength: 95, aggression: 50, car: ""});
   const [minutes, setMinutes] = useState<number | null>(initialClock === undefined ? null : Math.round(initialClock * 60));
   const [weather, setWeather] = useState<WeatherOptions>({...initialWeather});
-  const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     const element = dialog.current!;
@@ -56,21 +66,20 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
     });
     return () => { alive = false; };
   }, [name, layout, saving]);
-  useEffect(() => {
-    let alive = true;
-    Promise.all([get<Cars>("/api/cars"), get<{car: string | null}>("/api/settings")]).then(([available, settings]) => {
-      if (!alive) return;
-      if (!available || !Array.isArray(available.cars) || !settings) { setLoadError(true); return; }
-      setCars(available);
-      setCar(available.cars.some(c => c.id === settings.car) ? settings.car! : "");
-    });
-    return () => { alive = false; };
-  }, []);
 
   const update = <K extends keyof WeatherOptions>(key: K, value: WeatherOptions[K]) =>
     setWeather(old => ({...old, [key]: value}));
   const mode = timedMode ? sessionMode : "practice";
   const race = mode === "race";
+  const music = !!song || radio;
+  const canTraffic = !!song && mode === "practice";
+  const [musicDamage, setMusicDamage] = useStored("map2lap.musicNoDamage", "off", ["off", "on"] as const);
+  const [musicFuel, setMusicFuel] = useStored("map2lap.musicNoFuel", "off", ["off", "on"] as const);
+  const [musicTraffic, setMusicTraffic] = useStored("map2lap.musicTraffic", "on", ["off", "on"] as const);
+  const [musicOncoming, setMusicOncoming] = useStored("map2lap.musicOncoming", "off", ["off", "on"] as const);
+  const [musicDensity, setMusicDensity] = useStored<string>("map2lap.musicDensity", "light", ["light", "normal", "dense"]);
+  const [musicSpeed, setMusicSpeed] = useStored<string>("map2lap.musicSpeed", "default", ["default", "medium", "fast", "autobahn"]);
+  const traffic = canTraffic && musicTraffic === "on";
   const waitingForGrid = race && maxOpponents === null && !gridError;
   const preset = typeof grip === "string" ? grip : grip.preset;
   const gripValues = {...(gripOptions?.presets.find(p => p.name === preset) ?? gripOptions?.current),
@@ -95,6 +104,8 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
     const grid = {...ai, ...overrides};
     setPhase(race && grid.opponents && layout === undefined ? "Checking AI line inputs …" : "Starting …");
     const result = await onStart({car, ...(minutes === null ? {} : {clock: minutes / 60}), weather, session: mode,
+      ...(music && {music_no_damage: musicDamage === "on", music_no_fuel: musicFuel === "on",
+        music_traffic: traffic, music_oncoming: traffic && musicOncoming === "on", music_density: musicDensity, music_speed: musicSpeed}),
       ...(grip ? {grip} : {}), ...(race ? {laps: timedMode === "route" ? 1 : laps, ai: grid} : {})});
     setBusy(false);
     setAnswer(result.ok ? {} : {...result, error: result.error ?? "Could not start the session."});
@@ -112,7 +123,7 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
           <button type="button" className={styles.close} aria-label="Close Play" disabled={busy} onClick={dismiss}>×</button>
         </header>
         <fieldset className={styles.settings} disabled={busy || !!answer.lane}>
-        <Seg choices={TABS} value={tab} onChoose={setTab} className={styles.tabs}
+        <Seg choices={TABS} value={tab} onChoose={setTab} disabledChoice={canTraffic ? undefined : "traffic"} className={styles.tabs}
           tabs={{label: "Play settings", buttonPrefix: "play-tab-", panelPrefix: "play-panel-"}} />
         <div className={styles.body} role="tabpanel" id="play-panel-session" aria-labelledby="play-tab-session" hidden={tab !== "session"}>
           <section className={styles.section} aria-label="Drive">
@@ -128,10 +139,7 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
               </select>
             </label>}
             <label className={styles.field}>Car
-              <select aria-label="Car" value={car} disabled={!cars} onChange={e => setCar(e.target.value)}>
-                <option value="">{cars?.last ? `Last driven (${cars.last})` : "Last driven"}</option>
-                {cars?.cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <CarSelect {...choice} />
             </label>
             {loadError && <p className={styles.error}>Cars could not be loaded. Close and try again.</p>}
             <label className={styles.field}>Time of day <span className={styles.value}>{time}</span>
@@ -168,6 +176,19 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
             <label className={styles.check}><input type="checkbox" checked={weather.fog}
               onChange={e => update("fog", e.target.checked)} />Additional fog</label>
           </section>
+          {music && <section className={`${styles.section} ${styles.full}`} aria-label="Assists">
+            <h3>Assists</h3>
+            <div className={styles.toggle}>
+              Disable damage
+              <OptionSwitch label="Disable damage" checked={musicDamage === "on"}
+                onToggle={() => setMusicDamage(musicDamage === "on" ? "off" : "on")} />
+            </div>
+            <div className={styles.toggle}>
+              Disable fuel consumption
+              <OptionSwitch label="Disable fuel consumption" checked={musicFuel === "on"}
+                onToggle={() => setMusicFuel(musicFuel === "on" ? "off" : "on")} />
+            </div>
+          </section>}
           {race && <section className={`${styles.section} ${styles.full}`} aria-label="AI opponents">
             <h3>AI opponents</h3>
             <div className={styles.pair}>
@@ -198,7 +219,7 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
           </section>}
         </div>
         <div className={styles.body} role="tabpanel" id="play-panel-air" aria-labelledby="play-tab-air" hidden={tab !== "air"}>
-          <section className={`${styles.section} ${styles.air}`}>
+          <section className={`${styles.section} ${styles.wide}`}>
             <div className={styles.pair}>
               <label className={styles.field}>Air temperature <span className={styles.value}>{weather.airTemperature} °C</span>
                 <input aria-label="Air temperature" type="range" min={-30} max={50} value={weather.airTemperature}
@@ -236,6 +257,38 @@ export function PlayDialog({name, layout, timedMode, initialClock, initialWeathe
               })}
             </div>
           </section>
+        </div>
+        <div className={styles.body} role="tabpanel" id="play-panel-traffic" aria-labelledby="play-tab-traffic" hidden={tab !== "traffic"}>
+          {canTraffic && <section className={`${styles.section} ${styles.wide}`} aria-label="Traffic settings">
+            <div className={styles.toggle}>
+              Traffic
+              <OptionSwitch label="Traffic" checked={traffic} onToggle={() => setMusicTraffic(traffic ? "off" : "on")} />
+            </div>
+            {traffic && <>
+              <div className={styles.toggle}>
+                <span>Oncoming traffic<small className={styles.note} id="music-oncoming-hint">{oncomingHint(song)}</small></span>
+                <OptionSwitch label="Oncoming traffic" description="music-oncoming-hint" checked={musicOncoming === "on"}
+                  onToggle={() => setMusicOncoming(musicOncoming === "on" ? "off" : "on")} />
+              </div>
+              <div className={styles.pair}>
+                <label className={styles.field}>Density
+                  <select value={musicDensity} onChange={event => setMusicDensity(event.target.value)}>
+                    <option value="light">Light</option>
+                    <option value="normal">Normal</option>
+                    <option value="dense">Dense</option>
+                  </select>
+                </label>
+                <label className={styles.field}>Speed
+                  <select value={musicSpeed} onChange={event => setMusicSpeed(event.target.value)}>
+                    <option value="default">Default</option>
+                    <option value="medium">Medium</option>
+                    <option value="fast">Fast</option>
+                    <option value="autobahn">Autobahn</option>
+                  </select>
+                </label>
+              </div>
+            </>}
+          </section>}
         </div>
         </fieldset>
         <footer className={styles.footer}>

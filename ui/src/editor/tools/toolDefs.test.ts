@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {globalKey, TOOL_DEFS, TOOLS, toolDef, toolOfKey, type Tool} from "./toolDefs";
+import {globalKey, offeredOn, TOOL_DEFS, TOOLS, toolDef, toolOfKey, type Tool} from "./toolDefs";
 
 const ALL: Tool[] = ["select", "edit", "delete", "camera", "move", "copy", "elevation", "smooth", "separate", "bank", "kerb", "stitch", "ai-move", "ai-redraw", "ai-margin", "ai-corner", "ai-braking", "ai-speed-limit", "model", "group"];
 
@@ -86,4 +86,10 @@ test("X deletes what is picked, otherwise takes up Delete; Q opens the Library; 
   expect(globalKey(press("E"), {picked: true})).toEqual({tool: "edit"});
   expect(toolOfKey("e")?.group).toBe("objects");
   expect(globalKey(press("b", {ctrlKey: true}), {picked: false})).toBeNull();
+});
+
+test("an imported Kunos layout offers only the general and object tools: the others need our map data", () => {
+  const kunos = TOOL_DEFS.filter(t => offeredOn(t.tool, true)).map(t => t.tool).sort();
+  expect(kunos).toEqual(["camera", "copy", "delete", "edit", "group", "model", "move", "select"]);
+  expect(TOOL_DEFS.every(t => offeredOn(t.tool, false))).toBe(true);
 });

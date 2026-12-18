@@ -109,7 +109,9 @@ export function NewTrackPane({track, off, busy, onMove}: {track: NewTrack; off: 
         <div className="field">
           <div className="label-row"><span>Area</span></div>
           <FindPlace onMove={onMove} />
-          <button className="add-stop clear" disabled={nothing} onClick={track.clear}>Clear area</button>
+          <div className={styles.stopActions}>
+            <button className="add-stop clear" disabled={nothing} onClick={track.clear}>Clear area</button>
+          </div>
         </div>
       </div>
     </div>

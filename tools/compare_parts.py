@@ -45,7 +45,7 @@ def tracks(names=(), long=False):
     """The test tracks to snapshot: names as given, else the short ones (and the long ones with long)."""
     with open(os.path.join(HERE, "tools", "test_tracks.json"), encoding="utf-8") as f:
         all_ = json.load(f)
-    return list(names) or [t for t, v in all_.items() if long or not v.get("long")]
+    return list(names) or [t for t, v in all_.items() if "song" not in v and (long or not v.get("long"))]
 
 
 def objects(path):

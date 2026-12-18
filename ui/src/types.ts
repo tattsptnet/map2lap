@@ -2,13 +2,36 @@
 export type LatLon = [number, number];
 /** [south, west, north, east] */
 export type Box = [number, number, number, number];
-export type Tab = "new" | "mine" | "edit" | "multiplayer";
+export type Tab = "new" | "mine" | "edit" | "multiplayer" | "music";
 export type Mode = "route" | "area" | "circuit";
 export type TimedMode = "circuit" | "route";
 export interface KunosTrack {
   name: string; layout: string; title: string; kind: "route" | "circuit"; length_m: number | null; pitboxes: number | null; region: string;
 }
-export type TrackGroup = "built" | "official" | "kunos";
+export type MusicLayout = "route" | "circuit";
+/** Installed tracks can still use the retired Highway layout. */
+export type MusicKind = MusicLayout | "highway";
+export type ElevationProfile = "mountain" | "downhill" | "alpine" | "extreme";
+/** An installed song track (My tracks → Songs). setting: the length in percent; a circuit's is not shown. */
+export interface MusicTrack {
+  name: string; title: string; song_id: string; kind: MusicKind; preset: string; preset_label: string; setting: string;
+  /** Missing for a track from before the choice of lanes. */
+  lanes?: number | null; mixed_lanes?: boolean; profile?: ElevationProfile; curviness?: number;
+  length_m?: number; kn5_bytes: number; built: number; best_lap?: BestLap;
+  /** The song is still in the song list and can be deleted too. */
+  song_file: boolean;
+}
+export type SongDrive = Pick<MusicTrack, "kind" | "lanes" | "mixed_lanes">;
+
+/** The song, layout and settings chosen under Music tracks, with what is known of its track. */
+export interface SongChoice {
+  title: string; kind: MusicKind; setting: string; profile?: ElevationProfile; curviness?: number; lanes: number; mixed_lanes: boolean; generate_ai_line?: boolean;
+  /** new: no such track yet. changed: its track has other settings. */
+  state: "new" | "built" | "changed";
+  duration?: number; bpm?: number;
+  built?: number; length_m?: number; kn5_bytes?: number; best_lap?: BestLap;
+}
+export type TrackGroup = "built" | "songs" | "official" | "kunos";
 export type TerrainCell = 1 | 2;
 export interface BuildOptions {infer_sidewalks: boolean; terrain_cell_m: TerrainCell; parked_cars: boolean; tree_spacing_m: number; ground_quality: "sd" | "hd"; auto_stitch: boolean; generate_ai_line: boolean;}
 export interface BestLap {car: string; time_ms: number;}
@@ -32,6 +55,7 @@ export interface Track extends Partial<BuildOptions> {
   kn5_bytes: number | null;
   build_files: boolean;
   edited?: boolean;             // saved in the Editor: never built again in its place, never old
+  kunos?: {folder: string; layout: string};   // an imported Kunos layout (app/kunosimport): no map data of ours
   saved?: number | null;        // the Editor's last Save, seconds
   outdated: boolean;
   current_copy: string | null;
@@ -64,7 +88,7 @@ export interface Progress {
 export interface BuildResult {
   name: string;
   title?: string;
-  kind?: Mode;
+  kind?: Mode | MusicKind;
   ab_timing?: boolean;
   kn5_bytes: number;
   seconds: number;
@@ -77,7 +101,7 @@ export interface BuildResult {
 
 export interface BuildStatus {
   state: "idle" | "running" | "stopping" | "stopped" | "done" | "error";
-  plan?: {title: string; phases: string[]; options: BuildOptions; width?: number} | null;
+  plan?: {title: string; phases: string[]; music_song_id?: string; music_kind?: MusicLayout; music_design?: string; music_profile?: ElevationProfile; music_curviness?: number; music_setting?: string; music_lanes?: number; music_mixed_lanes?: boolean; options?: Partial<BuildOptions>; width?: number} | null;
   log?: string[];
   result?: BuildResult | null;
   error?: string | null;

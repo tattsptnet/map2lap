@@ -5,6 +5,11 @@
 .workspaces[data-active=mine] { --row: 1; }
 .workspaces[data-active=edit] { --row: 2; }
 .workspaces[data-active=multiplayer] { --row: 3; }
+.workspaces[data-active=music] { --row: 4; }
+@media (max-height: 570px) {
+  .rail { --button-gap: 4px; overflow-y: auto; }
+  .rail .mark { margin-bottom: 4px; }
+}
 .indicator { position: absolute; left: 0; top: calc(var(--button-size) / 2); width: 3px; height: 18px;
              border-radius: 2px; background: var(--accent); pointer-events: none;
              transform: translateY(calc(-50% + var(--row) * (var(--button-size) + var(--button-gap)))); }
@@ -46,6 +51,8 @@
 .count.warn { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
 /* Forms and lists scroll in low windows; actions stay whole. */
 .panes { position: relative; flex: 0 1 auto; min-height: 0; display: flex; }
+/* A new track's form stays whole in every mode: the build options give way first, down to their minimum height. */
+.panes:not(.mine) + * { flex-shrink: 1000; }
 .panes.mine { flex: 1 1 65%; min-height: 160px; margin-bottom: 12px; }
 
 .actions { flex: none; display: grid; grid-template-columns: 1fr; gap: 8px; }
@@ -61,6 +68,8 @@
 /* The map and the track details use separate columns, like the Editor and its inspector. */
 .main { position: relative; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 .main.withDetails { grid-template-columns: minmax(0, 1fr) var(--workspace-width); }
+.main.withDetails:has(.details[data-music]:empty) { grid-template-columns: minmax(0, 1fr); }
+.details[data-music]:empty { display: none; }
 .sessionHost { display: contents; }
 .mapSpace { position: relative; min-width: 0; min-height: 0; }
 .details { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 14px; overflow: auto;

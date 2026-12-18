@@ -22,6 +22,12 @@ test("Play switches between Hotlap and a Race grid without moving the dialog", a
   const session = dialog.getByRole("combobox", {name: "Session"});
   const opponents = dialog.getByRole("combobox", {name: "Opponents"});
   await expect(session).toHaveValue("practice");
+  await expect(dialog.getByRole("tab", {name: "Traffic"})).toBeDisabled();
+  const sessionTab = dialog.getByRole("tab", {name: "Session"});
+  await sessionTab.press("End");
+  await expect(dialog.getByRole("tab", {name: "Air and road"})).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(sessionTab).toBeFocused();
   const bounds = await dialog.boundingBox();
   await session.selectOption("hotlap");
   await expect(opponents).toHaveCount(0);

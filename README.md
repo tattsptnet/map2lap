@@ -37,6 +37,25 @@ These features describe the current source tree. For a downloaded build, see its
 
 - **Route, Circuit and Area.** Set a start and finish for a Route. For a Circuit, place pins in driving order and click
   **Close circuit** to route back to the start. Both build a corridor along the roads. An Area builds the rectangle you draw.
+- **Music tracks.** Try the included song **Jupiter** or import an MP3, OGG, WAV or FLAC. Choose **Route** for a mountain road from start to finish
+  or **Circuit** for a closed lap. The melody steers a Route and musical accents place a Circuit’s apexes.
+  **Curviness** ranges from smooth bends to frequent turns on both layouts. Adjust length and lane count separately.
+  **Mixed lanes** varies the width with the song.
+  Choose a **Design** from Alien, City, Desert, Ice, Jungle, Lava, Ocean or Space. A Route starts in Space.
+  A Circuit starts in the world selected for the song.
+  Click **Generate track** to build the course. **Play** starts the installed track with the shown settings.
+  After a change, **Regenerate track** replaces the previous version. **Delete track** removes it from Assetto Corsa and asks
+  whether the song's other tracks and the song itself go too.
+  Song tracks default to a 21:00 start. Under **Playback**, choose **Loop song**, **Shuffle** through your library
+  or **Off** for game audio only. Playback changes take effect on the next drive without rebuilding.
+  **Traffic** adds same-direction cars in Practice. Choose Light, Normal or Dense traffic and set its free-flow speed to Default (100%),
+  Medium (150%), Fast (200%) or Autobahn (250%) before driving. The number of drivers
+  scales with the total length of the available lanes. Cars use the middle lanes, follow merging lanes and can pass slower
+  traffic on the left. Tracks with the original two traffic lanes upgrade at Play. Regenerate tracks built before traffic
+  support once to add their lanes. CSP downloads its traffic car pack on first use.
+  Set **Audio balance** between game sound and music before driving. Adjust the soundtrack with **Stage music** in CSP’s **Audio Volume** app. Analysis and playback work offline.
+  **Radio** (experimental) drives an Internet radio station instead of a file: the road ahead is built from the
+  broadcast while you drive, so it needs a connection.
 - **A complete world:** terrain, roads, bridges, tunnels, buildings, street furniture, guardrails, pylons, rivers and
   lakes, trees, rocks, fields – plus distant terrain up to 40 km.
 - **Driving sessions.** Play offers Practice on all tracks. On a Route with start and finish gates, Hotlap times a flying
@@ -57,13 +76,15 @@ These features describe the current source tree. For a downloaded build, see its
   to reserve passing space along either edge. Changes are kept automatically as a draft. Undo restores the previous step.
   **Save** writes the track without rebuilding. Overwriting adds `_edit` to its title, and **▾** offers **Save as new track**.
   **▶ Play** saves if needed before driving. Keep the retained source to restore deleted built objects after Save.
+  Installed Kunos layouts open read-only; **Import** makes an editable copy as a new track.
 - **Controls.** The tool list shows the current shortcuts. Ctrl adds to a selection and Shift selects all matching
   objects or ground regions. **Help** in the lower-right corner of the 3D view explains the active tool and its modifiers.
 - **Conditions:** preview time of day, seasons and weather, then use them for the next Play, with independent air/road
   temperatures and wind. These session controls do not change the saved track.
-- **My tracks.** Search built and edited tracks under **Built** by name and filter by Route, Circuit or Area. Built tracks offer
+- **My tracks.** Search built and edited tracks under **Built** by name and filter by Route, Circuit or Area. **Songs** lists the installed music tracks. Built tracks offer
   **Rebuild** and **Build as copy**. Under **Map2Lap**, install and update finished Map2Lap tracks. Installed Kunos
-  layouts also appear in My tracks, with offline Race and Hotlap on supported layouts. To copy an Edited track with its edits, open it in the Editor and choose
+  layouts also appear in My tracks, with offline Practice on each layout and Hotlap and Race where the layout has the
+  timing and grid for them. To copy an Edited track with its edits, open it in the Editor and choose
   **Save as new track**.
 
 Short routes (2–20 km) work best: Assetto Corsa loads the whole track at once.

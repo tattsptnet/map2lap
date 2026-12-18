@@ -52,7 +52,9 @@ class MaterialUpdatesTest(unittest.TestCase):
 
     def test_neither_system_packages_user_assets_or_developer_output_even_if_tracked(self):
         with tempfile.TemporaryDirectory() as temporary:
-            names = ("src/server.py", "library/materials/own/asset.json", "out/release-notes.md")
+            names = ("src/server.py", "library/materials/own/asset.json", "out/release-notes.md",
+                     "assets/music/local.blend", "assets/music/local.blend1", "assets/music/other.ogg",
+                     "assets/music/songs/Extra/track.json", "assets/music/songs/Extra/playback.ogg")
             for name in names:
                 path = Path(temporary, name)
                 path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,10 @@
+{
+  "native/musicworker/Cargo.toml": "745cb71fbcd537bedab948fd01f127818e5b7d3272b5cadd5721ba4b4cfd37b5",
+  "native/musicworker/Cargo.lock": "0164ccdfcf0c458d3c5bc0e3cd2cb67a8b4475f4093fd23a11b7e843bd33c950",
+  "native/musicworker/main.rs": "68f4b148fbcd95499309fea84e269cb554c374eb03e6f590b6c89e97b00eaf06",
+  "native/musicworker/windows.rs": "9f1ead36bba03da3a1829da68582153a182a9bb23cc7e97d60b3f10bf0b34905",
+  "native/musicworker/radio.rs": "45e3d68002873cf0ab9dcc519aeede83a45ff2b443ceaad08a02c3afcab3113c",
+  "tools/build_music_worker.py": "61a281dd44a11b8cf724a34f2afa3acf8ed408fb346dcb9829e36cbdc1f10d75",
+  "src/bin/music-worker-LICENSES.txt": "5188ab4602adad7ab0384259f6a4b1ac99562f04ce468ddd222e3ba5a9597476",
+  "src/bin/music-worker.exe": "fa7c7043388fca051ca1340e5c7e74e9d284e68e1d2d0c768e306688e22c3b12"
+}

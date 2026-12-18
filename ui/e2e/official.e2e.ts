@@ -31,6 +31,10 @@ test("an official track installs from the list and then plays, without build or 
   await expect(list(page).filter({hasText: "Delta Official"})).toHaveCount(0);
   await page.getByTestId("nav-editor").click();
   await expect(page.locator("#edit-track option", {hasText: "Delta Official"})).toHaveCount(0);
+  await page.locator("#editor").getByRole("button", {name: "Map2Lap", exact: true}).click();
+  await page.locator("#edit-track").selectOption("m2l_delta");
+  await expect(page.locator("#edit-status")).toContainText("parts loaded");
+  await expect(page.locator("#edit-save")).toHaveCount(0);
   expect((await page.request.get("/api/editor/m2l_delta/edits")).ok()).toBe(false);
 });
 

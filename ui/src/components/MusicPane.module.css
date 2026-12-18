@@ -1,0 +1,74 @@
+.controls { display: flex; flex-direction: column; gap: var(--sidebar-section-gap); min-height: 0; overflow-y: auto; }
+.note { margin: 0; color: var(--error); font-size: var(--sidebar-note); overflow-wrap: anywhere; }
+.controls select { width: 100%; }
+.station { display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: 8px; }
+.station button { background: var(--raised); border: 1px solid var(--accent); color: var(--accent);
+  border-radius: 9px; cursor: pointer; font-weight: 600; }
+.station button:hover { color: var(--accent-ink); background: var(--accent); }
+.actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  border-top: 1px solid var(--line); padding-top: 16px; }
+.actions .setup, .actions .delete { grid-column: 1 / -1; }
+.actions button { min-height: 42px; border: 1px solid var(--line); background: var(--raised); border-radius: 9px;
+  font-weight: 600; cursor: pointer; }
+.actions button.primary { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.actions button.delete { color: var(--error); }
+.actions button:disabled { opacity: .48; cursor: default; }
+/* Kenney's Space Shooter Redux star tile (CC0). */
+.stage { position: absolute; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; color: #e5f7f6;
+  background: linear-gradient(0deg, #030c16 0%, transparent 64%), url("../../assets/music-starfield.png") repeat center; }
+.art { display: grid; place-items: center; min-height: 0; padding: 5%; overflow: hidden; }
+.art img { width: 100%; height: 100%; min-height: 0; object-fit: contain; filter: drop-shadow(0 0 3px #4ba9ac); }
+.record { display: grid; place-items: center; width: min(41cqw, 30vh, 15rem); aspect-ratio: 1; border-radius: 50%;
+  border: 1px solid #68c2c185; color: #b1f5ee;
+  background: radial-gradient(circle at center, #183d4b 0 26%, transparent 27%), repeating-radial-gradient(circle at center, #142630 0 3%, #25434d 3.4% 3.8%, #142630 4%);
+  box-shadow: 0 0 55px #57b2c21b; }
+.record svg { width: 25%; height: 25%; }
+.caption { min-width: 0; padding: 0 clamp(16px, 5%, 68px) clamp(16px, 6%, 64px); }
+.caption h2 { font-size: clamp(22px, 4vw, 56px); line-height: 1.08; letter-spacing: -.025em; overflow-wrap: anywhere; margin: 0; }
+.caption p { margin: 8px 0 0; color: #a4c4cb; font-variant-numeric: tabular-nums; }
+
+.controls { gap: clamp(16px, 2.4vh, 26px); }
+.songRow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.importSong { border: 0; background: transparent; padding: 2px 0; color: var(--accent);
+  font-size: var(--sidebar-label); font-weight: 600; cursor: pointer; }
+.importSong:hover { text-decoration: underline; }
+.choices { border: 0; padding: 0; margin: 0; min-width: 0; }
+.choices legend { padding: 0; margin-bottom: 7px; font-size: var(--sidebar-label); font-weight: 600; }
+.segments { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 9px; }
+.segment { position: relative; flex: 1; min-width: 0; text-align: center; }
+.segment input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.segment span { display: block; padding: 8px 2px; border-radius: 5px; font-size: var(--sidebar-label);
+  font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.segment input:checked + span { background: var(--accent-soft); color: var(--accent); }
+.segment input:focus-visible + span { outline: 2px solid var(--accent); }
+.segment input:hover:not(:checked, :disabled) + span { background: var(--raised); }
+.segment input:disabled { cursor: default; }
+.hint { margin: 6px 0 0; color: var(--muted); font-size: var(--sidebar-note); }
+.lengthControl { display: grid; gap: 2px; }
+.buildOptions { border-block: 1px solid var(--line); padding-block: 16px; }
+.heading { margin: 0; font-size: var(--sidebar-heading); font-weight: 650; }
+.buildOptions .lengthControl { margin-top: 12px; }
+.readout { font-size: var(--sidebar-label); font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.readout small, .scale { color: var(--muted); font-size: var(--sidebar-note); font-weight: 400; }
+.scale { position: relative; display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+/* The thumb centre stops half a thumb width from either end. */
+.ticks { position: absolute; inset: 0 8px; }
+.defaultMark { position: absolute; top: 0; transform: translateX(-50%); padding: 0 5px;
+  border: 0; background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.defaultMark::before { content: ""; position: absolute; top: -6px; left: calc(50% - 4px);
+  border-inline: 4px solid transparent; border-bottom: 5px solid currentColor; }
+.scale > span:empty + .ticks .defaultMark { transform: translateX(-8px); }
+.scale > span:empty + .ticks .defaultMark::before { left: 4px; }
+.defaultMark:hover:not(:disabled) { text-decoration: underline; }
+
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: 12px;
+  font-size: var(--sidebar-label); font-weight: 600; }
+.toggle small { display: block; margin-top: 2px; color: var(--muted); font-size: var(--sidebar-note); font-weight: 400; }
+
+.panel { display: flex; flex-direction: column; gap: inherit; }
+.mode { flex: 1 1 auto; background: transparent; padding: 6px 3px; border: 0; border-radius: 5px;
+  color: var(--muted); font-size: var(--sidebar-label); font-weight: 600; cursor: pointer; }
+.mode small { display: block; margin-top: 2px; font-size: 11px; font-weight: 500; line-height: 1.25; }
+.mode[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); }
+.mode:focus-visible { outline: 2px solid var(--accent); }
+.airwaves { width: min(78%, 640px); max-height: 100%; color: #80e6dd; filter: drop-shadow(0 0 8px #48dace55); }

@@ -9,6 +9,9 @@ import {childrenOf, countOfSort, idsOfSorts, objectAt, objectIndex, takenAlong} 
 import {cutsOf, isRoadTop, isVerge, joinedCuts, type SurfaceCut} from "./surfaceCuts";
 
 export const STRUCTURAL = new Set(["power line", "retaining wall", "parapet"]);
+/** Kinds picked for their material only, never moved, copied or deleted: an imported Kunos layout's ground (kunosobjects.GROUND_KIND),
+    whose physics would stay where it is under the hole. */
+export const FIXED = new Set(["kunos_ground"]);
 const TREES = "trees#";                                 // (a TreeFX tree's id: objectlist.TREEFX)
 
 /** The triangles of a mesh that make up an object. */
@@ -117,6 +120,12 @@ export class TrackObjects {
 
   /** The id of the listed object face of mesh number i belongs to, null for none. */
   objectAt(i: number, face: number) { return objectAt(this.objectPieces.get(i), face); }
+
+  /** Whether the listed object id is of a FIXED kind. */
+  fixed(id: string) {
+    const at = id.lastIndexOf("#"), list = this.host.data()?.objects?.[id.slice(0, at)];
+    return !!list && FIXED.has(list.kinds[Number(id.slice(at + 1))]);
+  }
 
   /** The listed object at the top of what id belongs to (a house for its sign and door); id itself when it is not listed. */
   rootOf(id: string) {

@@ -148,6 +148,9 @@ export const TOOLS = TOOL_DEFS.filter(t => t.group !== null);
 
 /** The definition of tool. Pure. */
 export const toolDef = (tool: Tool) => TOOL_DEFS.find(t => t.tool === tool)!;
+/** Whether the track offers tool. An imported Kunos layout (app/kunosimport) has no map data of ours: no road, AI line or
+    terrain tools, only selecting, the camera and objects. Pure. */
+export const offeredOn = (tool: Tool, kunos: boolean) => !kunos || [null, "general", "objects"].includes(toolDef(tool).group);
 
 /** The active tool and its shortcut as shown in its options and help. Pure. */
 export const toolTitle = (def: ToolDef) => def.key ? `${def.label} (${def.key})` : def.label;

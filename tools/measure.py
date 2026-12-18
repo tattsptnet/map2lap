@@ -1164,6 +1164,27 @@ def build_all(tracks, install, jobs):
         sys.exit(f"build failed: {', '.join(failed)} (out/build_<name>.log)")
 
 
+def build_song_test(entry, install):
+    """Build the test song directly to KN5 and optionally install it with the usual version checks."""
+    import tempfile
+    import time
+    from app import musictrack, system
+    from track import songtrack
+
+    song = entry["song"]
+    title = entry["title"]
+    archive = songtrack.build_song(title=title, output=os.path.join(HERE, "out", "music"), say=print, **song)
+    if install:
+        if system.running("acs.exe"):
+            raise RuntimeError("Close AC before installing a test track")
+        ac = settings.ac_path()
+        with tempfile.TemporaryDirectory(dir=os.path.join(ac, "content", "tracks")) as temp:
+            folder, length = musictrack.unpack(archive, temp)
+            musictrack.prepare(ac, folder, song["analysis"]["song_id"], time.time(), song["kind"], "space",
+                               generate_ai_line=False, log=print)
+            print("Installed", musictrack.install(ac, folder, title, length)["name"])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tracks", nargs="*")
@@ -1192,7 +1213,13 @@ def main():
         build_one(test, a.build_one, a.install, a.share)
         return
     tracks = list(a.tracks) + [t for t, v in test.items()
-                               if (a.all and not v.get("long")) or (a.long and v.get("long"))]
+                               if "song" not in v and ((a.all and not v.get("long")) or (a.long and v.get("long")))]
+    # Song tracks have no OBJ tiles or mapped driving line for the bulk reports.
+    if any("song" in test.get(t, {}) for t in tracks):
+        if len(tracks) != 1 or not (a.build or a.install):
+            ap.error("Build a single song test with --build or --install")
+        build_song_test(test[tracks[0]], a.install)
+        return
     if not tracks:
         ap.error("a track, --all or --long")
     if a.installed and (a.build or a.install or a.kn5 or a.reference or a.walls or a.holes or a.roof_holes):

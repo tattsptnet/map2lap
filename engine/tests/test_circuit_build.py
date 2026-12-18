@@ -371,6 +371,24 @@ class CircuitBuildTest(unittest.TestCase):
         self.assertEqual(tracks["test"]["kind"], "circuit")
         self.assertTrue(tracks["route"]["outdated"])
 
+    def test_import_without_map_points_keeps_built_and_official_tracks_in_the_editor(self):
+        for name, info in (("built", {"points": PINS, "width": 120}),
+                           ("published", {"points": PINS, "width": 120, "official": {"id": "published", "version": 1}}),
+                           ("imported", {"kind": "circuit", "kunos": {"folder": "ks_test", "layout": "club"}})):
+            folder = self.installed.with_name(name)
+            (folder / "data").mkdir(parents=True)
+            (folder / f"{name}.kn5").write_bytes(b"kn5")
+            mytracks.save(folder, {"title": name, "track_version": mytracks.version.TRACK_VERSION, **info})
+        tracks = {t["name"]: t for t in mytracks.listing(self.root)}
+        self.assertEqual(set(tracks), {"built", "published", "imported"})
+        self.assertIn("code", tracks["built"])
+        self.assertEqual(tracks["published"]["official"]["id"], "published")
+        imported = tracks["imported"]
+        self.assertEqual(imported["points"], [])
+        self.assertTrue(imported["edited"])
+        self.assertIsNone(imported["saved"])
+        self.assertNotIn("code", imported)
+
     def test_listing_recovers_circuit_kind_and_timing_from_work(self):
         anchor = {"kind": "circuit", "route": [[0., 0.], [0., 100.], [50., 50.], [0., 0.]], "lat": 46.65, "lon": 14.62,
                   "tiles": [[0, 0]], "points": PINS, "width": 120, "length_m": 242.0,

@@ -1,6 +1,7 @@
 import {lazy, Suspense, useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {get, post} from "../api";
+import {fmtBytes} from "../format";
 import shell from "../App.module.css";
 import type {Track as InstalledTrack} from "../types";
 import {isOn, type LiveRace, type RaceResult} from "./liveRace";
@@ -12,7 +13,7 @@ import {SessionCard} from "./SessionCard";
 import {multiplayerNotice, useMultiplayerNotice} from "./multiplayerNotices";
 import {SelfHosted, type Member} from "./SelfHosted";
 import {LobbyMembers} from "./LobbyMembers";
-import {BRIEF_TOAST_MS, toasts} from "./toastStore";
+import {BRIEF_TOAST_MS, toasts, useToasts} from "./toastStore";
 import {lobbyActivity, lobbyCount, lobbySession, type LobbySession} from "./lobbySession";
 import styles from "./Multiplayer.module.css";
 
@@ -98,10 +99,10 @@ function registrationClock(grid: Grid, now: number): {label: string; value: stri
 /** Whether a race is still to come or on the road (its track is the one on the map). Pure. */
 const running = (race: Current | null | undefined) => !!race && race.phase !== "finished" && race.phase !== "failed";
 
-export interface MapCourse {name: string; timeMinutes?: number | null; version?: number | null; raceId?: string; conditions?: RaceFacts["conditions"]}
+export interface MapCourse {name: string; title?: string; timeMinutes?: number | null; version?: number | null; raceId?: string; conditions?: RaceFacts["conditions"]}
 
 function course(race: RaceFacts & {race_id?: string; round_id?: string}): MapCourse {
-  return {name: race.track, version: race.track_version, raceId: race.race_id ?? race.round_id, conditions: race.conditions, timeMinutes: race.timeMinutes};
+  return {name: race.track, title: race.track_info?.title, version: race.track_version, raceId: race.race_id ?? race.round_id, conditions: race.conditions, timeMinutes: race.timeMinutes};
 }
 export interface RaceMapCourses {scheduled: MapCourse; finished?: MapCourse}
 
@@ -110,6 +111,7 @@ export const MULTIPLAYER_KINDS: readonly (readonly [MultiplayerKind, string])[] 
 
 type Props = {
   acOk: boolean; settings: () => void; details: HTMLElement | null; onTrack: (courses: RaceMapCourses) => void; localTrack?: InstalledTrack;
+  previewInstall?: MapCourse; dismissPreviewInstall: () => void;
   live: LiveRace | null; visible: boolean; sessionHost: HTMLElement | null;
 };
 
@@ -127,7 +129,7 @@ export function Multiplayer({kind, onKind, middle, ...props}: Props & {
 }
 
 /** One official grid subscription owns the global card and the Official tab's race panels. */
-function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visible, sessionHost}: Props) {
+function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visible, sessionHost, previewInstall, dismissPreviewInstall}: Props) {
   const [grid, setGrid] = useState<Grid | null>(null);
   const [car, setCar] = useState("");
   const [lobbies, setLobbies] = useState<SessionLobby[]>([]);
@@ -200,9 +202,11 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   const finished = grid?.current?.phase === "finished" ? grid.current : null;
   // Polls allocate fresh objects each second. Notify the map only when its course or setup changes.
   const courses = mapRace && JSON.stringify({scheduled: course(mapRace), finished: finished ? course(finished) : undefined});
+  // A spectator can install the current course while registration already checks the next one.
+  const installedId = grid?.install_progress?.state === "done" ? grid.install_progress.id : null;
   useEffect(() => {
     if (visible && courses) onTrack(JSON.parse(courses));
-  }, [visible, courses, mapInstalled, onTrack]);
+  }, [visible, courses, mapInstalled, installedId, onTrack]);
 
   const action = async (kind: "join" | "leave" | "install" | "car", body: object) => {
     setWorking(true);
@@ -235,6 +239,22 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   const installing = progress?.state === "downloading";
   const installError = progress?.id === track?.track.replace(/^m2l_/, "") && progress?.state === "error" ? progress.error : "";
   const blocked = working || !!offline || installing;
+  const previewProgress = previewInstall && progress?.id === previewInstall.name.replace(/^m2l_/, "") ? progress : undefined;
+  const download = previewProgress?.state === "downloading" ? previewProgress : undefined;
+  const fraction = download?.total ? download.done / download.total : null;
+  useToasts(visible && previewInstall ? [{
+    id: "race-preview-install", tone: "info", title: "Install track for 3D view",
+    message: download ? (fraction === 1 ? "Installing the downloaded track…" : `Downloading ${previewInstall.title || previewInstall.name}…`) :
+      installing ? "Another track is being installed…" :
+      `Install ${previewInstall.title || previewInstall.name}${previewInstall.version != null ? ` (v${previewInstall.version})` : ""} to see it in 3D.`,
+    progress: download ? {value: fraction, label: "Race track download"} : undefined,
+    detail: download && (fraction === null ? fmtBytes(download.done) :
+      `${Math.floor(fraction * 100)}% · ${fmtBytes(download.done)} of ${fmtBytes(download.total)}`),
+    action: !acOk ? {label: "Set Assetto Corsa folder", run: settings} : blocked ? undefined : {
+      label: "Install", run: () => void action("install", {track: previewInstall.name,
+        track_version: previewInstall.version ?? null, view_race_id: previewInstall.raceId})},
+    onDismiss: dismissPreviewInstall,
+  }] : []);
   const current = grid?.current;
   const [clockLabel, clockValue, clockColor] = current ? raceClock(current, now) : ["", ""];
   const signUp = grid ? registrationClock(grid, now) : null;
@@ -242,7 +262,7 @@ function OfficialRaces({acOk, settings, details, onTrack, localTrack, live, visi
   useMultiplayerNotice("lobby-build", "Lobby track build failed", lobbies.find(lobby => lobby.build_error)?.build_error);
   useMultiplayerNotice("lobby-host", "Hosting failed", hostError);
   useMultiplayerNotice("race-offline", "Map2Lap races", offline);
-  useMultiplayerNotice("race-install", "Track installation failed", installError);
+  useMultiplayerNotice("race-install", "Track installation failed", (previewProgress?.state === "error" && previewProgress.error) || installError);
   const frozen = ticket ?? grid?.preparing;
   const queued = !!grid?.entry;
   const untilClose = grid?.registration === "closing" && signUp?.signUp ? signUp.value : undefined;

@@ -7,16 +7,16 @@ export function routeMetres(route: number[][]) {
   return metres;
 }
 
-/** The place at metre m along route, metres its routeMetres; its ends where m lies beyond them. Pure. */
-export function placeOnRoute(route: number[][], metres: number[], m: number): [number, number] {
+/** The place at metre m along route, including the optional AI line height after x and z. Pure. */
+export function placeOnRoute(route: number[][], metres: number[], m: number) {
   let low = 0, high = metres.length - 1;
-  if (m <= 0) return [route[0][0], route[0][1]];
-  if (m >= metres[high]) return [route[high][0], route[high][1]];
+  if (m <= 0) return route[0];
+  if (m >= metres[high]) return route[high];
   while (high - low > 1) {
     const middle = (low + high) >> 1;
     if (metres[middle] <= m) low = middle;
     else high = middle;
   }
   const share = (m - metres[low]) / (metres[high] - metres[low] || 1);
-  return [route[low][0] + (route[high][0] - route[low][0]) * share, route[low][1] + (route[high][1] - route[low][1]) * share];
+  return route[low].map((v, i) => v + (route[high][i] - v) * share);
 }

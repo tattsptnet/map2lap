@@ -3,6 +3,7 @@
 // load nearest first, so the spot in view comes first on a long track. A click picks what is under the mouse; with Move on, a press picks
 // it and a drag takes it along over the ground.
 import type {Hovered, Picked, MenuAt, Place, Brush, WheelKeys, MeshInfo, ModelAppend, TrackIndex} from "../types";
+import {seeThrough} from "./collision";
 import {TYRE_SURFACE} from "./raceRoad";
 import type {RaceCars} from "./raceCars";
 import type {LoadAbout} from "../../types";
@@ -68,6 +69,33 @@ const GROUND = /^(?:(?:nocol_)?(?:1(?:ROAD|GRASS|GRAVEL)_ground|1ROAD_deck)|noco
 const HOVER_EVERY_MS = 60;          // how often the mouse's target is looked up: the box follows, the view stays smooth
 const BRUSHED = /^(1ROAD|1GRASS|1GRAVEL)_ground/;   // what a stroke goes on: the ground itself, no bridge or water, whatever else the camera keeps above
 const FOOT_RING = 8;                // points round a plant's foot: the lowest side of a slope lies within 22.5° of one, so at most 8 % of its drop is missed
+
+/** Kunos terrain and roads for free flight. Pure. Even the last cockpit LOD ends inside the overview.
+ * Keep the original surface alone, since drawing its simplified replacements over it causes flicker.
+ * Multilayer covers terrain. Some layouts use ordinary materials for asphalt and exposed rock faces. */
+function kunosOverview({meshes, materials}: TrackIndex): MeshInfo[] {
+  const surfaces = materials.map(({shader, name}) => shader.startsWith("ksMultilayer") ||
+    /^(?:road\d*|road_dark|road_sidew|asph.*|costone|rockwall|lake|water)$/i.test(name));
+  const primary = new Set(meshes.filter(m => surfaces[m.material] && m.lod_in === 0).map(m => m.material));
+  return meshes.filter(m => !primary.has(m.material) || m.lod_in === 0).map(m => {
+    // Black Cat County bakes the cliffs' shadows into the terrain. Extend just the cheap distant rocks.
+    const farRock = /^(?:ROCKS|Bould)_LOW_/i.test(m.name);
+    return primary.has(m.material) || farRock ? {...m, lod_out: 0} : m;
+  });
+}
+
+/** An imported Kunos layout's ground (its object list's kunos_ground) for free flight: Kunos ends its asphalt and grass where
+ * a driver stops seeing them (Barcelona: 30 m, the far copy 200 m), so a view from above showed the sky through the track.
+ * Each ground mesh is drawn to any distance; the far copies of a material with a near one go, since both drawn flicker.
+ * Objects keep their LODs, as in AC. Pure. */
+function importedGround({meshes, objects}: TrackIndex): MeshInfo[] {
+  const list = objects?.kunos;
+  if (!list) return meshes;
+  const ground = new Set(list.faces.flatMap((faces, k) => list.kinds[k] === "kunos_ground" ? faces.map(f => f[0]) : []));
+  const near = new Set(meshes.filter(m => ground.has(m.i) && m.lod_in === 0).map(m => m.material));
+  return meshes.filter(m => !ground.has(m.i) || m.lod_in === 0 || !near.has(m.material))
+    .map(m => ground.has(m.i) ? {...m, lod_out: 0} : m);
+}
 
 /** fn, its time to read in the browser's performance tools under name (only the last one is kept). */
 function timed<T>(name: string, fn: () => T) {
@@ -208,9 +236,9 @@ export class TrackView {
   private pointed: Pointed | null = null;
 
   private raceCars?: RaceCars;
-  private get assetApi() { return this.spectator ? "/api/multiplayer/track" : "/api/editor"; }
+  private get assetApi() { return this.spectator === "kunos" ? "/api/kunos/view" : this.spectator ? "/api/multiplayer/track" : "/api/editor"; }
 
-  constructor(host: HTMLElement, private readonly spectator = false) {
+  constructor(host: HTMLElement, private readonly spectator: boolean | "kunos" = false) {
     this.host = host;
     this.renderer = new THREE.WebGLRenderer({antialias: true, logarithmicDepthBuffer: true});
     this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -570,6 +598,8 @@ export class TrackView {
   private async load(name: string, mine: number, signal: AbortSignal, say: Say) {
     const data = await fetchJson<TrackIndex>(`${this.assetApi}/${encodeURIComponent(name)}/index`, signal);
     if (mine !== this.token) return;
+    if (this.spectator === "kunos") data.meshes = kunosOverview(data);
+    else data.meshes = importedGround(data);
     this.data = data;
     this.place = trackPlace(data.anchor);
     this.applyLight();
@@ -1316,6 +1346,9 @@ export class TrackView {
   }
 
   home() { this.navigation.home(); }
+  get songProfile() { return this.data?.song; }
+  seekRide(metre: number) { this.navigation.seekRide(metre); }
+  updateFreePosition() { if (!this.navigation.ride) this.navigation.tellRideMetre(); }
   setRide(speed: number, height: number) { this.navigation.setRide(speed, height); }
   setRideWatch(onMoving: (moving: boolean) => void, onMetre: (metre: number | null) => void) { this.navigation.setRideWatch(onMoving, onMetre); }
   tellRideMetre() { this.navigation.tellRideMetre(); }
@@ -1612,7 +1645,8 @@ export class TrackView {
 
   private addMesh(name: string, data: TrackIndex, info: MeshInfo, prepared: PreparedMesh) {
     if (this.byNumber.has(info.i)) return;
-    const m = new THREE.Mesh(makeGeometry(info, prepared.buffer), this.textures.material(name, data, info.material));
+    const look = this.textures.material(name, data, info.material);
+    const m = new THREE.Mesh(makeGeometry(info, prepared.buffer), info.collision ? seeThrough(look) : look);
     m.userData = {lodIn: info.lod_in, lodOut: info.lod_out, info};
     m.name = info.name;
     takeShadows(m);

@@ -8,7 +8,8 @@ def installed_path(ac, name):
     """KN5 of a Map2Lap track in ac, including published tracks without editor metadata."""
     root = Path(ac, "content", "tracks", name)
     path = root / (name + ".kn5")
-    if not (root / mytracks.FILE).is_file() or not path.is_file():
+    song = name.startswith("map2lap_music_") and (root / mytracks.MUSIC_FILE).is_file()
+    if not (song or (root / mytracks.FILE).is_file()) or not path.is_file():
         raise trackview.NotOurs(name)
     return path
 
@@ -32,9 +33,14 @@ def asset(ac, name, kind, number, revision):
     path = installed_path(ac, name)
     if kind == "parked":
         return raceparking.model(path.parent, int(number), revision), "model/gltf-binary"
-    path, scan, current = trackview.scan_file(path)
+    song = name.startswith("map2lap_music_")
+    path, scan, current = trackview.scan_file(path, rigid_frames=song)
     if kind is None:
-        return index(path, scan, current), "application/json"
+        data = index(path, scan, current)
+        if song:
+            from app import musictrack
+            data["song"] = musictrack.preview(path.parent, data["route"])
+        return data, "application/json"
     if current != revision:
         raise trackview.Unreadable("The installed track changed. Reopen the 3D view.")
     if kind == "meshes":

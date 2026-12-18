@@ -1,0 +1,16 @@
+[package]
+name = "music-worker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "music-worker"
+path = "main.rs"
+
+[dependencies]
+lewton = "=0.10.2"
+nanomp3-core = { version = "=0.2.0", default-features = false }
+
+[profile.release]
+strip = true

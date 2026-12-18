@@ -8,7 +8,7 @@ import {alongStroke} from "../tools/deleteBrush";
 import {addSample} from "./strokeSamples";
 import {LEFT_BUTTON} from "./pointer";
 import {frameOf, removeFrame, type ObjectFrame} from "./objectFrame";
-import {STRUCTURAL, type TrackObjects} from "./trackObjects";
+import {FIXED, STRUCTURAL, type TrackObjects} from "./trackObjects";
 import type {TreeFxDraw} from "./treeFx";
 
 const SAMPLE_EVERY_MS = 50;         // where the ring is, this often while the mouse is held: finer than a hand moves it, and it counts the time where it stands
@@ -210,7 +210,7 @@ export class ViewBrush {
     const found: Removed[] = [];
     for (const [base, list] of Object.entries(data.objects)) list.at.forEach((_, k) => {
       const id = `${base}#${k}`;
-      if (list.parents[k] >= 0 || !list.faces[k].length || STRUCTURAL.has(list.kinds[k]) || objects.removed.has(id)) return;
+      if (list.parents[k] >= 0 || !list.faces[k].length || STRUCTURAL.has(list.kinds[k]) || FIXED.has(list.kinds[k]) || objects.removed.has(id)) return;
       const [x, y, z] = this.host.pivotOf(id) as [number, number, number];
       if (near(x, z)) found.push({id, position: [x, y, z]});
     });

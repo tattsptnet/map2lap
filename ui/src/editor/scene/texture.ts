@@ -39,23 +39,46 @@ export async function makeTexture(buf: ArrayBuffer, file: string, anisotropy: nu
   return t;
 }
 
-/** Read the DDS formats produced by the track writer that DDSLoader skips. Pure. */
+/** Byte width and RGBA channel masks of legacy Kunos luminance and packed RGB textures. Pure. */
+function packedPixels(header: DataView) {
+  const flags = header.getUint32(80, true), bits = header.getUint32(88, true);
+  const masks = [92, 96, 100, 104].map(at => header.getUint32(at, true));
+  if ((flags & 0x20000) && (bits === 8 || bits === 16)) {
+    // L8 and A8L8 carry the same intensity in all three colour channels.
+    masks[1] = masks[2] = masks[0];
+  } else if (!(flags & 0x40) || bits !== 16) return null;
+  return {bytes: bits / 8, masks};
+}
+
+/** Expand one tightly packed DDS mip level into the RGBA bytes sampled by the renderer. Pure. */
+function unpackPixels(pixels: Uint8Array | Uint16Array, masks: number[]) {
+  const data = new Uint8Array(pixels.length * 4);
+  masks.forEach((mask, channel) => {
+    const scale = 255 / mask;
+    for (let i = 0; i < pixels.length; i++) data[4 * i + channel] = mask ? Math.round((pixels[i] & mask) * scale) : 255;
+  });
+  return data;
+}
+
+/** Read the track writer's and Kunos' DDS formats that DDSLoader skips. Pure. */
 function trackDds(buf: ArrayBuffer) {
   const header = new DataView(buf);
   if (buf.byteLength < 128 || header.getUint32(0, true) !== 0x20534444) return null;
   const fourCC = header.getUint32(84, true);
   const half = fourCC === 113;  // D3DFMT_A16B16G16R16F, used for high-precision ground weights.
   const bc7 = fourCC === 0x30315844 && buf.byteLength >= 148 && header.getUint32(128, true) === 98;
-  if (!half && !bc7) return null;
+  const packed = fourCC === 0 ? packedPixels(header) : null;
+  if (!half && !bc7 && !packed) return null;
   const height = header.getUint32(12, true), width = header.getUint32(16, true);
   const count = Math.max(1, header.getUint32(28, true)), mipmaps: THREE.CompressedTextureMipmap[] = [];
   if (!width || !height || count > 1 + Math.floor(Math.log2(Math.max(width, height)))) throw new Error("Invalid DDS dimensions");
-  for (let k = 0, at = half ? 128 : 148, w = width, h = height; k < count; k++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
-    const size = half ? w * h * 8 : Math.ceil(w / 4) * Math.ceil(h / 4) * 16;
+  for (let k = 0, at = bc7 ? 148 : 128, w = width, h = height; k < count; k++, w = Math.max(1, w >> 1), h = Math.max(1, h >> 1)) {
+    const size = bc7 ? Math.ceil(w / 4) * Math.ceil(h / 4) * 16 : w * h * (packed?.bytes ?? 8);
     if (at + size > buf.byteLength) throw new Error("Invalid DDS texture length");
-    const data = half ? new Uint16Array(buf, at, size / 2) : new Uint8Array(buf, at, size);
+    const pixels = half || packed?.bytes === 2 ? new Uint16Array(buf, at, size / 2) : new Uint8Array(buf, at, size);
+    const data = packed ? unpackPixels(pixels, packed.masks) : pixels;
     mipmaps.push({data, width: w, height: h});
     at += size;
   }
-  return {mipmaps, width, height, format: half ? THREE.RGBAFormat : THREE.RGBA_BPTC_Format, mipmapCount: count};
+  return {mipmaps, width, height, format: bc7 ? THREE.RGBA_BPTC_Format : THREE.RGBAFormat, mipmapCount: count};
 }

@@ -1,13 +1,15 @@
 import {useLayoutEffect, useRef, useState} from "react";
-import type {Track} from "../types";
+import type {TrackGroup} from "../types";
 import styles from "./TrackPicker.module.css";
+
+export interface EditorFile {name: string; title: string; edited?: boolean; build_files?: boolean}
 
 const GROUPS = [[false, "Built"], [true, "Edited"]] as const;
 const EMPTY = {name: "", title: "Choose a track"};
 
 /** Search installed tracks by title or folder name. Only a confirmed choice changes the Editor. */
-export function TrackPicker({tracks, choice, onChoose}: {
-  tracks: Track[]; choice: string; onChoose: (name: string) => void;
+export function TrackPicker({tracks, source, choice, onChoose}: {
+  tracks: EditorFile[]; source: TrackGroup; choice: string; onChoose: (name: string) => void;
 }) {
   const [query, setQuery] = useState<string | null>(null);
   const [cursor, setCursor] = useState(choice);
@@ -16,8 +18,11 @@ export function TrackPicker({tracks, choice, onChoose}: {
   const restoreFocus = useRef(false);
   const open = query !== null;
   const needle = query?.trim().toLowerCase() ?? "";
-  const groups = GROUPS.map(([edited, label]) => ({label, options: tracks.filter(t => t.kn5_bytes && Boolean(t.edited) === edited
-    && (t.name.toLowerCase().includes(needle) || t.title?.toLowerCase().includes(needle)))}));
+  const matches = tracks.filter(t => t.name.toLowerCase().includes(needle) || t.title?.toLowerCase().includes(needle));
+  const groups = source === "built" ? GROUPS.map(([edited, label]) => ({
+    label, options: matches.filter(t => Boolean(t.edited) === edited),
+  })) : [{label: "", options: matches}];
+  const option = (t: EditorFile) => <option id={`edit-option-${t.name}`} key={t.name} value={t.name}>{t.title || t.name}</option>;
   const options = [...(needle ? [] : [EMPTY]), ...groups.flatMap(g => g.options)];
   const active = options.find(t => t.name === cursor) ?? options[0];
 
@@ -72,8 +77,8 @@ export function TrackPicker({tracks, choice, onChoose}: {
       }}
       onChange={e => { if (!open) onChoose(e.target.value); }}>
       {!needle && <option id="edit-option-" value="">{EMPTY.title}</option>}
-      {groups.map(g => g.options.length > 0 && <optgroup key={g.label} label={g.label}>{g.options.map(t =>
-        <option id={`edit-option-${t.name}`} key={t.name} value={t.name}>{t.title || t.name}</option>)}</optgroup>)}
+      {groups.map(g => g.label ? g.options.length > 0 && <optgroup key={g.label} label={g.label}>{g.options.map(option)}</optgroup>
+        : g.options.map(option))}
     </select>
     {open && !options.length && <div className={styles.noMatch} role="status">No matching tracks</div>}
   </div>;

@@ -1,6 +1,6 @@
 // A racing kerb selected by two road clicks appears as an AC mesh and survives Save.
 import {centre, expect, openEditor, scene, test} from "./fixtures";
-import {meshes, picture, points, saveTrack, saved} from "./edit-helpers";
+import {box, meshes, picture, points, saveTrack, saved} from "./edit-helpers";
 
 test("mark a kerb, adjust its physical profile, undo and save", async ({page, backend}) => {
   await backend.post("/__test/rebuild", {name: "alpha", title: "Alpha Test", hill: true, trees: false});
@@ -89,9 +89,13 @@ test("mark a kerb, adjust its physical profile, undo and save", async ({page, ba
   await expect(page.locator("#edit-select-delete")).toBeEnabled();
   await page.keyboard.press("x");
   await expect.poll(async () => (await (await page.request.get("/api/editor/alpha/edits")).json()).kerbs).toHaveLength(0);
+  await points(page, kerbPoint);
+  await expect(box(page)).toContainText("1ROAD_ground");
   await page.keyboard.press("Control+z");
   await expect.poll(async () => (await (await page.request.get("/api/editor/alpha/edits")).json()).kerbs).toHaveLength(1);
+  // The draft can be back before the restored mesh is pickable in the view.
   await points(page, kerbPoint);
+  await expect(box(page)).toContainText("1KERB_racing");
   await page.mouse.click(kerbPoint.x, kerbPoint.y);
   await expect(page.locator("#edit-select-delete")).toBeEnabled();
   await page.keyboard.press("Delete");

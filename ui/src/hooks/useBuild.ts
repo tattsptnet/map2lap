@@ -53,5 +53,8 @@ export function useBuild(onProgress: () => void, onFinished: () => void) {
     setAsk(k => k + 1);
   };
 
-  return {status, log, busy: isBusy(status), start, stop};
+  /** Ask for the status again: something else than a build changed it. */
+  const refresh = () => setAsk(k => k + 1);
+
+  return {status, log, busy: isBusy(status), start, stop, refresh};
 }

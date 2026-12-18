@@ -1,5 +1,0 @@
-{
-  "native/snowworker/main.rs": "ca25b864f44bc6b01eb0e3dc3b6f75c49bc39de4c2c04924e1ad623106bebed2",
-  "tools/build_snow_worker.py": "d5d747b2d486d05b0bf192c1d7606a25d93a5a50da497b4d9da4544254f5da12",
-  "src/bin/snow-worker.exe": "a06ee082d5db10e04cfef2457a2b5e25c14aeac88348e132790751fa246c289d"
-}

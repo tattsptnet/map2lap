@@ -2,7 +2,7 @@ import {HINT_COLOURS} from "../aiHints";
 import type {ReactNode} from "react";
 import type {EditState} from "../state/edits";
 import styles from "./ToolPanel.module.css";
-import {TOOLS, type Tool, type ToolGroup} from "./toolDefs";
+import {offeredOn, TOOLS, type Tool, type ToolGroup} from "./toolDefs";
 
 /** One titled group of the sidebar's tools. */
 function Section({title, children}: {title: string; children: ReactNode}) {
@@ -40,13 +40,13 @@ export function FileButtons({onSave, onSaveAs, onPlay, playLabel = "▶ Play", o
 
 /** The Editor's tools, by groups: undo and redo with the tools that change nothing, those of the ground and the road, those of objects; one tool at a time as in an
     image editor. tool: the one on. onTool: one was pressed. */
-export function ToolPanel({routeTrack = true, aiPanel, save, editable, tool, onUndo, onRedo, onTool, onModels}: {
-  routeTrack?: boolean; aiPanel?: ReactNode; save?: EditState["save"]; editable?: boolean; tool?: Tool;
+export function ToolPanel({routeTrack = true, kunos = false, aiPanel, save, editable, tool, onUndo, onRedo, onTool, onModels}: {
+  routeTrack?: boolean; kunos?: boolean; aiPanel?: ReactNode; save?: EditState["save"]; editable?: boolean; tool?: Tool;
   onUndo?: () => void; onRedo?: () => void; onTool?: (tool: Tool) => void; onModels?: () => void;
 }) {
   const buttons = (group: ToolGroup) => (
     <div className={styles.picker}>
-      {TOOLS.filter(t => t.group === group && (!t.hintKind || routeTrack)).map(t => (
+      {TOOLS.filter(t => t.group === group && (!t.hintKind || routeTrack) && offeredOn(t.tool, kunos)).map(t => (
         <button type="button" key={t.tool} id={t.id ?? undefined} className={tool === t.tool ? styles.on : ""} aria-pressed={tool === t.tool}
                 disabled={!onTool || (!editable && !t.free)} title={t.hint} onClick={() => t.library ? onModels?.() : onTool?.(t.tool)}>
           <span className={styles.buttonLabel}>{t.hintKind && <i aria-hidden="true" className={styles.hintColour} style={{backgroundColor:HINT_COLOURS[t.hintKind]}} />}{t.label}</span>{t.key && <span className={styles.key} aria-hidden="true">{t.key}</span>}
@@ -64,9 +64,9 @@ export function ToolPanel({routeTrack = true, aiPanel, save, editable, tool, onU
         </div>
         {buttons("general")}
       </Section>
-      <Section title="Road">{buttons("road")}</Section>
-      <Section title="AI">{buttons("ai")}</Section>
-      <Section title="Terrain">{buttons("terrain")}</Section>
+      {!kunos && <Section title="Road">{buttons("road")}</Section>}
+      {!kunos && <Section title="AI">{buttons("ai")}</Section>}
+      {!kunos && <Section title="Terrain">{buttons("terrain")}</Section>}
       <Section title="Objects">{buttons("objects")}</Section>
     </div>
   );

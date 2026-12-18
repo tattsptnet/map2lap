@@ -90,6 +90,22 @@ class FeedRoutes(unittest.TestCase):
         self.assertIn("race track changed", json.loads(handler.wfile.getvalue())["error"])
         self.get.assert_not_called()
 
+    def test_spectator_installs_current_version_while_registration_uses_another_course(self):
+        self.grid["current"] = {"race_id": "live", "track": "m2l_pass", "track_version": 2}
+        handler = self.handler()
+        handler.path, handler.command = "/api/multiplayer/install", "POST"
+        data = json.dumps({"view_race_id": "live", "track": "m2l_pass", "track_version": 2}).encode()
+        handler.headers.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
+        handler.rfile = io.BytesIO(data)
+        entry = {"folder": "m2l_pass", "version": 2}
+        with mock.patch.object(Path, "is_file", return_value=True), mock.patch.object(multiplayer, "request") as fetch, \
+                mock.patch.object(server.official, "parse_catalog", return_value=[entry]), \
+                mock.patch.object(server, "install_official_entry", return_value=(200, {"ok": True})) as install:
+            handler.do_POST()
+            fetch.assert_called_once_with("track/pass/2")
+            install.assert_called_once_with(entry)
+        handler.send_response.assert_called_once_with(200)
+
     def test_live_request_releases_its_listener_when_the_page_leaves(self):
         handler = self.handler()
         handler.path = "/api/multiplayer/live"

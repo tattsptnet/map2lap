@@ -27,7 +27,7 @@ export function useSelection({name, view, edits, editable, kerbs, onKerbRemoved,
   const surface = surfaceInfo?.points === surfacePicks ? surfaceInfo.selection : null;
   // (a selected stretch of road verge, or all of it loaded with Shift: Delete takes those triangles)
   const vergeCuts = surface?.meshes?.length && !surface.tiles.length ? view.objects.surfaceCuts(surface.meshes) : null;
-  const removable = picked?.all ?? [];
+  const removable = (picked?.all ?? []).filter(p => !view.objects.fixed(p.id));
 
   useEffect(() => {
     view.selection.setMarked(marked);

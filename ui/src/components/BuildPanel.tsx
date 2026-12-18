@@ -1,5 +1,6 @@
 import {WIDTH_RANGE} from "../hooks/useNewTrack";
 import type {BuildOptions} from "../types";
+import {OptionSwitch} from "./OptionSwitch";
 import styles from "./BuildPanel.module.css";
 
 /** Generator settings for a new track or a rebuild. */
@@ -15,64 +16,37 @@ export function BuildPanel({options, onOptions, corridor, disabled}: {
       <div className={styles.row}>
         <div><b className={styles.label}>Terrain grid</b><span id="terrain-grid-hint" className={styles.detail}>
           {terrainCell === 2 ? "Standard mesh, smaller files" : "Finer mesh, larger files"}</span></div>
-        <div className={styles.choice}>
-          <span className={terrainCell === 2 ? styles.active : ""}>2 m</span>
-          <button type="button" role="switch" aria-label="1 m terrain grid" aria-checked={terrainCell === 1}
-                  aria-describedby="terrain-grid-hint" disabled={disabled} className={styles.toggle}
-                  onClick={() => onOptions({terrain_cell_m: terrainCell === 1 ? 2 : 1})}><span /></button>
-          <span className={terrainCell === 1 ? styles.active : ""}>1 m</span>
-        </div>
+        <OptionSwitch label="1 m terrain grid" checked={terrainCell === 1} disabled={disabled} description="terrain-grid-hint" off="2 m" on="1 m"
+                      onToggle={() => onOptions({terrain_cell_m: terrainCell === 1 ? 2 : 1})} />
       </div>
       <div className={`${styles.row} ${styles.quality}`}>
         <div><b className={styles.label}>Ground textures</b><span id="ground-quality-hint" className={styles.detail}>
           {groundQuality === "sd" ? "Standard textures, smaller files" : "Sharper ground, roads, paths and verges; more texture memory"}</span></div>
-        <div className={styles.choice}>
-          <span className={groundQuality === "sd" ? styles.active : ""}>SD</span>
-          <button type="button" role="switch" aria-label="HD ground textures" aria-checked={groundQuality === "hd"}
-                  aria-describedby="ground-quality-hint" disabled={disabled} className={styles.toggle}
-                  onClick={() => onOptions({ground_quality: groundQuality === "sd" ? "hd" : "sd"})}><span /></button>
-          <span className={groundQuality === "hd" ? styles.active : ""}>HD</span>
-        </div>
+        <OptionSwitch label="HD ground textures" checked={groundQuality === "hd"} disabled={disabled} description="ground-quality-hint" off="SD" on="HD"
+                      onToggle={() => onOptions({ground_quality: groundQuality === "sd" ? "hd" : "sd"})} />
       </div>
       <div className={`${styles.row} ${styles.cars}`}>
         <b className={styles.label}>Parked cars</b>
-        <div className={styles.choice}>
-          <span className={!parkedCars ? styles.active : ""}>Off</span>
-          <button type="button" role="switch" aria-label="Parked cars" aria-checked={parkedCars}
-                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({parked_cars: !parkedCars})}><span /></button>
-          <span className={parkedCars ? styles.active : ""}>On</span>
-        </div>
+        <OptionSwitch label="Parked cars" checked={parkedCars} disabled={disabled}
+                      onToggle={() => onOptions({parked_cars: !parkedCars})} />
       </div>
       <div className={`${styles.row} ${styles.sidewalks}`}>
         <div><b className={styles.label}>Infer missing sidewalks</b><span id="sidewalk-hint" className={styles.detail}>
           Add sidewalks on likely town streets where the map gives no sidewalk information.</span></div>
-        <div className={styles.choice}>
-          <span className={!options.infer_sidewalks ? styles.active : ""}>Off</span>
-          <button type="button" role="switch" aria-label="Infer missing sidewalks" aria-checked={options.infer_sidewalks}
-                  aria-describedby="sidewalk-hint" disabled={disabled} className={styles.toggle}
-                  onClick={() => onOptions({infer_sidewalks: !options.infer_sidewalks})}><span /></button>
-          <span className={options.infer_sidewalks ? styles.active : ""}>On</span>
-        </div>
+        <OptionSwitch label="Infer missing sidewalks" checked={options.infer_sidewalks} disabled={disabled} description="sidewalk-hint"
+                      onToggle={() => onOptions({infer_sidewalks: !options.infer_sidewalks})} />
       </div>
       <div className={`${styles.row} ${styles.stitch}`}>
         <div><b className={styles.label}>Auto-Stitch</b><span id="auto-stitch-hint" className={styles.detail}>
           Experimental. Smooths bridge and tunnel joins.</span></div>
-        <div className={styles.choice}>
-          <span className={!autoStitch ? styles.active : ""}>Off</span>
-          <button type="button" role="switch" aria-label="Auto-Stitch" aria-checked={autoStitch} aria-describedby="auto-stitch-hint"
-                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({auto_stitch: !autoStitch})}><span /></button>
-          <span className={autoStitch ? styles.active : ""}>On</span>
-        </div>
+        <OptionSwitch label="Auto-Stitch" checked={autoStitch} disabled={disabled} description="auto-stitch-hint"
+                      onToggle={() => onOptions({auto_stitch: !autoStitch})} />
       </div>
       {corridor && <div className={`${styles.row} ${styles.aiLine}`}>
         <div><b className={styles.label}>AI line</b><span id="ai-line-hint" className={styles.detail}>
           Generate AI line now or later in the Editor.</span></div>
-        <div className={styles.choice}>
-          <span className={!generateAiLine ? styles.active : ""}>Off</span>
-          <button type="button" role="switch" aria-label="AI line" aria-checked={generateAiLine} aria-describedby="ai-line-hint"
-                  disabled={disabled} className={styles.toggle} onClick={() => onOptions({generate_ai_line: !generateAiLine})}><span /></button>
-          <span className={generateAiLine ? styles.active : ""}>On</span>
-        </div>
+        <OptionSwitch label="AI line" checked={generateAiLine} disabled={disabled} description="ai-line-hint"
+                      onToggle={() => onOptions({generate_ai_line: !generateAiLine})} />
       </div>}
       {corridor && <div className={styles.corridor}>
         <div className="label-row"><span>Corridor each side</span><span className="val" data-testid="build-corridor-value">±{corridor.width} m</span></div>

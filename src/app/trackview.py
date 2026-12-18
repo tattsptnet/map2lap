@@ -110,20 +110,23 @@ def served(ac, name):
 
 # The spectator streams the track and its shared CSP parking bank concurrently.
 @functools.lru_cache(maxsize=2)
-def _scan(path, _revision_of_file):
-    return kn5.scan(path)
+def _scan(path, _revision_of_file, rigid_frames=False):
+    return kn5.scan(path, rigid_frames=rigid_frames)
 
 
 def _scanned(ac, name):
-    """(the served kn5's path, its scan, its revision)."""
-    return scan_file(served(ac, name)[0])
+    """(the served kn5's path, its scan, its revision). Rigid frames: our builds hold every mesh in the world's frame, where
+    they change nothing; an imported Kunos layout (kunosmerge) keeps its AC_* nodes (start places, crew, cones) as subtrees
+    with their own frames, which the view carries to their meshes and AC_START_0."""
+    return scan_file(served(ac, name)[0], rigid_frames=True)
 
 
-def scan_file(path):
+def scan_file(path, *, rigid_frames=False):
     """The KN5 at path, its scan and its revision."""
     try:
         revision = _revision(os.stat(path))
-        return path, _scan(path, revision), revision
+        scan = _scan(path, revision, True) if rigid_frames else _scan(path, revision)
+        return path, scan, revision
     except (AssertionError, struct.error, ValueError, OSError) as e:      # (cut off: a build is writing it)
         raise Unreadable(str(e)) from e
 
@@ -279,12 +282,14 @@ def index(ac, name):
     _path, s, listed = trackedits.context(ac, name, revision)
     from app import roadfinishes, tracksurfaces, tracknative
     native_sources=tracknative.inherited(ac,name,path).get('render_sources',{})
+    collision = _free_walls(listed)
     meshes = [{**_mesh_info(i, m),
                **({"approach_strip": True} if m.get("approach_strip") or tracksurfaces.is_strip(s, m) else {}),
                **({"stitch_surface": m["stitch_id"]} if m.get("stitch_id") and m["name"].startswith("1ROAD_stitch_") else {}),
                **({"verge_source": m["verge_source"]} if m.get("verge_source") else {}),
-               **({"kerb_id": m["kerb_id"]} if m.get("kerb_id") else {})}
-              for i, m in enumerate(s["meshes"]) if (m["renderable"] or native_sources.get(m['name'])) and not m["name"].startswith(tracknative.PREFIX)]
+               **({"kerb_id": m["kerb_id"]} if m.get("kerb_id") else {}),
+               **({"collision": True} if i in collision and not m["renderable"] else {})}
+              for i, m in enumerate(s["meshes"]) if (m["renderable"] or native_sources.get(m['name']) or i in collision) and not m["name"].startswith(tracknative.PREFIX)]
     anchor, route = _route(os.path.dirname(kn5_path(ac, name)))      # (the track's own: a source holds only the kn5 and its list)
     facts = editorinfo.manifest(path)
     from app import trackpaint
@@ -324,6 +329,15 @@ def index(ac, name):
             "model_replacements": s.get("model_replacements", []),
             "treefx": len((treefx_of(path) or {}).get("trees", {})) + sum(bool(s.get("model_assets", {}).get(m["asset"], {}).get("native_tree")) for m in s.get("models", [])),
             "model_matrices": trackmodels.view_matrices(s, edits.get("placed", []), edits.get("heights", []))}
+
+
+def _free_walls(objects):
+    """Numbers of the meshes of an imported Kunos layout's walls that go with no object (kunosobjects): the Editor draws them
+    see-through so they can be picked, moved and deleted, though AC never draws them. Pure."""
+    from track import kunosobjects
+    entry = (objects or {}).get(kunosobjects.KIND) or {}
+    return {mesh for kind, parent, faces in zip(entry.get("kinds", ()), entry.get("parents", ()), entry.get("faces", ()))
+            if kind == kunosobjects.WALL_KIND and parent < 0 for mesh, _first, _end in faces}
 
 
 def _view_objects(objects):
@@ -598,15 +612,20 @@ class InvalidMeshBatch(ValueError):
     """The requested group exceeds a transfer limit or contains unsupported meshes."""
 
 
-def scanned_mesh_batch(path, scan, indices, revision, moved=None):
-    """Join checked mesh buffers from one scan in requested order, applying optional Editor transforms."""
+def check_mesh_batch(parts, indices):
+    """Check requested indices against the size and source constraints of a mesh batch. Pure."""
     if not 2 <= len(indices) <= BATCH_PARTS or len(indices) != len(set(indices)):
         raise InvalidMeshBatch("Invalid mesh batch")
-    meshes = [scan["meshes"][i] for i in indices]
+    meshes = [parts[i] for i in indices]
     if any(m.get("copy") or m.get("model") for m in meshes):
         raise InvalidMeshBatch("Generated copies and models need their own revision")
     if sum(m["vertices"] * VERTEX_BYTES + 4 + m["indices"] * 2 for m in meshes) > BATCH_BYTES:
         raise InvalidMeshBatch("Mesh batch is too large")
+
+
+def scanned_mesh_batch(path, scan, indices, revision, moved=None):
+    """Join checked mesh buffers from one scan in requested order, applying optional Editor transforms."""
+    check_mesh_batch(scan["meshes"], indices)
     return b"".join(scanned_mesh_bytes(path, scan, i, revision, moved) for i in indices)
 
 
@@ -621,10 +640,16 @@ def scanned_mesh_bytes(path, s, i, revision, moved=None):
     else:
         data = _read(path, m["offset"], m["vertices"] * VERTEX_BYTES + 4 + m["indices"] * 2, revision)
     extent = _mask_extent(s['materials'][m['material']])
-    if moved and i in moved.vertices or extent != [1.,1.] or patch is not None:
+    if moved and i in moved.vertices or extent != [1.,1.] or patch is not None or "frame" in m:
         import numpy as np
         vertices = moved.vertices[i] if moved and i in moved.vertices else np.frombuffer(data,kn5.VERTEX,m['vertices'])
         if not (moved and i in moved.vertices):vertices=groundnormals.apply(vertices,patch)
+        if "frame" in m:
+            frame = m["frame"]
+            vertices = vertices.copy()
+            for field in ("pos", "normal", "tangent"):
+                vertices[field] = vertices[field] @ frame[:3, :3]
+            vertices["pos"] += frame[3, :3]
         if extent != [1.,1.]:
             vertices=vertices.copy(); vertices['uv'] *= extent
         return vertices.tobytes() + data[m["vertices"] * VERTEX_BYTES:]

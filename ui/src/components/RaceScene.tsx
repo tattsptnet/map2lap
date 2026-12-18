@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from "react";
+import {TrackLoading} from "../editor/TrackLoading";
 import {TrackView} from "../editor/scene/view";
 import {RaceCars, type SlotAppearance} from "../editor/scene/raceCars";
 import {fetchJson, MeshFetchError} from "../editor/scene/requests";
@@ -12,12 +13,13 @@ interface GridAppearance {
   race_id: string; cars: SlotAppearance[]; conditions?: MapCourse["conditions"]; sun_angle?: number;
 }
 
-export default function RaceScene({name, live, course, trail, controls, visible, follow, camera}: {
-  name: string; live: LiveRace | null; course?: MapCourse; trail: LiveTrail; controls: Controls; visible: boolean; follow: FollowTarget;
+export default function RaceScene({name, title, live, course, trail, controls, visible, follow, camera}: {
+  name: string; title: string; live: LiveRace | null; course?: MapCourse; trail: LiveTrail; controls: Controls; visible: boolean; follow: FollowTarget;
   camera: RaceCamera;
 }) {
   const host = useRef<HTMLDivElement>(null), labels = useRef<HTMLDivElement>(null);
   const view = useRef<TrackView | null>(null), cars = useRef<RaceCars | null>(null);
+  const [opening, setOpening] = useState(true);
   const [status, setStatus] = useState("Reading the track …");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -27,8 +29,10 @@ export default function RaceScene({name, live, course, trail, controls, visible,
     scene.showRaceCars(cars.current);
     scene.setViewFailed(setError);
     void scene.open(name, (text, progress, about) => {
+      if (progress === null) setOpening(true);
+      else if (about?.failed !== undefined) setOpening(false);
       setStatus(progress !== undefined || about?.failed || about?.limited ? text : "");
-    });
+    }, () => setOpening(false));
     return () => { scene.dispose(); cars.current = null; view.current = null; };
   }, [name, trail]);
   useEffect(() => view.current?.setControls(controls), [controls, name, trail]);
@@ -68,6 +72,6 @@ export default function RaceScene({name, live, course, trail, controls, visible,
   return <section className={styles.scene} aria-label="3D race view">
     <div className={styles.canvas} ref={host} />
     <div className={styles.labels} ref={labels} />
-    {(error || status) && <div role="status" className={styles.status}>{error || status}</div>}
+    {opening && !error ? <TrackLoading title={title} /> : (error || status) && <div role="status" className={styles.status}>{error || status}</div>}
   </section>;
 }

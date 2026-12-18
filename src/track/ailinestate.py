@@ -18,6 +18,8 @@ RECORDINGS = Path("data/map2lap_recordings")
 # When line code changes, bump this and update LaneCodeVersionTest in engine/tests/test_fastlane.py.
 # For comments or refactors proven to leave the generated line unchanged, update only the test's source digest.
 CODE_VERSION = 21
+# Song-only changes invalidate generated song lines without expiring mapped tracks and recordings.
+SONG_CODE_VERSION = 2
 ERRORS = (AssertionError, IndexError, KeyError, OSError, ValueError, struct.error)
 
 
@@ -44,6 +46,8 @@ def fingerprint(inputs, circuit, *, boxes=None):
         digest.update(raw)
 
     field(struct.pack("<I?", CODE_VERSION, circuit))
+    if fastlane.song_deck(meshes):
+        field(struct.pack("<I", SONG_CODE_VERSION))
     field(struct.pack("<d", getattr(meshes, "cell", fastlane.aicorridor.acgrid.CELL)))
     if mapped:
         field(struct.pack("<2d", fastlane.AI_ROAD_EDGE_M, fastlane.surface.PHOTO_ROAD_EDGE_M))
@@ -174,6 +178,23 @@ class BuildLane(NamedTuple):
     metres: np.ndarray
     skipped: dict
     coverage: dict | None = None
+
+    def install(self, folder, circuit):
+        """Write this verified spline and its hints into a staged track with matching inputs."""
+        fastlane._write_lane(folder / fastlane.FILE, self.points, self.detail)
+        record_ready(folder, self.inputs, self.skipped, circuit=circuit, metres=self.metres, coverage=self.coverage)
+
+
+def matching_build_lane(previous, model, circuit):
+    """Return a generated spline whose verified bytes and driving inputs match the new model."""
+    lane = previous_build_lane(previous)
+    if lane is not None:
+        try:
+            if lane.inputs == input_key(model, circuit):
+                return lane
+        except ERRORS:
+            pass
+    return None
 
 
 def previous_build_lane(folder):

@@ -261,7 +261,7 @@ def runtime(tool):
     return None
 
 
-def start_ac(ac, *, weather_effects=True):
+def start_ac(ac, *, weather_effects=True, shuffle=None):
     """Start acs.exe (the race race.ini describes; steam_appid.txt next to it: runs without the launcher). Linux:
     the way Steam starts AC, with acs.exe instead of the launcher: the Proton that ran AC last inside the runtime it
     requires (Proton 9 outside its "sniper" container finds the wrong libraries), with Steam's STEAM_COMPAT_*
@@ -271,16 +271,27 @@ def start_ac(ac, *, weather_effects=True):
     from app import csp
     from app.paths import SRC
     patch = csp.inspect(ac)
-    helper = Path(SRC) / 'bin/snow-worker.exe'
-    accelerated = weather_effects and helper.is_file() and patch['status'] == 'installed' and patch['enabled']
+    helper = Path(SRC) / 'bin/weather-worker.exe'
+    enabled = patch['status'] == 'installed' and patch['enabled']
+    accelerated = weather_effects and helper.is_file() and enabled
+    player = helper.with_name('music-worker.exe')
+    target = exe if WIN else 'Z:' + exe.replace('/', '\\')
+    if shuffle and enabled and player.is_file():
+        # Only one helper launches AC. Music passes the game PID to the weather worker when needed.
+        relative = Path(shuffle).relative_to(ac).as_posix().replace('/', '\\')
+        game = [str(player), target, relative] + (['--weather'] if accelerated else [])
+    elif accelerated:
+        game = [str(helper), '--launch-ac', target]
+    else:
+        game = [exe]
     if WIN:
         # SteamAppId tells Steam which game acs.exe is (AC's store id, the same for everyone): without it, or a
         # steam_appid.txt that only Content Manager writes, Steam restarts acs.exe through the launcher's main menu.
         # The helper starts acs.exe as its child, which inherits it.
         env = {**os.environ, "SteamAppId": AC_APPID}
-        if accelerated:
+        if len(game) > 1:
             try:
-                _detached([str(helper), '--launch-ac', exe], cwd=ac, env=env)
+                _detached(game, cwd=ac, env=env)
                 return
             except OSError:
                 pass  # A blocked/missing helper must not prevent playing with the Lua fallback.
@@ -299,11 +310,23 @@ def start_ac(ac, *, weather_effects=True):
            "STEAM_COMPAT_TOOL_PATHS": ":".join(p for p in (tool, run) if p)}
     if patch["status"] == "installed" and patch["enabled"]:
         env["WINEDLLOVERRIDES"] = csp.proton_overrides(env.get("WINEDLLOVERRIDES", ""))
+        if shuffle and "WINE_CPU_TOPOLOGY" not in env and (Path(shuffle).parent / "live.txt").is_file():
+            # CSP 0.2.11 can crash committing streamed collision on 32-thread Proton hosts.
+            # Eight visible CPUs reduce the worker pool for this game only. Keep smaller
+            # systems and explicit Wine mappings unchanged.
+            try:
+                available = sorted(os.sched_getaffinity(0))
+            except (AttributeError, OSError):
+                available = []
+            if len(available) >= 32:
+                env["WINE_CPU_TOPOLOGY"] = "8:" + ",".join(map(str, available[:8]))
     # This Windows helper must share AC's Wine namespace: a native Linux PID/mmap cannot own CSP's channel.
-    game = [str(helper), '--launch-ac', 'Z:' + exe.replace('\\', '/').replace('/', '\\')] if accelerated else [exe]
-    cmd = [script, "waitforexitandrun", *game]
+    # An open launcher keeps the Wine prefix alive. Waiting for its wineserver to exit would queue
+    # the race until the player closes the launcher, including Content Manager installed under its own name.
+    verb = "run" if running("AssettoCorsa.exe") or running("Content Manager.exe") else "waitforexitandrun"
+    cmd = [script, verb, *game]
     if run:
-        cmd = [os.path.join(run, "_v2-entry-point"), "--verb=waitforexitandrun", "--"] + cmd
+        cmd = [os.path.join(run, "_v2-entry-point"), f"--verb={verb}", "--"] + cmd
     _detached(cmd, cwd=ac, env=env)
 
 

@@ -22,6 +22,17 @@ cache/
 # CC0 textures from ambientCG (tools/get_textures.py downloads them)
 assets/textures/
 
+# Local music recordings
+assets/music/**/*.ogg
+assets/music/**/*.mp3
+assets/music/**/*.wav
+assets/music/**/*.flac
+assets/music/songs/*
+!assets/music/songs/Jupiter/
+assets/music/songs/Jupiter/*
+!assets/music/songs/Jupiter/playback.ogg
+!assets/music/songs/Jupiter/track.json
+
 # Local Blender projects and their numbered backup files
 *.blend
 *.blend[0-9]*
@@ -41,3 +52,5 @@ native/modelconvert/target/
 
 # The Editor tab's packages (ui/: bun install)
 ui/node_modules/
+
+native/musicworker/target/

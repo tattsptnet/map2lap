@@ -211,16 +211,19 @@ export class Navigation {
   }
 
   /** The camera on the route, put at the place nearest it if it isn't, or null if there is none to go along (an area has none). */
-  private onRoute() {
-    if (this.ride) return this.ride;
+  private onRoute(at?: number) {
+    if (this.ride && at === undefined) return this.ride;
     const route = this.data?.route ?? [], c = this.camera.position;
-    const metres = routeMetres(route), metre = routeMetre(route, c.x, c.z)?.metre;
+    const metres = this.ride?.metres ?? routeMetres(route);
+    const metre = at === undefined ? routeMetre(route, c.x, c.z)?.metre : THREE.MathUtils.clamp(at, 0, metres[metres.length-1]);
     if (metre === undefined || !metres[metres.length - 1]) return null;
+    if (this.ride?.moving) this.onRideMoving(false);
     this.flying.clear();
     this.zoomLeft = 0;
     this.ride = {metre, metres, left: 0, moving: false};
-    [c.x, c.z] = placeOnRoute(route, metres, metre);
-    const ground = this.groundBelow();
+    const point = placeOnRoute(route, metres, metre);
+    [c.x, c.z] = point;
+    const ground = point[2] ?? this.groundBelow();
     if (ground !== null) this.lastGround = ground;
     c.y = this.lastGround + this.rideHeight;
     this.keepHeight(ground);
@@ -229,6 +232,9 @@ export class Navigation {
     this.onRideMetre(metre);
     return this.ride;
   }
+
+  /** Place the camera directly on a song marker, including its ground height and heading. */
+  seekRide(metre: number) { this.onRoute(metre); }
 
   /** The camera that many metres further along the route, gliding there; whether there is a route. */
   rideBy(metres: number) {
@@ -272,8 +278,9 @@ export class Navigation {
     const going = ride.metre !== was, turning = look.distanceToSquared(wanted) > RIDE_SETTLED, rising = Math.abs(c.y - this.lastGround - this.rideHeight) > RIDE_SETTLED_M;
     if (!going && !turning && !rising) return;
     if (going || rising) {
-      [c.x, c.z] = placeOnRoute(this.data!.route, metres, ride.metre);
-      const ground = this.groundBelow();
+      const point = placeOnRoute(this.data!.route, metres, ride.metre);
+      [c.x, c.z] = point;
+      const ground = point[2] ?? this.groundBelow();
       if (ground !== null) c.y += (ground + this.rideHeight - c.y) * (1 - Math.exp(-seconds / FOLLOW_GROUND_S));
       this.keepHeight(ground);
     }
@@ -303,6 +310,11 @@ export class Navigation {
     if (data.start) {
       at.set(...data.start.pos);
       forward.set(...data.start.forward).normalize();
+    } else if (data.route.length > 1 && data.route[0].length === 3) {
+      // The tourist layout has an AI line but no starting grid.
+      const [[x, z, y], next] = data.route;
+      at.set(x, y, z);
+      forward.set(next[0]-x, 0, next[1]-z).normalize();
     } else if (data.meshes.length) {
       for (const m of data.meshes) at.add(new THREE.Vector3(...m.center));
       at.divideScalar(data.meshes.length);

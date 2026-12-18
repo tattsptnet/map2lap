@@ -23,7 +23,7 @@ import {NOT_ALL, sortName} from "./scene/inspect";
 import {SaveDialog} from "./state/SaveDialog";
 import {FileButtons, ToolPanel} from "./tools/ToolPanel";
 import {Help} from "./tools/Help";
-import {toolDef, type GlobalKey, type Tool} from "./tools/toolDefs";
+import {offeredOn, toolDef, type GlobalKey, type Tool} from "./tools/toolDefs";
 import {usable, useToolHost, type ToolControllers} from "./tools/toolHost";
 import {useBand} from "./tools/useBand";
 import {useSeparation} from "./tools/useSeparation";
@@ -55,11 +55,12 @@ import {editorToasts} from "./editorToasts";
     to be said below them (EditNotes in the tools panel), while the state stays here by the view; over the view the bar of the tool on (its controller's options) and the right-click menu.
     Each tool hook hands its controller to useToolHost, which routes the view's input and the keys (toolDefs.globalKey; they count on the active Editor page outside fields and dialogs). A new tool: its definition (toolDefs), its hook called here and its controller in `controllers`. Mounted anew per track and build (a key in EditorScene). title: the track's; taken: the other
     tracks' titles. elevationSpeed: Elevation's while held, cm a second. onSaved: the track is saved as name (a copy: another one). onDelete: Delete was pressed. */
-export function EditTools({name, title, routeTrack, loaded, timedMode, visible, taken, view, fileHost, savedHost, toolsHost, inspectorHost, buildOptions,
+export function EditTools({name, title, routeTrack, kunos = false, loaded, timedMode, visible, taken, view, fileHost, savedHost, toolsHost, inspectorHost, buildOptions,
   elevationSpeed, reopen, onSaved, onDelete}: {
   name: string;
   title: string;
   routeTrack: boolean;
+  kunos?: boolean;
   loaded: boolean;
   timedMode?: TimedMode;
   visible: boolean;
@@ -236,7 +237,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
 
   const removable = selection.removable;
   const ids = [...state.removed.map(r => r.id), ...(state.treeSpacing?.hidden ?? []), ...(state.carDensity?.hidden ?? [])];
-  const sort = picked?.id && picked.sort && !NOT_ALL.has(picked.sort) ? picked.sort : null;
+  const sort = picked?.id && picked.sort && !NOT_ALL.has(picked.sort) && !view.objects.fixed(picked.id) ? picked.sort : null;
   const markLabel = !menu ? null : sort ? `Mark all ${sortName(sort)} (${view.objects.countOfListed(sort, ids, state.objectSorts)})` : null;
 
   const switchTo = (next: Tool) => { selection.dropRequests(); switchTool(next); };
@@ -244,6 +245,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
   const takeUp = (t: Tool) => {
     if (t === "edit" && (!editable || editSelection(picked))) return;
     if (toolDef(t).hintKind && (!routeTrack || !editable)) return;
+    if (!offeredOn(t, kunos)) return;
     const next = tool === t ? "select" : t;
     setMenu(null); selection.release();
     switchTo(next);
@@ -334,7 +336,7 @@ export function EditTools({name, title, routeTrack, loaded, timedMode, visible, 
         playLabel={saving.starting ? "Starting …" : saving.busy ? "Saving …" : saving.waiting?.play ? "Waiting …" : undefined}
         onLibrary={thenView(view, openLibrary)} />, fileHost)}
       {savedHost && createPortal(saving.savedText, savedHost)}
-      {toolsHost && createPortal(<ToolPanel routeTrack={routeTrack} aiPanel={<>{aiLine.panel(() => void saving.save(true), saving.busy || saving.recalculating)}
+      {toolsHost && createPortal(<ToolPanel routeTrack={routeTrack} kunos={kunos} aiPanel={<>{aiLine.panel(() => void saving.save(true), saving.busy || saving.recalculating)}
         {timedMode && <RecordLine stage={timedMode === "route"} name={name} edits={edits} state={state} view={view}
           disabled={!editable || saving.busy || aiLine.working} onAccept={() => { if (tool !== "ai-move") takeUp("ai-move"); view.focus(); }} />}</>}
         save={state.save} editable={editable} tool={shownTool}

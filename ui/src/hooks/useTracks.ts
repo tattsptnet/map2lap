@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from "react";
 import {get} from "../api";
-import type {KunosTrack, Mode, Track, TrackEditorState} from "../types";
+import type {KunosTrack, Mode, MusicKind, MusicTrack, Track, TrackEditorState} from "../types";
 
 /** The tracks built before and the car Play would start with. */
 export function useTracks() {
@@ -60,7 +60,7 @@ export function useTrackEditorState(track: Track | undefined) {
 
 
 /** Installed layouts and the visible selection shared by Play, the preview and track details. */
-export function useKunosTracks(active: boolean, query: string, filter: Mode | "all") {
+export function useKunosTracks(active: boolean, query: string, filter: Mode | MusicKind | "all") {
   const [key, setKey] = useState("");
   const [tracks, setTracks] = useState<KunosTrack[]>([]);
   const [status, setStatus] = useState("Reading installed tracks…");
@@ -83,7 +83,36 @@ export function useKunosTracks(active: boolean, query: string, filter: Mode | "a
     && [t.name, t.layout, t.title].some(value => value.toLowerCase().includes(query)));
   const picked = active ? shown.find(t => kunosKey(t) === key) ?? shown[0] : undefined;
   const empty = status || (tracks.length ? "No matching tracks." : "No Kunos tracks installed.");
-  return {shown, picked, empty, select: (track: KunosTrack) => setKey(kunosKey(track))};
+  return {tracks, shown, picked, empty, select: (track: KunosTrack) => setKey(kunosKey(track))};
 }
 
 export const kunosKey = (track: KunosTrack) => `${track.name}/${track.layout}`;
+
+/** Installed song tracks and the visible selection shared by Play, the preview and track details. */
+export function useMusicTracks(active: boolean, query: string, filter: Mode | MusicKind | "all") {
+  const [name, setName] = useState("");
+  const [tracks, setTracks] = useState<MusicTrack[]>([]);
+  const [status, setStatus] = useState("Reading song tracks…");
+  const [ask, setAsk] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const refresh = () => setAsk(k => k + 1);      // Best times may have been saved while AC had focus.
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    void get<{tracks?: MusicTrack[]}>("/api/music/tracks", controller.signal).then(data => {
+      if (controller.signal.aborted) return;
+      setTracks(data?.tracks ?? []);
+      setStatus(data?.tracks ? "" : "Could not read the installed song tracks.");
+    });
+    return () => controller.abort();
+  }, [active, ask]);
+  const shown = tracks.filter(t => (filter === "all" || filter === t.kind)
+    && [t.name, t.title, t.preset_label].some(value => value.toLowerCase().includes(query)));
+  const picked = active ? shown.find(t => t.name === name) ?? shown[0] : undefined;
+  const empty = status || (tracks.length ? "No matching tracks." : "No song tracks yet. Generate one under “Music tracks”.");
+  return {tracks, shown, picked, empty, select: (track: MusicTrack) => setName(track.name), reload: () => setAsk(k => k + 1)};
+}
