@@ -41,6 +41,7 @@ import {GroupDraw, type GroupPlant} from "./groupDraw";
 import type {LibraryModel} from "../library/ModelLibrary";
 import {modelLight} from "./modelLighting";
 import {NightSky} from "./nightSky";
+import {SKY_BOX, SongSky} from "./songSky";
 import {SunShadows, sunLight, takeShadows} from "./sunShadows";
 import {LampCones, NightGlow, isLampGlass, lampsOn} from "./nightGlow";
 import {lightAt, moonDirection, MOON_COLOUR, sunDirection, sunHeight, trackPlace} from "./sun";
@@ -123,6 +124,7 @@ export class TrackView {
   private lampGlass: THREE.Mesh[] = [];
   private moon = new THREE.DirectionalLight(MOON_COLOUR);
   private nightSky = new NightSky();
+  private songSky: SongSky | null = null;                // a song track's own, in place of the stars
   private place = trackPlace(null);                     // where the open track lies: its sun
   private clock = 10;                                   // the hour shown (setClock)
   private renderer: THREE.WebGLRenderer;
@@ -403,6 +405,8 @@ export class TrackView {
     const moon = moonDirection(this.place, this.clock);
     this.moon.intensity = light.moon * mood.sun; this.moon.position.fromArray(moon);
     this.nightSky.set(moon, light.night * (1 - mood.clouds * .8));
+    this.nightSky.stars.visible = !this.songSky;
+    this.songSky?.setClock(this.clock);
     this.nightGlow.set(lampsOn(sunHeight(this.place, this.clock)));
     this.textures.followLights();
     if (this.modelLight) this.modelDraw.setEnvironment(this.modelLight.texture, this.reflections());
@@ -600,6 +604,11 @@ export class TrackView {
     if (mine !== this.token) return;
     if (this.spectator === "kunos") data.meshes = kunosOverview(data);
     else data.meshes = importedGround(data);
+    if (data.sky) {
+      data.meshes = data.meshes.filter(m => m.name !== SKY_BOX);      // (its dark box stands in front of the sky drawn here)
+      this.songSky = new SongSky(data.sky, i => `${this.assetApi}/${encodeURIComponent(name)}/sky/${i}?r=${data.revision}`, () => { this.dirty = true; });
+      this.scene.add(this.songSky.group);
+    }
     this.data = data;
     this.place = trackPlace(data.anchor);
     this.applyLight();
@@ -1585,6 +1594,7 @@ export class TrackView {
     this.preparationIndexes = undefined;
     this.marquee.cancel();
     this.nightGlow.clear();
+    this.songSky?.dispose(); this.songSky = null;
     this.lampGlass = [];
     this.modelTransformVersion++;
     this.modelLayout = undefined;

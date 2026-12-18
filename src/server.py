@@ -64,7 +64,7 @@ BUILD_LOG = "build.log"     # a build's log among its build files (out/tracks/<n
                             # files" is on, replaced by the next build of the track, deleted with the build files
 EDITOR_PATH = re.compile(r"/api/editor/([^/]+)/(?:index|(mesh|texture)/(\d+)\?r=([\w-]+)(?:&d=\d+)?(?:&c=[a-f0-9]*)?(?:&p=[a-f0-9]{64})?)")
 MESH_BATCH_PATH = re.compile(r"/api/editor/([^/]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
-RACE_TRACK_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(?:index|(mesh|texture|parked)/(\d+)\?r=([\w-]+))")
+RACE_TRACK_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(?:index|(mesh|texture|parked|sky)/(\d+)\?r=([\w-]+))")
 KUNOS_VIEW_PATH = re.compile(r"/api/kunos/view/([a-z0-9_-]+)~([a-z0-9_-]*)/(?:index|(mesh|meshes|texture)/(\d+(?:,\d+)*)\?r=([\w-]+))")
 RACE_MESH_BATCH_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/(meshes)/(\d+(?:,\d+)+)\?r=([\w-]+)")
 RACE_TREES_PATH = re.compile(r"/api/multiplayer/track/([A-Za-z0-9_-]+)/treefx(?:/([a-z0-9_]+)(?:/([A-Za-z0-9_-]+\.png))?)?")

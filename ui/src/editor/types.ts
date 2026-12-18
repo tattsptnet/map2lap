@@ -1,3 +1,4 @@
+import type {SongSkyData} from "./scene/songSky";
 import type {SurfacePoint} from "./scene/surfaces";
 import type {ModelInstance} from "./state/edits";
 import type {ObjectList} from "./scene/inspect";
@@ -137,6 +138,7 @@ export interface SongProfile {
 
 export interface TrackIndex {
   song?: SongProfile | null;
+  sky?: SongSkyData | null;        // a song track's own sky (songSky.ts)
   house_windows?: Record<string, HouseWindowsEntry>;
   mesh_batch?: number;              // maximum source meshes per request when the server supports batching
   wall_hidden?: [number, number, number][];

@@ -44,6 +44,19 @@ class TrackViewTest(unittest.TestCase):
         self.assertEqual([.08, 2.4, 3.8], raceview.material(glowing((.08, 2.4, 3.8)))["emissive"])
         self.assertNotIn("emissive", raceview.material(glowing((0., 0., 0.))))
 
+    def test_a_song_sky_is_shown_only_with_all_its_files(self):
+        from app import raceview
+        folder = Path(self.ac, "song_sky")
+        folder.mkdir()
+        self.assertIsNone(raceview.sky(folder))
+        for file in raceview.SKY_IMAGES:
+            (folder / file).write_bytes(b"")
+        (folder / "map2lap_planets.json").write_text('{"planets": [{"kind": "ice"}]}')
+        (folder / "map2lap_orbit.json").write_text('{"design": "ice", "music": {"steady": true}}')
+        sky = raceview.sky(folder)
+        self.assertEqual("map2lap_planet_ice.png", raceview.SKY_IMAGES[sky["images"]["ice"]])
+        self.assertEqual(([{"kind": "ice"}], True, 1.), (sky["planets"], sky["polar"], sky["energy"]))
+
     def test_song_rotors_follow_their_mounts_in_the_preview(self):
         # A published song track has a Map2Lap track's name and settings, without the song's marker.
         for name, file, settings in (("map2lap_music_fans", mytracks.MUSIC_FILE, "{}"),

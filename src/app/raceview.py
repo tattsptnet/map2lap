@@ -1,7 +1,11 @@
 """Read the installed racing surface and scenery for spectators, directly from the files AC drives."""
+import json
 from pathlib import Path
 
 from app import housewindowbank, mytracks, raceparking, trackview
+from track import songsky
+
+SKY_IMAGES = ("map2lap_nebula.jpg", *songsky.TEXTURES)      # (the view asks for them by their place here)
 
 
 def _is_song(ac, name):
@@ -25,6 +29,18 @@ def material(source):
     look = trackview._material(source)
     glow = next((p[3] for p in source.props if p[0] == "ksEmissive"), ())
     return {**look, "emissive": list(glow)} if any(glow) else look
+
+
+def sky(extension):
+    """What a song track's sky script draws as if at infinity (map2lap_moon.lua), None without a panorama (underwater)."""
+    if not all((extension / file).is_file() for file in (*SKY_IMAGES, songsky.JSON, "map2lap_orbit.json")):
+        return None
+    orbit = json.loads((extension / "map2lap_orbit.json").read_bytes())
+    return {"images": {Path(file).stem.removeprefix("map2lap_").removeprefix("planet_"): i for i, file in enumerate(SKY_IMAGES)},
+            "planets": json.loads((extension / songsky.JSON).read_bytes())["planets"],
+            "polar": (orbit.get("design") or orbit.get("rocks")) == "ice",
+            # A published track holds its clouds at full light (publish_track.py); others breathe with the song around half.
+            "energy": 1. if (orbit.get("music") or {}).get("steady") else .5}
 
 
 def index(path, scan, revision):
@@ -53,9 +69,13 @@ def asset(ac, name, kind, number, revision):
         if song:
             from app import musictrack
             data["song"] = musictrack.preview(path.parent, data["route"])
+            data["sky"] = sky(path.parent / "extension")
         return data, "application/json"
     if current != revision:
         raise trackview.Unreadable("The installed track changed. Reopen the 3D view.")
+    if kind == "sky":
+        file = SKY_IMAGES[int(number)]
+        return (path.parent / "extension" / file).read_bytes(), "image/jpeg" if file.endswith(".jpg") else "image/png"
     if kind == "meshes":
         indices = [int(i) for i in number.split(",")]
         return trackview.scanned_mesh_batch(path, scan, indices, current), "application/octet-stream"
