@@ -237,8 +237,10 @@ def browse_folder(start):
         return system.browse_folder(start)
 
 
-def settings_view():
-    path, s = settings.ac_path(), settings.load()
+def settings_view(s=None):
+    """Return one consistent snapshot of saved settings and the active installation."""
+    s = settings.load() if s is None else s
+    path = settings.ac_path(s)
     return {"ac_path": path, "ac_ok": settings.is_ac(path), "clean": s["clean"], "cores": s["cores"],
             "cache_gb": s["cache_gb"], "car": s["car"], "debug_app": s["debug_app"], "weather_effects": s["weather_effects"],
             "threads": os.cpu_count() or 2, "version": version.VERSION}
@@ -2507,10 +2509,10 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             elif self.path == "/api/settings":
                 new = {}
                 if "ac_path" in body:                  # (empty: look through Steam again)
-                    p = os.path.normpath(body["ac_path"].strip()) if (body["ac_path"] or "").strip() else None
-                    if p and not settings.is_ac(p):
-                        return self._send(400, {"error": "No Assetto Corsa folder there (content/tracks is missing)"})
-                    new["ac_path"] = p
+                    try:
+                        new["ac_path"] = settings.checked_ac_path(body["ac_path"])
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
                 if "clean" in body:
                     new["clean"] = bool(body["clean"])
                 if "cores" in body:
@@ -2528,13 +2530,20 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     if not isinstance(body['weather_effects'], bool):
                         return self._send(400, {"error": "Weather effects must be on or off"})
                     new['weather_effects'] = body['weather_effects']
-                s = settings.save(new)
+                try:
+                    s = settings.save(new)
+                except PermissionError:
+                    return self._send(500, {"error": "Cannot save settings.json. Check write access to the Map2Lap folder and settings.json."})
+                except OSError as e:
+                    return self._send(500, {"error": f"Could not save settings.json in the Map2Lap folder. {e.strerror or e}"})
+                except ValueError:
+                    return self._send(500, {"error": "Cannot read settings.json in the Map2Lap folder. Check the file format."})
                 if "debug_app" in new or ("ac_path" in new and s["debug_app"]):   # (into a newly set AC folder too)
                     try:
-                        debugapp.sync(settings.ac_path(), s["debug_app"])
+                        debugapp.sync(settings.ac_path(s), s["debug_app"])
                     except OSError as e:
-                        return self._send(500, {"error": f"Track Debug app: {e}"})
-                self._send(200, settings_view())
+                        return self._send(200, {**settings_view(s), "warning": f"Settings saved. Could not update Track Debug. {e}"})
+                self._send(200, settings_view(s))
             elif self.path == "/api/browse":
                 try:
                     self._send(200, {"path": browse_folder(settings.ac_path())})

@@ -1,56 +1,53 @@
-import {useCallback, useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {get, post} from "../api";
 import type {Settings} from "../types";
 
-export interface AcMessage {
-  text: string;
-  ok: boolean;
-}
+type FolderEdit = {path: string; saving?: boolean; error?: string};
 
-/** What settings say about the AC folder. Pure. */
-function acMessage(s: Settings): AcMessage {
-  return s.ac_ok ? {text: "✓ Assetto Corsa found – tracks are installed here", ok: true}
-                 : {text: "✗ No Assetto Corsa folder there", ok: false};
-}
-
-/** The settings in settings.json (server.py). revision: a new number at each answer, for fields to show it again. */
+/** Only a confirmed AC folder may reach the Garage, the CSP installer or a track build. */
 export function useSettings() {
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [revision, setRevision] = useState(0);
-  const [ac, setAc] = useState<AcMessage | null>(null);
-
-  const show = useCallback((s: Settings) => {
-    setSettings(s);
-    setRevision(k => k + 1);
-    setAc(acMessage(s));
-  }, []);
+  const [saved, setSaved] = useState<Settings | null>(null);
+  const [pending, setPending] = useState<Partial<Settings>[]>([]);
+  const [folder, setFolder] = useState<FolderEdit | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const writes = useRef(Promise.resolve());
 
   useEffect(() => {
     let alive = true;
-    get<Settings>("/api/settings").then(s => { if (alive && s) show(s); });
+    get<Settings>("/api/settings").then(s => { if (alive && s) setSaved(current => current ?? s); });
     return () => { alive = false; };
-  }, [show]);
+  }, []);
 
-  /** Save values: they show at once (a checkbox waiting for the server's answer looks dead). Refused: nothing is saved, the
-      fields show what is still in use and the error says why. */
-  const save = useCallback(async (values: Partial<Settings>) => {
-    setSettings(s => (s ? {...s, ...values} : s));
-    const r = await post<Settings>("/api/settings", values);
-    if (!r.error) {
-      show(r as Settings);
-      return;
-    }
-    const s = await get<Settings>("/api/settings");
-    if (s) show(s);
-    setAc({text: `✗ ${r.error}${s?.ac_ok ? " – tracks still go to the folder above" : ""}`, ok: false});
-  }, [show]);
+  /** Submit changes in order. Checkboxes and sliders can already show their pending values. */
+  async function save(values: Partial<Settings>) {
+    const preference = values.ac_path === undefined;
+    if (preference) setPending(all => [...all, values]);
+    const result = writes.current.then(() => post<Settings & {warning?: string}>("/api/settings", values));
+    writes.current = result.then(() => {});
+    const {error, warning, ...confirmed} = await result;
+    if (!error) setSaved(confirmed as Settings);
+    if (preference) setPending(all => all.filter(edit => edit !== values));
+    setNotice(preference ? error || warning : warning);
+    return error;
+  }
 
-  /** The system's folder picker (Linux without one: the path is typed in). */
-  const browse = useCallback(async () => {
+  /** An older reply can confirm the saved location but cannot replace a newer draft. */
+  async function choose(path: string) {
+    const attempt = {path, saving: true};
+    setFolder(attempt);
+    const error = await save({ac_path: path});
+    setFolder(current => current !== attempt ? current : error ? {path, error} : null);
+  }
+
+  async function browse() {
+    setBrowsing(true);
     const r = await post<{path: string | null}>("/api/browse");
-    if (r.error) setAc({text: `✗ ${r.error}`, ok: false});
-    else if (r.path) await save({ac_path: r.path});
-  }, [save]);
+    setBrowsing(false);
+    if (r.error) setNotice(r.error);
+    else if (r.path) await choose(r.path);
+  }
 
-  return {settings, revision, ac, save, browse};
+  const settings = saved && pending.reduce<Settings>((s, edit) => ({...s, ...edit}), saved);
+  return {settings, save, folder, setFolder, choose, browse, browsing, notice};
 }

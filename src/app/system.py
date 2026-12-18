@@ -334,7 +334,7 @@ def start_ac(ac, *, weather_effects=True, shuffle=None):
 
 
 class NoPicker(Exception):
-    """Linux without zenity and kdialog: no folder picker; the folder is typed in."""
+    """The system picker could not run. The folder can still be typed in."""
 
 
 # Windows' folder picker through PowerShell (the release's embedded Python has no tkinter); a shown, invisible topmost
@@ -353,7 +353,7 @@ BROWSE_PS = (
 
 def browse_folder(start):
     """The system's folder picker (the page runs on the same machine): Windows' own, on Linux zenity (GNOME and most
-    others) or kdialog (KDE); None: cancelled. Raises NoPicker when Linux has neither."""
+    others) or kdialog (KDE); None: cancelled. Raises NoPicker when the picker is unavailable."""
     if WIN:
         cmd, kw = ["powershell", "-NoProfile", "-STA", "-Command", BROWSE_PS], {
             "env": {**os.environ, "M2L_START": start or ""}, "creationflags": subprocess.CREATE_NO_WINDOW}
@@ -365,7 +365,13 @@ def browse_folder(start):
                    start if start and os.path.isdir(start) else os.path.expanduser("~")], {}
     else:
         raise NoPicker("No folder picker on this system (zenity or kdialog): type the folder's path in the field")
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8-sig", errors="replace", **kw)
+    except OSError as e:
+        raise NoPicker("Could not open the folder picker. Please type the path instead.") from e
+    # Windows cancellation returns success with no path. Linux pickers use exit code 1.
+    if r.returncode and (WIN or r.returncode != 1):
+        raise NoPicker("Could not open the folder picker. Please type the path instead.")
     path = r.stdout.strip()
     return os.path.normpath(path) if path else None
 

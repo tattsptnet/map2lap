@@ -134,17 +134,96 @@ test("build files: kept by default, the switch is saved, Delete empties them, a 
   expect(tracks.map((t: {build_files: boolean}) => t.build_files)).toEqual([false, false, false]);
 });
 
-test("the AC folder: a wrong one is refused and the one in use comes back", async ({page}) => {
+test("the AC folder keeps a refused path editable and leaves the saved installation in use", async ({page}) => {
   await page.goto("/");
   await openSettings(page);
   const field = page.getByLabel("Assetto Corsa folder");
   const before = await field.inputValue();
   await expect(page.locator("#ac-status")).toContainText("Assetto Corsa found");
-  await field.fill("C:/no/such/folder");
+  const missing = before + "/no-such-folder";
+  await field.fill(missing);
   await field.press("Enter");
-  await expect(page.locator("#ac-status")).toContainText("No Assetto Corsa folder there");
-  await expect(page.locator("#ac-status")).toContainText("tracks still go to the folder above");
-  await expect(page.getByLabel("Assetto Corsa folder")).toHaveValue(before);
+  await expect(field).toHaveAttribute("aria-invalid", "true");
+  await expect(field).toHaveValue(missing);
+  await expect(page.locator("#ac-status")).toContainText(before);
+  expect((await saved(page)).ac_path).toBe(before);
+  await page.getByLabel("Map data limit").selectOption("50");
+  await expect.poll(async () => (await saved(page)).cache_gb).toBe(50);
+  await expect(field).toHaveValue(missing);
+  await expect(page.getByRole("button", {name: "Revert", exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Revert", exact: true}).click();
+  await expect(field).toHaveValue(before);
+  await expect(page.locator("#ac-status")).toContainText("Assetto Corsa found");
+});
+
+test("the AC folder accepts an Explorer path with quotes on blur and reloads the clean path", async ({page}) => {
+  await page.goto("/");
+  await openSettings(page);
+  const field = page.getByLabel("Assetto Corsa folder");
+  const before = await field.inputValue();
+  await field.fill(` "${before}" `);
+  const response = page.waitForResponse(r => r.url().endsWith("/api/settings") && r.request().method() === "POST");
+  await page.getByText("Installation", {exact: true}).click();
+  expect((await response).ok()).toBe(true);
+  await expect(field).toHaveValue(before);
+  await page.reload();
+  await openSettings(page);
+  await expect(field).toHaveValue(before);
+});
+
+test("the AC folder picker can retry a blocked save without sending the half-typed path", async ({page}) => {
+  const before = (await saved(page)).ac_path;
+  const choice = before + "/.";
+  const requests: string[] = [];
+  await page.route("**/api/browse", route => route.fulfill({json: {path: choice}}));
+  await page.route("**/api/settings", async route => {
+    if (route.request().method() === "POST") {
+      requests.push(route.request().postDataJSON().ac_path);
+      if (requests.length === 1) return route.fulfill({status: 500, json: {error: "Cannot write settings.json"}});
+    }
+    return route.continue();
+  });
+  await page.goto("/");
+  await openSettings(page);
+  const field = page.getByLabel("Assetto Corsa folder");
+  await field.fill("unfinished");
+  await page.getByRole("button", {name: /Browse/}).click();
+  await expect(page.locator("#ac-status")).toContainText("Cannot write settings.json");
+  await expect(field).toHaveValue(choice);
+  expect(requests).toEqual([choice]);
+  await page.getByRole("button", {name: "Try again", exact: true}).click();
+  await expect(page.locator("#ac-status")).toContainText("Assetto Corsa found");
+  await expect(field).toHaveValue(before);
+  expect(requests).toEqual([choice, choice]);
+});
+
+test("the AC folder never gives a draft to CSP and a delayed reply cannot replace newer typing", async ({page}) => {
+  await page.goto("/");
+  await openSettings(page);
+  const field = page.getByLabel("Assetto Corsa folder");
+  const original = await field.inputValue();
+  const pending = Promise.withResolvers<void>();
+  const received = Promise.withResolvers<void>();
+  const answered = page.waitForResponse(r => r.url().endsWith("/api/settings") && r.request().method() === "POST");
+  let probes = 0;
+  await page.route("**/api/csp", route => { probes++; return route.continue(); });
+  await page.route("**/api/settings", async route => {
+    received.resolve();
+    await pending.promise;
+    await route.continue();
+  });
+  try {
+    await field.fill(original + "/.");
+    await field.press("Enter");
+    await received.promise;
+    await field.fill("another choice");
+  } finally {
+    pending.resolve();
+  }
+  await (await answered).finished();
+  await expect(page.locator("#ac-status")).toContainText("Press Enter");
+  await expect(field).toHaveValue("another choice");
+  expect(probes).toBe(0);
 });
 
 test("updates: up to date, then a newer one shows in the head and links its notes", async ({page, backend}) => {

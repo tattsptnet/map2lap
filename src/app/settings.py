@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 
 from app import system
 from app.paths import ROOT
@@ -24,23 +25,48 @@ DEFAULTS = {"ac_path": None, "clean": False, "cores": 75, "cache_gb": 20,     # 
             "feedback_key": None, "feedback_seen": {}}
 
 
+def _read():
+    """Read settings under LOCK. Only a missing file is safe to initialise on save."""
+    try:
+        with open(FILE, encoding="utf-8-sig") as f:
+            values = json.load(f)
+    except FileNotFoundError:
+        return dict(DEFAULTS)
+    if not isinstance(values, dict):
+        raise ValueError("Invalid settings.json")
+    return {**DEFAULTS, **values}
+
+
 def load():
     try:
-        with LOCK, open(FILE, encoding="utf-8") as f:
-            return {**DEFAULTS, **json.load(f)}
+        with LOCK:
+            return _read()
     except (OSError, ValueError):
         return dict(DEFAULTS)
+
+
+def _replace(temporary):
+    """Replace settings.json atomically, allowing a brief Windows file lock to clear."""
+    # Scanners and readers can briefly deny a rename. Bound the wait under LOCK to 300 ms.
+    for delay in (0.1, 0.2, None):
+        try:
+            os.replace(temporary, FILE)
+            return
+        except OSError as e:
+            if delay is None or getattr(e, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
 
 
 def save(values):
     # A preferences change and a ticket acknowledgement can arrive on different HTTP threads.
     with LOCK:
-        s = {**load(), **{k: v for k, v in values.items() if k in DEFAULTS}}
+        s = {**_read(), **{k: v for k, v in values.items() if k in DEFAULTS}}
         tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(FILE) or ".", delete=False)
         try:
             with tmp:
                 json.dump(s, tmp, ensure_ascii=False, indent=1)
-            os.replace(tmp.name, FILE)
+            _replace(tmp.name)
         finally:
             if os.path.exists(tmp.name):
                 os.unlink(tmp.name)
@@ -52,6 +78,33 @@ def is_ac(path):
     return bool(path) and os.path.isdir(os.path.join(path, "content", "tracks"))
 
 
+def checked_ac_path(value):
+    """Check a pasted or picked AC folder without changing the saved path. Empty means Steam detection."""
+    if value is not None and not isinstance(value, str):
+        raise ValueError("Enter the path to your Assetto Corsa folder.")
+    path = (value or "").strip()
+    if not path:
+        return None
+    # Explorer's Copy as path includes a pair of quotes, even for paths without spaces.
+    if len(path) >= 2 and (path[0], path[-1]) in (('"', '"'), ('“', '”'), ('„', '“')):
+        path = path[1:-1]
+    if not path or "\x00" in path:
+        raise ValueError("Enter the path to your Assetto Corsa folder.")
+    path = os.path.normpath(path)
+    try:
+        # isdir hides permission errors. Opening the directory also checks that tracks can be listed.
+        with os.scandir(os.path.join(path, "content", "tracks")):
+            return path
+    except (FileNotFoundError, NotADirectoryError):
+        if not os.path.isdir(path):
+            raise ValueError("Folder not found. Check the drive and path.") from None
+        raise ValueError("This folder is missing content/tracks. Choose the Assetto Corsa installation folder.") from None
+    except PermissionError:
+        raise ValueError("Cannot read content/tracks. Check the folder permissions.") from None
+    except OSError:
+        raise ValueError("Cannot open content/tracks. Check the drive and path.") from None
+
+
 def find_ac():
     """AC in the Steam libraries (system.steam_libraries); else None."""
     for lib in system.steam_libraries():
@@ -61,7 +114,7 @@ def find_ac():
     return None
 
 
-def ac_path():
+def ac_path(values=None):
     """The AC folder: the one set, else the one found, else Steam's default location."""
-    return (load()["ac_path"] or find_ac()
+    return ((values if values is not None else load())["ac_path"] or find_ac()
             or os.path.join(system.STEAM_DEFAULT, "steamapps", "common", "assettocorsa"))

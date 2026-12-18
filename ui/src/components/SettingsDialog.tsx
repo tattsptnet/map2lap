@@ -20,6 +20,13 @@ function Group({title, children}: {title: string; children: ReactNode}) {
 function Installation({settings: s, release, patch}: {settings: ReturnType<typeof useSettings>; release: ReturnType<typeof useRelease>;
   patch: ReturnType<typeof useCspStatus>}) {
   const {note} = release;
+  const browse = useRef<HTMLButtonElement>(null);
+  const {folder, settings} = s;
+  const path = folder?.path ?? settings?.ac_path ?? "";
+  const error = folder?.error;
+  const status = error || (s.browsing ? "Choosing a folder…" : folder?.saving ? "Checking folder…"
+    : folder ? "Press Enter to save or leave the field to apply." : !settings ? "Reading settings…"
+    : settings.ac_ok ? "✓ Assetto Corsa found – tracks are installed here" : "✗ No Assetto Corsa folder there");
   return (
     <Group title="Installation">
       <div className={`${styles.pathRow} ${styles.verRow}`}>
@@ -31,16 +38,32 @@ function Installation({settings: s, release, patch}: {settings: ReturnType<typeo
       <p id="upd-status" className={`small ${styles.releaseNote} ${note.tone === "ok" ? styles.good : note.tone === "bad" ? styles.fault : ""}`}>
         {note.text}{note.link && <a href={note.link.url} target="_blank" rel="noopener">{note.link.text}</a>}
       </p>
-      <div className="label-row"><span>Assetto Corsa folder</span></div>
+      <div className="label-row"><label htmlFor="ac">Assetto Corsa folder</label></div>
       <div className={styles.pathRow}>
-        <input key={s.revision} id="ac" type="text" spellCheck={false} aria-label="Assetto Corsa folder"
-               defaultValue={s.settings?.ac_path}
-               onBlur={e => { if (e.target.value !== s.settings?.ac_path) void s.save({ac_path: e.target.value}); }}
-               onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} />
-        <button onClick={() => void s.browse()}>Browse …</button>
+        <input id="ac" type="text" spellCheck={false} aria-describedby="ac-status" aria-invalid={!!error}
+               readOnly={s.browsing} value={path} onChange={e => s.setFolder({path: e.target.value})}
+               onBlur={e => {
+                 if (folder && !folder.saving && !error && e.relatedTarget !== browse.current) void s.choose(path);
+               }}
+               onKeyDown={e => {
+                 if (e.key === "Enter" && !e.nativeEvent.isComposing && !folder?.saving && !s.browsing) {
+                   e.preventDefault();
+                   void s.choose(path);
+                 }
+               }} />
+        <button ref={browse} disabled={s.browsing || folder?.saving} onClick={() => void s.browse()}>Browse …</button>
       </div>
-      <p id="ac-status" data-testid="settings-ac-status" className={`small ${s.ac?.ok ? styles.good : styles.fault}`}>{s.ac?.text}</p>
-      {s.settings?.ac_ok && <CspSettings key={s.settings.ac_path} path={s.settings.ac_path} patch={patch} />}
+      <p id="ac-status" data-testid="settings-ac-status" role="status"
+         className={`small ${styles.folderStatus} ${error ? styles.fault : folder || !settings ? "muted" : settings.ac_ok ? styles.good : styles.fault}`}>
+        {status}
+        {error && settings?.ac_ok && <span className="muted">Tracks still go to {settings.ac_path}</span>}
+      </p>
+      {error && <div className={styles.folderActions}>
+        <button type="button" disabled={s.browsing} onClick={() => void s.choose(path)}>Try again</button>
+        <button type="button" disabled={s.browsing} onClick={() => s.setFolder(null)}>Revert</button>
+      </div>}
+      {s.notice && <p role="alert" className={`small ${styles.folderStatus} ${styles.fault}`}>{s.notice}</p>}
+      {!folder && settings?.ac_ok && <CspSettings key={settings.ac_path} path={settings.ac_path} patch={patch} />}
     </Group>
   );
 }

@@ -16,9 +16,14 @@
             color: var(--muted); }
 .group input[type=text], .group select, .group .pathRow button { background: var(--panel); }
 .pathRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
-.pathRow button { padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised);
+.pathRow button, .folderActions button { padding: 0 12px; border-radius: 9px; border: 1px solid var(--line); background: var(--raised);
                   cursor: pointer; }
-.pathRow button:disabled { opacity: .45; cursor: default; }
+.pathRow button:disabled, .folderActions button:disabled { opacity: .45; cursor: default; }
+.folderStatus { overflow-wrap: anywhere; min-height: 1.4em; }
+.folderStatus span { display: block; font-weight: 400; }
+.folderActions { display: flex; gap: 6px; }
+.folderActions button { background: var(--panel); min-height: 32px; }
+.folderActions button:hover { border-color: var(--accent); }
 .good { color: var(--ok); }
 .fault { color: var(--error); font-weight: 600; }
 .verRow { min-height: 38px; }
