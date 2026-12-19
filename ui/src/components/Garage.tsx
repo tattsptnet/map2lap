@@ -37,6 +37,9 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   const {car, report: zones, caps, sizes, coats, pick: pickZone, focus, keepView, treading, sidewalls, previewIds} = shop;
   const rims = shop.preview?.rims ?? shop.rims;
   const treads = shop.preview?.treads ?? shop.treads;
+  const brakeSource = shop.brakePreview ?? shop.brakes?.source ?? "";
+  const brakesOpen = painting && shop.braking && !compare;
+  const hideRims = brakesOpen && shop.hideRims;
   useEffect(() => {
     const current = garageView(canvas.current!, geometry, report, profile, pick, zones);
     scene.current = current;
@@ -51,8 +54,9 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
     scene.current?.inspect(inspecting ? inspection : null, diagram?.current ?? null, !!diagram);
   }, [geometry, inspecting, inspection, diagram]);
   useEffect(() => {
-    scene.current?.respray(compare ? {} : coats, painting && !compare ? pickZone : null, previewIds, compare);
-  }, [geometry, coats, compare, painting, pickZone, previewIds]);
+    scene.current?.respray(compare ? {} : coats, painting && !compare && !brakesOpen ? pickZone : null, previewIds, compare, hideRims, shop.brakes);
+  }, [geometry, coats, compare, painting, pickZone, previewIds, brakesOpen, hideRims, shop.brakes]);
+  useEffect(() => { scene.current?.fitBrakes(brakeSource); }, [geometry, brakeSource]);
   const spinning = painting && !compare && shop.wheelZone && !shop.sizing && shop.wheel !== "other" ? shop.wheel : null;
   useEffect(() => { scene.current?.playback(spinning, shop.playing); }, [geometry, spinning, shop.playing]);
   const inserts = new URLSearchParams(rims).toString();
@@ -211,7 +215,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   const kitChanged = sections.some(([key]) => kit[key] !== "stock");
   const changed = shop.changed || kitChanged;
   const shownParts = changed && !compare ? {...parts, modelLabel:"Custom build"} : parts;
-  const affectsPhysics = kitChanged || shop.compound != null || !!shop.layers?.sizes;
+  const affectsPhysics = kitChanged || !!shop.brakes?.source || shop.compound != null || !!shop.layers?.sizes;
   const physicsUnavailable = !!info?.tuning && (numbers.pending || !numbers.figures);
   const paintable = info?.paintable !== false && !!shop.groups.size;
   const switchMode = (next: Mode) => { shop.setPlaying(false); setCompare(false); setMode(next); };
@@ -286,7 +290,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
             onClick={() => onDrive(track, car.id, info.skin)}>Test drive</button>
         </>}
     </div>}
-    {choosingExport && <ExportCar car={car} kit={kit} sizes={shop.sizes} compound={shop.compound != null}
+    {choosingExport && <ExportCar car={car} kit={kit} sizes={shop.sizes} compound={shop.compound != null} brakes={!!shop.brakes?.source}
       busy={busy || saving || !!pending || !!message} physicsUnavailable={physicsUnavailable}
       cancel={() => setChoosingExport(false)} confirm={exportCar}/>}
     {view && createPortal(<div className={styles.stage}>
@@ -369,8 +373,8 @@ function useCarDialog() {
   return ref;
 }
 
-function ExportCar({car, kit, sizes, compound, busy, physicsUnavailable, cancel, confirm}: {
-  car: Car; kit: Kit; sizes: Sizes; compound: boolean; busy: boolean; physicsUnavailable: boolean;
+function ExportCar({car, kit, sizes, compound, brakes, busy, physicsUnavailable, cancel, confirm}: {
+  car: Car; kit: Kit; sizes: Sizes; compound: boolean; brakes:boolean; busy: boolean; physicsUnavailable: boolean;
   cancel: () => void; confirm: (mode: ExportMode) => void;
 }) {
   const ref = useCarDialog();
@@ -380,6 +384,7 @@ function ExportCar({car, kit, sizes, compound, busy, physicsUnavailable, cancel,
     edits.some(s => s.width || s.rim || s.diameter) && "wheel dimensions",
     edits.some(s => s.offset) && "track width",
     compound && "tyre compound",
+    brakes && "brake torque, balance and available heat curves",
     (kit.front !== "stock" || kit.rear !== "stock") && "aerodynamics and mass",
     kit.final !== "stock" && "final drive",
   ].filter(Boolean);

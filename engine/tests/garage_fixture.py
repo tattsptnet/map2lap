@@ -90,3 +90,33 @@ def rim_car(root, donor=False, cap=False):
     pattern.save(tyre, "DDS")
     for suffix in (("",) if donor else ("", "_LOD_B")):
         kn5.write(root / (root.name+suffix+".kn5"), [("rim.dds", data.getvalue()), ("rubber.dds", tyre.getvalue())], materials, group("car", wheels))
+
+
+def brake_car(root, donor=False):
+    """Build separate, non-rotating calipers and rotating discs on both axles."""
+    rim_car(root, donor)
+    (root/"data").mkdir(exist_ok=True)
+    (root/"data/brakes.ini").write_text(
+        "[HEADER]\nVERSION=1\n[DATA]\nMAX_TORQUE="+("3100" if donor else "2400")+
+        "\nFRONT_SHARE="+("0.71" if donor else "0.65")+"\nHANDBRAKE_TORQUE="+("100" if donor else "800")+
+        "\n[DISCS_GRAPHICS]\nDISC_LF=disc\nFRONT_MAX_GLOW=10\n"+
+        ("".join(f"[TEMPS_{axle}]\nCOOL_TRANSFER=0.01\nTORQUE_K=0.9\nPERF_CURVE=(|0=0.6|500=1|)\nCOOL_SPEED_FACTOR=0.02\n"
+                 for axle in ("FRONT", "REAR")) if donor else ""))
+    for path in ([root/(root.name+".kn5")] if donor else root.glob("*.kn5")):
+        model = kn5.read(path)
+        root_node = model["root"]
+        model["materials"][2].shader = "ksBrakeDisc"
+        model["materials"].append(kn5.Material("Brake_Caliper", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, "rim.dds")]))
+        for wheel in list(root_node.children):
+            disc = wheel.children[1]
+            if donor:
+                disc.vertices = disc.vertices.copy()
+                disc.vertices["pos"][:, 1:] *= 1.5
+            v = np.zeros(3, kn5.VERTEX)
+            v["pos"] = [(-.02, .08, .02), (.02, .13, 0), (0, .08, -.04)]
+            if donor:
+                v["pos"][:, 1:] *= 1.5
+            v["normal"][:, 0] = 1
+            caliper = kn5.Node(2, "caliper", 1, visible=1, vertices=v, indices=[0,1,2], material=3, bs_center=(0,0,0))
+            root_node.children.append(kn5.Node(1, "SUSP_"+wheel.name[-2:], 1, matrix=wheel.matrix, children=[caliper]))
+        kn5.write(path, [(k,v) for k,_,v in model["textures"]], model["materials"], root_node)

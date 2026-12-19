@@ -215,14 +215,16 @@ export class Spray {
     }
   }
 
-  apply(coats: Coats, paints: {detail: string | null; shader: string}[], original = false) {
+  apply(coats: Coats, paints: {detail: string | null; shader: string}[], original = false,
+        rims?: ReadonlyMap<Surface, Wheel["corner"]>, hideRims = false) {
     this.painted.clear();
     const used = new Set<string>();
-    for (const mesh of this.hidden) mesh.visible = original;
-    for (const {mesh} of this.inserts.values()) mesh.visible = !original;
+    if (rims) for (const mesh of rims.keys()) mesh.visible = !hideRims;
+    for (const mesh of this.hidden) mesh.visible = original && !hideRims;
+    for (const {mesh} of this.inserts.values()) mesh.visible = !original && !hideRims;
     for (const batch of this.batches) {
       const {source, zones, copy, material, insert} = batch;
-      if (original ? !!insert : this.hidden.has(source)) {
+      if ((hideRims && (insert || rims?.has(source))) || (original ? !!insert : this.hidden.has(source))) {
         copy.visible = source.visible = false;
         continue;
       }

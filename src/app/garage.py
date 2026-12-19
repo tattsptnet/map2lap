@@ -1,4 +1,5 @@
 """Local showroom and separate painted or tuned cars. Only server-owned paths can be written."""
+import configparser
 import functools
 import hashlib
 import json
@@ -9,7 +10,7 @@ import tempfile
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import (garagecaps, garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts,
+from app import (garagebrakes, garagecaps, garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts,
                  garagephysics as physics, garagerims, garagesidewall, garagesize, garagetread, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
@@ -126,11 +127,11 @@ def appearance(ac, model, skin):
 def _original(folder, name):
     """Resolve an installed source car without following links to another data directory."""
     if not isinstance(name, str):
-        raise ValueError("Invalid tyre source")
+        raise ValueError("Invalid source car")
     root = _child(folder, name)
     if (not root.is_dir() or root.is_symlink() or root.is_junction() or (root/"map2lap_garage.json").exists()
             or any(p.is_symlink() or p.is_junction() for p in (root/"data.acd", root/"data"))):
-        raise ValueError("Select an original car for its tyres")
+        raise ValueError("Select an original source car")
     return root
 
 
@@ -154,6 +155,29 @@ def _tyres(ac):
             if not source.is_symlink() and (options := _tyre_names(root, _stamp(source))):
                 result[root.name] = options
         except (OSError, ValueError, KeyError):
+            continue
+    return result
+
+
+def _brake_source(root, name):
+    """Resolve the original car for a complete brake set."""
+    donor = _original(root.parent, name)
+    if donor == root:
+        raise ValueError("Choose another car for its brakes")
+    return donor
+
+
+def _brakes(ac):
+    """Read the local mount catalogue only when the brake editor opens."""
+    folder = Path(ac, "content/cars")
+    result = {}
+    for entry in folder.iterdir():
+        try:
+            root = _original(folder, entry.name)
+            main = _main(root)
+            if not main.is_symlink():
+                result[root.name] = garagebrakes.describe(main, read_data(root))
+        except (OSError, ValueError, KeyError, configparser.Error, AssertionError):
             continue
     return result
 
@@ -214,6 +238,8 @@ def serve(ac, url):
     path = urlsplit(url)
     model, action = map(unquote, path.path[len(PREFIX):].split("/", 1))
     params = {k: v[0] for k, v in parse_qs(path.query).items()}
+    if model == "brakes" and action == "sets":
+        return _brakes(ac), "application/json"
     if model == "tyres" and action == "compounds":
         return _tyres(ac), "application/json"
     if action == "tread":
@@ -229,6 +255,9 @@ def serve(ac, url):
     if action == "appearance":
         return appearance(ac, model, skin), "application/json"
     root = _child(Path(ac, "content/cars"), model)
+    if action == "brakes":
+        donor = _brake_source(root, params.get("source"))
+        return garagebrakes.preview(_main(root), _main(donor), functools.partial(_rim_finish, ac)), "application/octet-stream"
     if action == "rims":
         paths = _rim_paths(root, params)
         return garagerims.preview(_main(root), paths, functools.partial(_rim_finish, ac)), "application/octet-stream"
@@ -361,7 +390,9 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     rims = _rim_paths(root, info["rims"]) if info.get("rims") else {}
     sizes = info.get("sizes")
     treads = _tread_paths(root, info["treads"]) if info.get("treads") else {}
-    custom = layers or sidewalls or rims or caps or sizes or treads
+    brakes = info.get("brakes")
+    brake_source = _main(_brake_source(root, brakes["source"])) if brakes and "source" in brakes else None
+    custom = layers or sidewalls or rims or caps or sizes or treads or brakes
     if keys or custom:
         lods = physics.ini(data, "lods")
         models = [_main(root)]
@@ -375,7 +406,8 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             if source not in models:
                 models.append(source)
         if custom:
-            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps, sizes, treads)
+            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps, sizes, treads,
+                                   brakes, brake_source)
             if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps) if group for d in group.values()):
                 shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
@@ -442,6 +474,14 @@ def install(ac, request):
                 # Older copies moved the hub with the barrel. Keep those exports distinct.
                 if any(edit["offset"] or edit["width"] for edit in recipe["sizes"].values()):
                     recipe["fixedHub"] = True
+            if "brakes" in request["paint"]:
+                brakes = recipe["brakes"] = garagebrakes.validate(request["paint"]["brakes"])
+                if "source" in brakes:
+                    source = _brake_source(root, brakes["source"])
+                    recipe["brakeSource"] = _rim_revision(_main(source))
+                    if request.get("exportMode") == "physics":
+                        garagebrakes.apply_physics(data, read_data(source))
+                        recipe["brakePhysics"] = True
             if "sidewalls" in request["paint"]:
                 recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
             if "rims" in request["paint"]:
@@ -478,6 +518,8 @@ def install(ac, request):
             labels.append("Caps")
         if recipe.get("rims"):
             labels.append("Rims")
+        if recipe.get("brakes"):
+            labels.append("Brakes")
         if recipe.get("sidewalls"):
             labels.append("Sidewalls")
         car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)

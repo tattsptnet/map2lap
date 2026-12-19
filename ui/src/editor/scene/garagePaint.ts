@@ -14,6 +14,16 @@ export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink:
   text: string; letterHeight?: number; letterSpacing?: number; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
 export type Corner = Wheel["corner"];
+export type BrakePart = "calipers" | "discs";
+export type Brakes = {source?:string} & Partial<Record<BrakePart, Partial<Record<Corner,string>>>>;
+
+function validBrakes(brakes: Brakes) {
+  return typeof brakes === "object" && !!brakes && Object.keys(brakes).length > 0 &&
+    Object.entries(brakes).every(([key, value]) => key === "source" ? typeof value === "string" && !!value :
+      (key === "discs" || key === "calipers") && !!value && typeof value === "object" && Object.keys(value).length > 0 &&
+      Object.entries(value).every(([side, color]) => ["LF","RF","LR","RR"].includes(side) && /^#[a-f0-9]{6}$/i.test(color)));
+}
+
 export type CompoundChoice = number | {model: string; index: number};
 export type Treads = Partial<Record<Corner, string>>;
 export type Rims = Partial<Record<Corner, string>>;
@@ -116,6 +126,8 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
       if (!Number.isInteger(index) || index < 0 || (typeof compound !== "number" &&
           (typeof compound.model !== "string" || !compound.model || Object.keys(compound).length !== 2))) return null;
     }
+    const brakes: Brakes | undefined = data.brakes;
+    if (brakes !== undefined && !validBrakes(brakes)) return null;
     const sizes: Sizes = data.sizes ?? {};
     if (!validSizes(sizes)) return null;
     const sidewalls = data.sidewalls ?? {};
@@ -151,9 +163,9 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
     }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if (!skins.includes(base) || (compound === undefined &&
+    if (!skins.includes(base) || (!brakes && compound === undefined &&
       [sizes, coats, sidewalls, rims, caps, treads].every(group => !Object.keys(group).length))) return null;
-    return {coats, sizes, caps, treads, compound, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
+    return {coats, sizes, caps, treads, brakes, compound, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 

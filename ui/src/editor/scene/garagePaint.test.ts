@@ -112,3 +112,12 @@ test("foreign tyre choices keep the source car and an integer pair index", () =>
   expect(draft({model:"",index:1})).toBeNull();
   expect(draft({model:"donor",index:-1})).toBeNull();
 });
+
+test("brake-only drafts keep both the full set and separate corner colours", () => {
+  const restore = (brakes:object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[], brakes}),
+    "g", 2, "red", ["red"]);
+  const set = {source:"tourer",discs:{LF:"#343840"},calipers:{RR:"#CA1325"}};
+  expect(restore(set)?.brakes).toEqual(set);
+  for (const bad of [{calipers:{LF:"red"}},{discs:{xx:"#343840"}},{source:42},{torque:1000}])
+    expect(restore(bad)).toBeNull();
+});

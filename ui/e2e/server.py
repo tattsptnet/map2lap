@@ -959,6 +959,12 @@ class Handler(server.Handler):
             sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
             from garage_fixture import make_e30
             make_e30(AC)
+        elif self.path == "/__test/garage-brakes":
+            sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
+            from garage_fixture import make_e30, brake_car
+            root = make_e30(AC)
+            brake_car(root)
+            brake_car(root.parent/"car_b", True)
         elif self.path == "/__test/garage-rims":
             sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
             from garage_fixture import make_e30, rim_car

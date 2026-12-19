@@ -123,7 +123,7 @@ def geometry(path, *, showroom, hints=True, sizes=None):
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagepaint, garagerims, garagesidewall, garagesize, garagetread
+        from app import garageassemblies, garagebrakes, garagepaint, garagerims, garagesidewall, garagesize, garagetread
         rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
         paint = garagepaint.regions(groups, layout, model["materials"], rims)
@@ -158,13 +158,21 @@ def geometry(path, *, showroom, hints=True, sizes=None):
         part = dict(material=material, vertices=len(vertices), indices=indices.size)
         if showroom:
             part["pieces"] = pieces
+            if corner in wheels:
+                brake = garagebrakes.kind((corner, upright, material), group, model["materials"][material])
+                if brake:
+                    part["brake"] = brake
             if zones := paint.get((corner, upright, material)):
                 part["paint"] = zones
                 part["paintStart"] = starts[corner, upright, material]
-        if corner in wheels and (not upright or corner.endswith("F")):
+        if corner in wheels and (not upright or corner.endswith("F") or "brake" in part):
             part["upright" if upright else "wheel"] = wheels[corner]
-        draws = (garagerims.draws(part, vertices, indices, group, rims)
-                 if showroom and "wheel" in part else [(part, vertices, indices)])
+        if "brake" in part:
+            draws = garagebrakes.draws(part, vertices, indices, pivots[corner], hints)
+        elif showroom and "wheel" in part:
+            draws = garagerims.draws(part, vertices, indices, group, rims)
+        else:
+            draws = [(part, vertices, indices)]
         for desc, v, f in draws:
             if (showroom and "wheel" in desc and not desc.get("rim") and corner in sidewalls
                     and garagepaint.material_kind(model["materials"][material]) == "tyres"):

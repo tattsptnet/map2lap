@@ -9,12 +9,12 @@ import {studio, contactPatch} from "./garageStudio";
 import {garageElevation} from "./garageElevation";
 import {TyreTreads, treadGeometry} from "./garageTread";
 import {SidewallPrints} from "./garageSidewall";
-import {Spray} from "./garageSpray";
+import {lacquer, Spray} from "./garageSpray";
 import {CentreCaps} from "./garageCaps";
 import {WheelSizing, measureWheels, type Axle, type Dimensions, type Sizes} from "./garageSize";
 import {WheelSpin} from "./garageSpin";
 import {GarageHover} from "./garageHover";
-import {paintValues, type Coats, type Caps, type Rims, type Finish, type PaintRegion, type Sidewalls, type Treads} from "./garagePaint";
+import {paintValues, type BrakePart, type Brakes, type Coats, type Caps, type Rims, type Finish, type PaintRegion, type Sidewalls, type Treads} from "./garagePaint";
 import {assemblySpread, PartLayout, type Piece, type PieceInfo, type Inspection} from "./garageLayout";
 
 interface Paint {name: string; shader: string; map: string | null; detail: string | null; repeat: number;
@@ -354,6 +354,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   let selected = new Set<string>();
   const inflight = new Set<string>();
   type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  type BrakeSurface = {mesh:Surface; corner:Wheel["corner"]; role:BrakePart};
+  const stockBrakes = new Map<Surface,BrakeSurface>();
+  let fittedBrakes: BrakeSurface[] = [];
+  let brakeDesign: Brakes | undefined, hideRims = false;
   const stockRims = new Map<Surface, Wheel["corner"]>();
   const originals: {mesh: Surface; ranges: Piece[]; material: number; start: number}[] = [];
   const overlays: {source: Surface; mesh: Surface; offsets: number[]}[] = [];
@@ -372,8 +376,12 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     const replacements = showStock ? [] : fitted;
     const corners = new Set(replacements.map(r => r.corner));
     for (const {mesh, ranges, material, start} of originals) {
+      if (!showStock && fittedBrakes.length && stockBrakes.has(mesh)) continue;
       const corner = stockRims.get(mesh);
       if (!corner || !corners.has(corner)) layout.add(mesh, ranges, material, start);
+    }
+    if (!showStock) for (const {mesh, role, corner} of fittedBrakes) {
+      layout.add(mesh, [[mesh.geometry.index!.count,"brakes","name"]], -1, (role === "discs" ? "Disc" : "Caliper")+" · "+corner);
     }
     for (const {mesh, counts, corner} of replacements) layout.rim(mesh, counts, corner);
     for (const {source,mesh,offsets} of overlays) layout.overlay(source,mesh,offsets);
@@ -389,10 +397,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     });
     profile([...layout.profile], originals.reduce((total,row) => total+row.ranges.length, 0));
   }
-  let failure = "", rimStatus = "", capStatus = "", printError = "", treadError = "", painting = true;
+  let failure = "", brakeStatus = "", rimStatus = "", capStatus = "", printError = "", treadError = "", painting = true;
   function status() {
     if (signal.aborted) return;
-    report(failure || rimStatus || capStatus || printError || treadError || (!ready ? "Preparing showroom…" : painting ? "Applying livery…" :
+    report(failure || brakeStatus || rimStatus || capStatus || printError || treadError || (!ready ? "Preparing showroom…" : painting ? "Applying livery…" :
       [...selected].some(key => !parts.has(key)) ? "Fitting parts…" : ""));
   }
   async function fit(key: string) {
@@ -451,9 +459,11 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     measureWheels(model);
     const placeholder = new THREE.MeshStandardMaterial();
     let start = 0;
-    for (const {geometry, material, pieces, paint, paintStart, wheel, upright, rim, tread} of model) {
+    for (const {geometry, material, pieces, paint, paintStart, wheel, upright, rim, tread, brake} of model) {
       const mesh = new THREE.Mesh(geometry, placeholder);
       if (wheel) spin.mount(mesh,wheel);
+      const hub = wheel ?? upright;
+      if (brake && hub) stockBrakes.set(mesh,{mesh,role:brake,corner:hub.corner});
       if (wheel && rim) stockRims.set(mesh, wheel.corner);
       spray.add(mesh, material, start, paint, wheel ?? upright, paintStart);
       const rubber = !!paint?.some(([,zone]) => zone === "tyres");
@@ -491,6 +501,91 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     position(angle);
   }
   const loaded = load();
+  async function loadMaps(parts: {finish:Paint}[], maps:Map<string, THREE.Texture>, pending:AbortSignal) {
+    const urls = new Set(parts.flatMap(({finish}) => [finish.map, finish.detail]));
+    for (const name of urls) {
+      if (!name) continue;
+      const bytes = await fetchBytes(name, pending);
+      maps.set(name, await makeTexture(bytes, new URL(name, location.href).searchParams.get("file")!, 4));
+      pending.throwIfAborted();
+    }
+  }
+
+  let brakeRequest: AbortController | undefined;
+  let brakeTextures = new Map<string, THREE.Texture>();
+  const originalsByMesh = new Map<Surface, THREE.MeshStandardMaterial>();
+  function restoreBrakes() {
+    for (const [mesh, material] of originalsByMesh) {
+      mesh.material.dispose();
+      mesh.material = material;
+    }
+    originalsByMesh.clear();
+  }
+  function applyBrakes() {
+    restoreBrakes();
+    const fitted = !showStock && !!fittedBrakes.length;
+    for (const mesh of stockBrakes.keys()) mesh.visible = !fitted;
+    for (const {mesh} of fittedBrakes) mesh.visible = fitted;
+    if (showStock || !brakeDesign) return;
+    for (const {mesh, role, corner} of fitted ? fittedBrakes : stockBrakes.values()) {
+      const color = brakeDesign[role]?.[corner];
+      const base = mesh.material;
+      if (!color || base.alphaTest || base.transparent) continue;
+      originalsByMesh.set(mesh, base);
+      mesh.material = lacquer({color,finish:"gloss",gloss:80,metal:0,clear:35,flakes:0},base.map,false,false);
+    }
+  }
+  function clearBrakes() {
+    restoreBrakes();
+    for (const {mesh} of fittedBrakes) {
+      stock.remove(mesh);
+      mesh.material.dispose();
+      mesh.geometry.dispose();
+    }
+    fittedBrakes = [];
+    for (const texture of brakeTextures.values()) releaseTexture(texture);
+    brakeTextures.clear();
+  }
+  async function fitBrakes(source:string) {
+    if (!source && !brakeRequest) return;
+    brakeRequest?.abort();
+    brakeRequest = new AbortController();
+    const pending = AbortSignal.any([signal, brakeRequest.signal]);
+    const maps = new Map<string, THREE.Texture>();
+    brakeStatus = source ? "Fitting brakes…" : "";
+    status();
+    try {
+      await loaded;
+      pending.throwIfAborted();
+      type Hub = Pick<Wheel,"corner"|"pivot">;
+      const endpoint = new URL("brakes?"+new URLSearchParams({source}),new URL(url,location.href));
+      const rows = source ? batches<{finish:Paint; brake:BrakePart; wheel?:Hub; upright?:Hub}>(
+        await fetchBytes(endpoint.href,pending,{tries:1})) : [];
+      await loadMaps(rows,maps,pending);
+      pending.throwIfAborted();
+      clearBrakes();
+      brakeTextures = maps;
+      for (const {geometry,finish:spec,brake, wheel, upright} of rows) {
+        const mat = finish(spec,maps.get(spec.map ?? "") ?? null,maps.get(spec.detail ?? "") ?? null);
+        const mesh = new THREE.Mesh(geometry,mat);
+        mesh.castShadow = mesh.receiveShadow = !spec.blend;
+        if (wheel) spin.mount(mesh,wheel);
+        stock.add(mesh);
+        fittedBrakes.push({mesh,corner:(wheel ?? upright)!.corner,role:brake});
+      }
+      applyBrakes();
+      layoutDirty = true;
+      if (!source) brakeRequest = undefined;
+      brakeStatus = "";
+    } catch {
+      for (const texture of maps.values()) releaseTexture(texture);
+      if (pending.aborted) return;
+      brakeStatus = "Cannot fit this brake set. Choose another set or restore the original brakes.";
+    }
+    status();
+    render();
+  }
+
   let rimRequest: AbortController | undefined;
   let rimTextures = new Map<string, THREE.Texture>();
   async function fitRims(query: string) {
@@ -506,13 +601,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       pending.throwIfAborted();
       const parts = query ? batches<{finish: Paint; counts: number[]; start: number; revision: string; wheel: Pick<Wheel, "corner" | "pivot">}>(
         await fetchBytes(new URL("rims?"+query, new URL(url, location.href)).href, pending)) : [];
-      const urls = new Set(parts.flatMap(({finish}) => [finish.map, finish.detail]));
-      for (const name of urls) {
-        if (!name) continue;
-        const bytes = await fetchBytes(name, pending);
-        maps.set(name, await makeTexture(bytes, new URL(name, location.href).searchParams.get("file")!, 4));
-        pending.throwIfAborted();
-      }
+      await loadMaps(parts, maps, pending);
       const inserts = parts.map(({geometry, finish: spec, wheel, counts, start, revision}) => {
         const original = finish(spec, maps.get(spec.map ?? "") ?? null, maps.get(spec.detail ?? "") ?? null);
         const mesh = new THREE.Mesh(geometry, original);
@@ -556,6 +645,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       }
       const maps = new Map(await Promise.all([...used].map(async name => [name, await texture(name)] as const)));
       if (request !== revision || signal.aborted) return;
+      restoreBrakes();
       for (const [index, meshes] of surfaces) {
         const spec = info.materials[index];
         const mat = finish(spec, maps.get(spec.map ?? "") ?? null, maps.get(spec.detail ?? "") ?? null);
@@ -581,12 +671,17 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     }
   }
   function applyPaint() {
-    spray.apply(palette, finishes, showStock);
+    spray.apply(palette, finishes, showStock, stockRims, hideRims);
+    caps.group.visible = !hideRims;
+    applyBrakes();
     layout.paint(spray.painted);
     if (inspection && !layoutDirty) layout.apply(inspection);
   }
-  function respray(coats: Coats, selectZone: ((id?: number | Wheel["corner"]) => void) | null, preview: (id: number) => number[], original: boolean) {
-    if (showStock !== original && fitted.length) layoutDirty = true;
+  function respray(coats: Coats, selectZone: ((id?: number | Wheel["corner"]) => void) | null, preview: (id: number) => number[],
+                   original: boolean, hide: boolean, brakes?: Brakes) {
+    hideRims = hide;
+    brakeDesign = brakes;
+    if (showStock !== original && (fitted.length || fittedBrakes.length)) layoutDirty = true;
     showStock = original;
     clearHover();
     pickZone = selectZone;
@@ -619,7 +714,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   function tread(styles: Treads, coats: Coats) {
     void treads.apply(styles, coats, signal, renderOverlay, error => { treadError = error; status(); });
   }
-  return {select, paint, tread, playback, resizeWheels, fitRims, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
+  return {select, paint, tread, playback, resizeWheels, fitRims, fitBrakes, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
     abort.abort();
     clearHover();
     cancelAnimationFrame(frame);
@@ -632,6 +727,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     caps.dispose();
     prints.dispose();
     treads.dispose();
+    clearBrakes();
     spray.replaceRims(stock, stockRims, []);
     for (const image of rimTextures.values()) releaseTexture(image);
     spray.dispose();

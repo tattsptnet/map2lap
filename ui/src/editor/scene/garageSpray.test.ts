@@ -65,3 +65,16 @@ test("clearing hover during a rim swap releases only the overlay index, leaving 
   expect(released[0].index).not.toBeNull();
   expect(mesh.geometry.attributes.position).toBe(source);
 });
+
+test("the brake view hides both a painted wheel and its unpainted hardware, then restores them", () => {
+  const spray = new Spray();
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
+  const bolt = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());
+  const rims = new Map([[rim,"LF"],[bolt,"LF"]] as const);
+  spray.add(rim,0,0,[[0,"rims",[0,36]]]);
+  const coats = {0:{color:"#F00000", finish:"gloss" as const, gloss:80,metal:0,clear:30,flakes:0}};
+  spray.apply(coats,[],false,rims,true);
+  expect([rim.visible,bolt.visible,spray.group.children[0].visible]).toEqual([false,false,false]);
+  spray.apply(coats,[],false,rims,false);
+  expect([rim.visible,bolt.visible,spray.group.children[0].visible]).toEqual([false,true,true]);
+});

@@ -182,6 +182,15 @@ def _mesh(node, transform, material, name):
                    bs_center=centre, bs_radius=np.linalg.norm(pos-centre, axis=1).max(), children=[])
 
 
+def source_images(path, model, names):
+    """Read only the referenced donor textures and shared overrides."""
+    images = {name.casefold(): raw for name, _, raw in model["textures"] if name.casefold() in names}
+    for name, file in racecarassets._images(path.parent/"texture").items():
+        if name in names and not file.is_symlink():
+            images[name] = file.read_bytes()
+    return images
+
+
 def sources(paths):
     """Read each distinct local donor once, keeping only the rim meshes and referenced materials."""
     result = {}
@@ -191,11 +200,7 @@ def sources(paths):
         materials = model["materials"]
         names = {name.casefold() for m in mounts.values() for mesh, _ in m.meshes
                  for _, _, name in materials[mesh.material].maps}
-        images = {name.casefold(): raw for name, _, raw in model["textures"] if name.casefold() in names}
-        for name, file in racecarassets._images(path.parent/"texture").items():
-            if name in names and not file.is_symlink():
-                images[name] = file.read_bytes()
-        result[path] = (mounts, materials, images)
+        result[path] = (mounts, materials, source_images(path, model, names))
     return {corner: result[path] for corner, path in paths.items()}
 
 
@@ -267,10 +272,9 @@ def fit(model, donors, build, *, main):
     return changed
 
 
-def install(model, donors, coats, added, main, rim_paint):
-    """Keep donor textures isolated and split only the painted connected pieces."""
+def import_material(table, added, prefix):
+    """Copy donor maps under content-based names, keeping each paint finish distinct."""
     cache, textures = {}, {}
-    table = model["materials"]
 
     def material(source, images, coat):
         key = (id(source), tuple(sorted(coat.items())) if coat else None)
@@ -281,10 +285,12 @@ def install(model, donors, coats, added, main, rim_paint):
             raw = images.get(filename.casefold())
             if raw:
                 suffix = Path(filename).suffix
-                filename = "m2lr_"+hashlib.sha256(raw).hexdigest()[:20]+suffix
-                textures[filename] = raw
+                filename = prefix.lower()+"_"+hashlib.sha256(raw).hexdigest()[:20]+suffix
+                if filename not in textures:
+                    textures[filename] = raw
+                    added.append((filename, raw))
             maps.append((slot, pos, filename))
-        finish = replace(source, name=f"M2LR_{len(table)}_{source.name}", maps=maps)
+        finish = replace(source, name=f"{prefix}_{len(table)}_{source.name}", maps=maps)
         if coat:
             finish, extra = garagecoats.material(finish, len(table), coat, textures.get)
             added.extend(extra)
@@ -292,6 +298,12 @@ def install(model, donors, coats, added, main, rim_paint):
         table.append(finish)
         return cache[key]
 
+    return material
+
+
+def install(model, donors, coats, added, main, rim_paint):
+    """Keep donor textures isolated and split only the painted connected pieces."""
+    material = import_material(model["materials"], added, "M2LR")
     selections = {corner: {idx: i+1 for i, layer in enumerate(item["layers"]) for idx in layer["ids"]}
                   for corner, item in rim_paint.items()}
 
@@ -317,7 +329,6 @@ def install(model, donors, coats, added, main, rim_paint):
     changed = fit(model, donors, build, main=main)
     if main and any(selections.values()):
         raise ValueError("Unknown rim piece")
-    added.extend(textures.items())
     return changed
 
 

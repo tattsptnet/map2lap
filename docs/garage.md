@@ -228,6 +228,24 @@ Like personal uploads, selected badges are embedded in the draft. Cap colour and
 are independent. For original alpha-tested decals with a zero cutoff, the showroom discards
 transparent pixels so the rectangular backing stays invisible.
 
+### Brake sets
+
+[garagebrakes.py](../src/app/garagebrakes.py) looks for rotating discs and stationary calipers
+at each hub. It separates concentric hub geometry that shares the caliper material and rejects
+assemblies that extend too far inboard. Each detected solid surface can be coloured per wheel.
+The option to hide rims affects only the preview.
+
+A swap uses one original car for all four wheels. Both main models need separate discs and
+calipers at every corner. The donor set aligns with the receiving disc centre and caliper angle.
+The disc radius and caliper envelope limit its size. Check clearance with the current spokes
+and barrel in the showroom, especially after changing rims or offset. Distant models keep
+their stock geometry at corners without a measurable mounting position.
+
+Only an explicit physics export copies `MAX_TORQUE` and `FRONT_SHARE` from the donor's
+`brakes.ini`. Both temperature sections transfer together when both performance curves
+are inline. Otherwise the recipient keeps its temperature settings. Handbrake, ABS and disc
+glow bindings stay with the recipient. The visual fit does not rescale torque or estimate mass.
+
 ### Sidewall graphics
 
 [garagesidewall.py](../src/app/garagesidewall.py) measures the outer rubber at each rotating hub.
@@ -326,7 +344,7 @@ Power, drag and tyre slip affect achievable speed. The engine and gear set are u
 
 ## Local export
 
-Wheel sizing, compound selection and tuning offer a choice at export. Each dialog starts with
+Wheel sizing, compound selection, brake swaps and tuning offer a choice at export. Each dialog starts with
 **Visuals only**. The server validates the visual edits and writes the same KN5 meshes and textures
 with the original car's complete physics data and specification card values. Visual tyre dimensions
 and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`

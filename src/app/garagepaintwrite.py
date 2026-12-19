@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from app import garageassemblies, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread, racecarassets
+from app import garageassemblies, garagebrakes, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread, racecarassets
 from track import kn5
 
 
@@ -104,7 +104,7 @@ def _tree(node, splits, skin):
         yield from _tree(child, splits, skin)
 
 
-def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads):
+def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads, brakes, kit):
     """Write all colours at one detail level, preserving materials and pixels of every unselected face."""
     skin, groups, nodes, pivots = {}, {}, {}, {}
     model = kn5.read(source, bind_pose=True, skin_bytes=skin)
@@ -137,6 +137,8 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
                 continue
             if ids.any():
                 splits[id(node)] = garagepaint.split(node, ids, material)
+    if brakes:
+        garagebrakes.install(model, (groups, pivots, nodes), brakes, kit, splits, images, read, main)
     if treads:
         garagetread.apply(groups, nodes, pivots, materials, images, splits, treads, main, rims, labels, material)
     if sidewalls:
@@ -155,7 +157,8 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
     return reference, rim_coats
 
 
-def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None, sizes=None, treads=None):
+def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None, sizes=None, treads=None,
+          brakes=None, brake_source=None):
     """Install colours in the staged LODs, reading original textures in the same order as the showroom."""
     main = models[0]
     embedded, _ = racecarassets._header(main, racecarassets._stamp(main))
@@ -174,7 +177,8 @@ def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_pain
 
     reference = None
     donors = garagerims.sources(rims or {})
+    kit = garagebrakes.donor(brake_source) if brake_source else None
     rim_coats = {}
     for source in models:
         reference, rim_coats = _rewrite(source, stage / source.name, layers, read, reference,
-                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads)
+                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads, brakes, kit)
