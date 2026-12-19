@@ -66,16 +66,21 @@ def _diffuse(coat, raw, *, tyre=False):
     with Image.open(BytesIO(raw)) as image:
         # A rim atlas needs its shading, but should not tint the new colour with the old one.
         image.thumbnail((1024, 1024))
-        image = image.convert("RGBA")
-        grey = np.asarray(image.convert("L"), dtype=np.float32)
-        rgb = np.frombuffer(bytes.fromhex(coat["color"][1:]), dtype=np.uint8)
-        # Dark rubber already contains its base colour. Expand the tread contrast
-        # around mid-dark grey while retaining half the chosen colour in black grooves.
-        # Bright lettering can saturate. Match garageSpray.ts in the showroom.
-        shade = np.clip(.5 + 2*grey/255 if tyre else .12 + 1.12*grey/255, 0, 1)
-        pixels = np.array(image)
-        pixels[..., :3] = np.rint(shade[..., None]*rgb).astype(np.uint8)
-        return Image.fromarray(pixels)
+        return tint(coat, image, tyre=tyre)
+
+
+def tint(coat, image, *, tyre=False):
+    """Apply a paint colour to a source image, retaining relief shading and alpha. Pure."""
+    image = image.convert("RGBA")
+    grey = np.asarray(image.convert("L"), dtype=np.float32)
+    rgb = np.frombuffer(bytes.fromhex(coat["color"][1:]), dtype=np.uint8)
+    # Dark rubber already contains its base colour. Expand the tread contrast
+    # around mid-dark grey while retaining half the chosen colour in black grooves.
+    # Bright lettering can saturate. Match garageSpray.ts in the showroom.
+    shade = np.clip(.5 + 2*grey/255 if tyre else .12 + 1.12*grey/255, 0, 1)
+    pixels = np.array(image)
+    pixels[..., :3] = np.rint(shade[..., None]*rgb).astype(np.uint8)
+    return Image.fromarray(pixels)
 
 
 def _dds(image):

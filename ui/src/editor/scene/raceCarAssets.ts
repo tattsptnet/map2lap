@@ -2,12 +2,14 @@ import * as THREE from "three";
 import {fetchBytes, fetchJson} from "./requests";
 import {oneByOne} from "./taskQueue";
 import {makeTexture} from "./texture";
+import type {Band} from "./garageTread";
+import type {Dimensions} from "./garageSize";
 import type {PaintRange} from "./garagePaint";
 import type {Piece} from "./garageLayout";
 
 export interface Wheel {corner: "LF" | "RF" | "LR" | "RR"; pivot: [number, number, number]; radius: number;
-  sidewall?: {inner: number; radius: number; centre: number}}
-interface Batch {material: number; rim?: boolean; wheel?: Wheel; upright?: Wheel; pieces?: Piece[]; paint?: PaintRange[]; paintStart?: number}
+  size?: Dimensions; sidewall?: {inner: number; radius: number; centre: number}}
+interface Batch {tread?: Band; material: number; rim?: boolean; wheel?: Wheel; upright?: Wheel; pieces?: Piece[]; paint?: PaintRange[]; paintStart?: number}
 interface Appearance {geometry: string; materials: {map: string | null; blend: boolean; cutoff: number}[]}
 
 /** One interleaved geometry per KN5 material and moving assembly, in metres with the nose along negative Z. */

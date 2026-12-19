@@ -3,6 +3,8 @@ import {createPortal} from "react-dom";
 import {get, post} from "../api";
 import {garageView, type Appearance} from "../editor/scene/garage";
 import {useStored} from "../hooks/useStored";
+import type {CompoundChoice} from "../editor/scene/garagePaint";
+import type {Sizes} from "../editor/scene/garageSize";
 import {PaintEditor, PaintList, useGaragePaint} from "./GaragePaint";
 import {PartInspector, PartList, VehicleOverview, useGarageParts} from "./GarageParts";
 import {Seg} from "./Seg";
@@ -31,12 +33,15 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   const geometry = info.geometry;
   const scene = useRef<ReturnType<typeof garageView> | null>(null);
   const {report: profile, pick, inspection} = parts;
-  const {car, report: zones, rims, caps, coats, pick: pickZone, focus, keepView, sidewalls, previewIds} = shop;
+  const {car, report: zones, rims, caps, sizes, coats, pick: pickZone, focus, keepView, treading, sidewalls, treads, previewIds} = shop;
   useEffect(() => {
     const current = garageView(canvas.current!, geometry, report, profile, pick, zones);
     scene.current = current;
     return () => { current.dispose(); scene.current = null; };
   }, [geometry, report, profile, pick, zones]);
+  useEffect(() => {
+    scene.current?.resizeWheels(compare || inspecting ? {} : sizes);
+  }, [geometry, sizes, compare, inspecting]);
   useEffect(() => { scene.current?.paint(info); }, [info]);
   useEffect(() => { scene.current?.select(kit.front, kit.rear); }, [info, kit.front, kit.rear]);
   useEffect(() => {
@@ -50,8 +55,9 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   useEffect(() => {
     scene.current?.fitCaps(car, rims, compare || inspecting ? {} : caps);
   }, [geometry, car, rims, caps, compare, inspecting]);
+  useEffect(() => { scene.current?.tread(compare || inspecting ? {} : treads, coats); }, [geometry, compare, inspecting, treads, coats]);
   useEffect(() => { scene.current?.mark(compare ? {} : sidewalls); }, [geometry, compare, sidewalls]);
-  useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView); }, [geometry, painting, focus, keepView]);
+  useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView, treading); }, [geometry, painting, focus, keepView, treading]);
   return <>
     <canvas className={styles.canvas} ref={canvas} aria-label={name+" 3D preview"} data-testid="garage-view" />
     {message && <div role="status" className={styles.message}>{message}</div>}
@@ -145,21 +151,23 @@ function useAppearance(model: string, skin: string): {info?: Appearance; error?:
   return state?.url === url ? state : {info: state?.info, pending: true};
 }
 
-function useFigures(model: string, skin: string, kit: Kit): {baseline?: Figures; figures?: Figures; error?: string; pending?: boolean} {
+function useFigures(model: string, skin: string, kit: Kit, sizes: Sizes, compound?: CompoundChoice): {baseline?: Figures; figures?: Figures; error?: string; pending?: boolean} {
   const [data, set] = useState<{key: string; baseline?: Figures; figures?: Figures; error?: string}>();
-  const key = JSON.stringify({model, skin, ...kit});
+  const diameter = sizes.R?.diameter ?? 0;
+  const key = JSON.stringify({model, skin, ...kit, diameter, compound});
   useEffect(() => {
     if (model !== E30 || !skin) return;
     let alive = true;
-    const run = (parts: Kit) => post<Figures>("/api/garage/preview", {model, skin, ...parts});
+    const run = (parts: Kit, change = 0, tyre?: CompoundChoice) => post<Figures>("/api/garage/preview", {model, skin, ...parts,
+      paint: change || tyre != null ? {compound:tyre, sizes:change ? {R:{diameter:change, rim:0, width:0, offset:0}} : undefined} : undefined});
     const base = run(STOCK);
-    void Promise.all([base, sections.every(([k]) => kit[k] === "stock") ? base : run(kit)]).then(([stock, result]) => {
+    void Promise.all([base, compound == null && !diameter && sections.every(([k]) => kit[k] === "stock") ? base : run(kit, diameter, compound)]).then(([stock, result]) => {
       if (alive) set(stock.speeds && result.speeds
         ? {key, baseline: stock as Figures, figures: result as Figures}
         : {key, error: stock.error || result.error || "Physics unavailable"});
     });
     return () => { alive = false; };
-  }, [key, kit, model, skin]);
+  }, [key, kit, model, skin, diameter, compound]);
   return data?.key === key ? data : {baseline: data?.baseline, figures: data?.figures, pending: true};
 }
 
@@ -185,11 +193,11 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   const {info, error, pending} = useAppearance(car.id, skin);
   const parts = useGarageParts(car.id, info?.geometry ?? "", car.edited);
   const diagram = useRef<HTMLCanvasElement>(null);
-  const numbers = useFigures(car.id, info?.skin ?? "", kit);
   const shop = useGaragePaint(car.id, info, parts.inspection.edits, () => {
     setCompare(false);
     setFailure("");
   });
+  const numbers = useFigures(car.id, info?.skin ?? "", kit, shop.sizes, shop.compound);
   const changed = shop.changed || sections.some(([key]) => kit[key] !== "stock");
   const paintable = info?.paintable !== false && !!shop.groups.size;
   const switchMode = (next: string) => { setCompare(false); setMode(next); };
@@ -225,8 +233,9 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         <div className="field">
           <div className={styles.heading}>
             <label htmlFor="garage-skin">Paint &amp; livery</label>
-            {!painting && changed && <button className={styles.reset} disabled={saving}
-              onClick={() => { shop.reset(); update(STOCK); }}>Reset build</button>}
+            {changed && <button className={styles.reset} disabled={saving || pending}
+              title="Restore the selected livery, original wheels and stock tuning"
+              onClick={() => { shop.reset(); update(STOCK); }}>Reset car</button>}
           </div>
           <select id="garage-skin" disabled={saving || !info || pending} value={shop.changed ? "" : info?.skin ?? ""}
             onChange={e => { setSkin(shop.selectSkin(e.target.value)); update(kit); }}>

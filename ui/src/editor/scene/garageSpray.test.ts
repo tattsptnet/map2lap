@@ -48,3 +48,20 @@ test("the hover tint uses only the requested paint triangles and leaves the orig
   hover.dispose();
   spray.dispose();
 });
+
+test("clearing hover during a rim swap releases only the overlay index, leaving the live rubber buffer attached", () => {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  const hover = new GarageHover();
+  hover.add(mesh, mesh.geometry.index!.array);
+  const overlay = hover.group.children[0] as THREE.Mesh;
+  const source = mesh.geometry.attributes.position;
+  expect(overlay.geometry.attributes.position).toBe(source);
+  const released: THREE.BufferGeometry[] = [];
+  overlay.geometry.addEventListener("dispose", () => released.push(overlay.geometry));
+  hover.clear();
+  hover.reset();
+  expect(released).toHaveLength(1);
+  expect(released[0].attributes.position).toBeUndefined();
+  expect(released[0].index).not.toBeNull();
+  expect(mesh.geometry.attributes.position).toBe(source);
+});

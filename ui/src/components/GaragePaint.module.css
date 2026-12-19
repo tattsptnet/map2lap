@@ -57,5 +57,13 @@
 .surface { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--raised); border-radius: 9px;
            padding: 4px; gap: 4px; margin-bottom: 16px; position: sticky; top: 0; z-index: 1;
            box-shadow: 0 0 0 6px var(--panel), 0 -16px 0 6px var(--panel); }
-.surface button { padding: 7px; color: var(--muted); font-weight: 600; border-radius: 6px; }
+.surface button { padding: 7px 1px; font-size: 12px; color: var(--muted); font-weight: 600; border-radius: 6px; }
 .surface button[aria-pressed=true] { color: var(--accent-ink); background: var(--accent); }
+.subTabs { display: flex; gap: 16px; margin-top: 4px; border-bottom: 1px solid var(--line); }
+.subTabs button { padding: 5px 0 7px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
+.subTabs + label { margin-top: 6px; }
+.subTabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.tyreSource { display: grid; gap: 12px; margin: 14px 0; }
+.tyreSource label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.tyreSource select { min-width: 0; width: 100%; text-overflow: ellipsis; font-weight: 400; }
+.tyreSource span { margin-top: -7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }

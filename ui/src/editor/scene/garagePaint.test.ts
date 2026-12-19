@@ -84,3 +84,29 @@ test("only the old default cap colour follows the rim when reopening saved desig
   expect(paint?.caps.RF?.matchRim).toBeFalsy();
   expect(paint?.caps.RR?.matchRim).toBe(false);
 });
+
+test("size alone survives a reload, with axle pairs only", () => {
+  const size = {rim:1, width:10, diameter:0, offset:-5};
+  const restore = (sizes: object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[], sizes}),
+    "g", 2, "red", ["red"]);
+  expect(restore({F:size})?.sizes).toEqual({F:size});
+  expect(restore({RF:size})).toBeNull();
+  expect(restore({R:{...size,rim:1.5}})).toBeNull();
+});
+
+test("tread-only and compound-zero drafts survive reloading and reject unknown options", () => {
+  const draft = (extra: object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[], ...extra}), "g", 1, "red", ["red"]);
+  expect(draft({compound:0})?.compound).toBe(0);
+  expect(draft({treadSources:{LF:"car_b"}})?.treads).toEqual({LF:"car_b"});
+  expect(draft({compound:-1})).toBeNull();
+  expect(draft({treadSources:{ZZ:"car_b"}})).toBeNull();
+  expect(draft({treadSources:{LF:""}})).toBeNull();
+});
+
+test("foreign tyre choices keep the source car and an integer pair index", () => {
+  const draft = (compound: object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[], compound}),"g",1,"red",["red"]);
+  const source = {model:"donor",index:0};
+  expect(draft(source)?.compound).toEqual(source);
+  expect(draft({model:"",index:1})).toBeNull();
+  expect(draft({model:"donor",index:-1})).toBeNull();
+});

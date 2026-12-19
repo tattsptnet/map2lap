@@ -84,3 +84,17 @@ test("reassignment and visibility select just the intended triangles", () => {
   expect(indices()).toEqual([0,1,2,3,4,5,6,7,8]);
   layout.dispose();
 });
+
+test("rebuilding Parts slices keeps the live car's shared vertex buffers out of disposal", () => {
+  const {source, layout, initial} = sample();
+  layout.apply(initial);
+  const slice = layout.group.children[0] as THREE.Mesh;
+  const position = source.geometry.attributes.position;
+  expect(slice.geometry.attributes.position).toBe(position);
+  let released: string[] | undefined;
+  slice.geometry.addEventListener("dispose", () => { released = Object.keys(slice.geometry.attributes); });
+  layout.apply({...initial, hidden:new Set([0])});
+  expect(released).toEqual([]);
+  expect(source.geometry.attributes.position).toBe(position);
+  layout.dispose();
+});

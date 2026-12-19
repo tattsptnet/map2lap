@@ -15,7 +15,8 @@ def validate(paint, geometry):
     if not isinstance(paint, dict) or paint.get("geometry") != geometry:
         raise ValueError("Car geometry changed. Reload the Garage.")
     layers = paint.get("layers")
-    if not isinstance(layers, list) or (not layers and not paint.get("sidewalls") and not paint.get("rims") and not paint.get("caps")):
+    if not isinstance(layers, list) or not (layers or "compound" in paint or any(
+            paint.get(k) for k in ("sidewalls", "rims", "caps", "sizes", "treads"))):
         raise ValueError("Choose a paint surface")
     return validate_layers(layers)
 

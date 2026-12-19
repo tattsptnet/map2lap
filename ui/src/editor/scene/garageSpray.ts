@@ -28,7 +28,7 @@ function swatch(coat: Finish) {
   return map;
 }
 
-function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean, tyre: boolean) {
+export function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean, tyre: boolean) {
   const detail = swatch(coat);
   const repeat = 80-.68*coat.flakes;
   const source = !coat.cover && map;
@@ -98,7 +98,7 @@ export class Spray {
       const id = start+i;
       const box = regionBounds(source.geometry, runs);
       this.boxes[id] = box;
-      this.regions[id] = {piece: pieces+piece, zone, material, corner: wheel?.corner, area: wheel && rimArea(box, wheel),
+      this.regions[id] = {piece: pieces+piece, zone, material, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
         sidewall: zone === "tyres" && !!wheel?.sidewall};
       if (zone === "rims" && wheel) {
         const [,y,z] = wheel.pivot;

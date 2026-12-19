@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type {GarageHover} from "./garageHover";
+import {disposeIndexView, type GarageHover} from "./garageHover";
 
 /** These roles are shared with app/garageassemblies.py. A piece is one connected triangle island. */
 export const names = {
@@ -103,7 +103,7 @@ export class PartLayout {
 
   private clear() {
     this.group.clear();
-    for (const mesh of this.slices.keys()) mesh.geometry.dispose();
+    for (const mesh of this.slices.keys()) disposeIndexView(mesh.geometry);
     this.slices.clear();
   }
 

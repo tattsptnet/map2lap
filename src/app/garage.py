@@ -10,7 +10,7 @@ import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from app import (garagecaps, garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts,
-                 garagephysics as physics, garagerims, garagesidewall, racecarassets as assets)
+                 garagephysics as physics, garagerims, garagesidewall, garagesize, garagetread, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
 PREFIX = "/api/garage/"
@@ -115,8 +115,58 @@ def appearance(ac, model, skin):
     for source, folder in (("common", root / "texture"), ("skin", _child(root / "skins", skin))):
         textures.update({name: (source, _stamp(path)) for name, path in _images(folder).items()})
     paints = [_paint_finish(ac, root, skin, textures, m) for m in materials]
-    return dict(geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
+    try:
+        tyres = garagesize.compounds(read_data(root))
+    except (OSError, ValueError):
+        tyres = {}
+    return dict(**tyres, geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
                 paintable=not (root / "map2lap_garage.json").exists())
+
+
+def _original(folder, name):
+    """Resolve an installed source car without following links to another data directory."""
+    if not isinstance(name, str):
+        raise ValueError("Invalid tyre source")
+    root = _child(folder, name)
+    if (not root.is_dir() or root.is_symlink() or root.is_junction() or (root/"map2lap_garage.json").exists()
+            or any(p.is_symlink() or p.is_junction() for p in (root/"data.acd", root/"data"))):
+        raise ValueError("Select an original car for its tyres")
+    return root
+
+
+@functools.lru_cache(maxsize=512)
+def _tyre_names(root, revision):
+    """Tiny catalogue entry keyed by the local car physics revision."""
+    tyres = garagesize.compounds(read_data(root))
+    if tyres:
+        return dict(names=[row["name"] for row in tyres["compounds"]], default=tyres["compound"])
+
+
+def _tyres(ac):
+    """Collect all original compound choices, skipping incomplete installations."""
+    folder = Path(ac, "content/cars")
+    result = {}
+    for entry in folder.iterdir():
+        try:
+            root = _original(folder, entry.name)
+            source = root/"data.acd" if (root/"data.acd").is_file() else root/"data/tyres.ini"
+            if not source.is_symlink() and (options := _tyre_names(root, _stamp(source))):
+                result[root.name] = options
+        except (OSError, ValueError, KeyError):
+            continue
+    return result
+
+
+def _tread_paths(root, choices):
+    """One real source car per selected tyre."""
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("Choose a tread source")
+    paths = {}
+    for corner, name in choices.items():
+        if corner not in garagesidewall.CORNERS or name == root.name:
+            raise ValueError("Invalid tread source")
+        paths[corner] = _main(_original(root.parent, name))
+    return paths
 
 
 def _rim_paths(root, choices):
@@ -163,6 +213,11 @@ def serve(ac, url):
     path = urlsplit(url)
     model, action = map(unquote, path.path[len(PREFIX):].split("/", 1))
     params = {k: v[0] for k, v in parse_qs(path.query).items()}
+    if model == "tyres" and action == "compounds":
+        return _tyres(ac), "application/json"
+    if action == "tread":
+        main = _main(_original(Path(ac, "content/cars"), model))
+        return garagetread.preview(main, params.get("corner")), "image/png"
     if model == "decals" and action == "brands":
         return garagecaps.brands(ac), "application/json"
     if model == "decals":
@@ -180,7 +235,11 @@ def serve(ac, url):
         main = _main(root)
         if _stamp(main) != params["r"]:
             raise ValueError("Car changed")
-        return assets.geometry(main, showroom=True), "application/octet-stream"
+        try:
+            sizes = garagesize.dimensions(read_data(root))
+        except (OSError, ValueError):
+            sizes = {}
+        return assets.geometry(main, showroom=True, sizes=sizes), "application/octet-stream"
     if action != "image":
         raise ValueError("Unknown Garage asset")
     name = params["file"]
@@ -215,11 +274,24 @@ def _selection(ac, request):
     if skin not in _skins(root):
         raise ValueError("Select an installed skin")
     front, rear, final = (request.get(key) for key in ("front", "rear", "final"))
+    data = read_data(root)
+    paint = request.get("paint")
+    if isinstance(paint, dict) and "compound" in paint:
+        choice = paint["compound"]
+        if isinstance(choice, dict):
+            if set(choice) != {"model", "index"} or choice["model"] == root.name:
+                raise ValueError("Choose another car for the compound")
+            donor = _original(root.parent, choice["model"])
+            garagesize.import_compound(data, read_data(donor), choice["index"])
+        else:
+            garagesize.choose_compound(data, choice)
+    if isinstance(paint, dict) and "sizes" in paint:
+        garagesize.adjust(data, paint["sizes"])
     if model != E30:
         if (front, rear, final) != ("stock", "stock", "stock"):
             raise ValueError("This car supports paint only")
-        return root, skin, read_data(root), None
-    data, info = physics.tune(read_data(root), front, rear, final)
+        return root, skin, data, None
+    data, info = physics.tune(data, front, rear, final)
     return root, skin, data, info
 
 
@@ -277,7 +349,10 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     sidewalls = info.get("sidewalls")
     caps = info.get("caps")
     rims = _rim_paths(root, info["rims"]) if info.get("rims") else {}
-    if keys or layers or sidewalls or rims or caps:
+    sizes = info.get("sizes")
+    treads = _tread_paths(root, info["treads"]) if info.get("treads") else {}
+    custom = layers or sidewalls or rims or caps or sizes or treads
+    if keys or custom:
         lods = physics.ini(data, "lods")
         models = [_main(root)]
         for section in lods.sections():
@@ -289,14 +364,14 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             source = _child(root, name)
             if source not in models:
                 models.append(source)
-        if layers or sidewalls or rims or caps:
-            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps)
+        if custom:
+            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps, sizes, treads)
             if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps) if group for d in group.values()):
                 shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
             for source in models:
                 target = _child(stage, source.name)
-                if layers or sidewalls or rims or caps:
+                if custom:
                     painted = target.with_suffix(".painted.kn5")
                     garageparts.append(target, painted, keys)
                     painted.replace(target)
@@ -340,6 +415,17 @@ def install(ac, request):
             layers = garagepaint.validate(request["paint"], geometry)
             if layers:
                 recipe["paint"] = layers
+            if "compound" in request["paint"]:
+                recipe["compound"] = request["paint"]["compound"]
+            if "treads" in request["paint"]:
+                paths = _tread_paths(root, request["paint"]["treads"])
+                recipe["treads"] = request["paint"]["treads"]
+                recipe["treadSources"] = {p.parent.name: _rim_revision(p) for p in set(paths.values())}
+            if "sizes" in request["paint"]:
+                recipe["sizes"] = request["paint"]["sizes"]
+                # Older copies moved the hub with the barrel. Keep those exports distinct.
+                if any(edit["offset"] or edit["width"] for edit in recipe["sizes"].values()):
+                    recipe["fixedHub"] = True
             if "sidewalls" in request["paint"]:
                 recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
             if "rims" in request["paint"]:
@@ -363,6 +449,13 @@ def install(ac, request):
         if "paint" in recipe:
             first = recipe["paint"][0]["coat"]
             labels.append(first["finish"].title()+" "+first["color"])
+        if "compound" in recipe:
+            tyres = garagesize.compounds(data)
+            labels.append(tyres["compounds"][tyres["compound"]]["name"])
+        if recipe.get("treads"):
+            labels.append("Tread")
+        if recipe.get("sizes"):
+            labels.append("Wheel size")
         if recipe.get("caps"):
             labels.append("Caps")
         if recipe.get("rims"):

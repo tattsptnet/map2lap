@@ -88,7 +88,8 @@ def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom
         if hub and (corner is None or hub[1] == "SUSP" or upright and hub[1] == "WHEEL"):
             kind, corner = hub.groups()
             upright = kind == "SUSP"
-            if kind == "WHEEL":
+            # Some LODs append an empty WHEEL_LF1 at the car origin after the real hub.
+            if kind == "WHEEL" and node.children:
                 pivots[corner] = parent[3, :3].copy()
     elif node.visible and node.renderable and len(node.indices):
         linear = parent[:3, :3]
@@ -113,7 +114,7 @@ def _geometry(path, revision):
     return geometry(path, showroom=False)
 
 
-def geometry(path, *, showroom, hints=True):
+def geometry(path, *, showroom, hints=True, sizes=None):
     """Read a local KN5 into preview batches. Keep the model origin for fitted Garage parts."""
     model = kn5.read(path, bind_pose=True)
     groups, pivots, nodes = {}, {}, {}
@@ -122,11 +123,12 @@ def geometry(path, *, showroom, hints=True):
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagepaint, garagerims, garagesidewall
+        from app import garageassemblies, garagepaint, garagerims, garagesidewall, garagesize, garagetread
         rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
         paint = garagepaint.regions(groups, layout, model["materials"], rims)
         sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
+        seats = garagesize.profiles(groups, pivots, model["materials"], rims, sidewalls) if sizes else {}
         starts, cursor = {}, 0
         for key, entries in paint.items():
             starts[key] = cursor
@@ -142,6 +144,8 @@ def geometry(path, *, showroom, hints=True):
             wheels[corner] = dict(corner=corner, pivot=(pivot - [0., ground, 0.]).tolist(), radius=float(radius))
             if showroom and corner in sidewalls:
                 wheels[corner]["sidewall"] = sidewalls[corner]
+                if corner in seats and corner[1] in sizes:
+                    wheels[corner]["size"] = seats[corner] | sizes[corner[1]]
     description, body = [], []
     for (corner, upright, material), group in groups.items():
         vertices = np.concatenate([v for v, _, _ in group]).astype("<f4")
@@ -162,6 +166,10 @@ def geometry(path, *, showroom, hints=True):
         draws = (garagerims.draws(part, vertices, indices, group, rims)
                  if showroom and "wheel" in part else [(part, vertices, indices)])
         for desc, v, f in draws:
+            if (showroom and "wheel" in desc and not desc.get("rim") and corner in sidewalls
+                    and garagepaint.material_kind(model["materials"][material]) == "tyres"):
+                if band := garagetread.band(v, f, pivots[corner], sidewalls[corner]["radius"]):
+                    desc["tread"] = band
             description.append(desc)
             body.extend([v.tobytes(), f.astype("<u4").tobytes()])
     return pack_batches(description, body)

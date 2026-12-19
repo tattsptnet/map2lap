@@ -1,3 +1,4 @@
+import {validSizes, type Sizes} from "./garageSize";
 import type {Wheel} from "./raceCarAssets";
 import type {Role} from "./garageLayout";
 
@@ -5,7 +6,7 @@ export type PaintZone = Role | "roof";
 export type PaintRange = [piece: number, zone: PaintZone, runs: number[]];
 export type RimArea = "main" | "hub" | "outer";
 export type FittedPiece = {index: number; revision: string; color?: string | null};
-export type PaintRegion = {fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
+export type PaintRegion = {tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
 export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twin:"Twin stripe", letters:"Letters", race:"Race"};
 export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
 export type CatalogueId = `game-${string}` | `flag-${string}`;
@@ -13,6 +14,8 @@ export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink:
   text: string; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
 export type Corner = Wheel["corner"];
+export type CompoundChoice = number | {model: string; index: number};
+export type Treads = Partial<Record<Corner, string>>;
 export type Rims = Partial<Record<Corner, string>>;
 export type Cap = Pick<Sidewall, "symbol" | "image" | "symbolInk"> & {color: string; diameter: number; matchRim?: boolean; coat?: Finish};
 export type Caps = Partial<Record<Corner, Cap>>;
@@ -101,6 +104,18 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
         coats[id] = coat;
       }
     }
+    // Old generated pattern IDs are not installed car IDs. Keep the rest of the draft.
+    const treads: Treads = data.treadSources ?? {};
+    if (typeof treads !== "object" || Array.isArray(treads) || Object.entries(treads).some(([corner, model]) =>
+      !["LF","RF","LR","RR"].includes(corner) || typeof model !== "string" || !model)) return null;
+    const compound: CompoundChoice | undefined = data.compound;
+    if (compound !== undefined) {
+      const index = typeof compound === "number" ? compound : compound.index;
+      if (!Number.isInteger(index) || index < 0 || (typeof compound !== "number" &&
+          (typeof compound.model !== "string" || !compound.model || Object.keys(compound).length !== 2))) return null;
+    }
+    const sizes: Sizes = data.sizes ?? {};
+    if (!validSizes(sizes)) return null;
     const sidewalls = data.sidewalls ?? {};
     if (typeof sidewalls !== "object" || Array.isArray(sidewalls)) return null;
     for (const corner of Object.keys(sidewalls)) {
@@ -134,8 +149,9 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
     }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if ((!Object.keys(coats).length && !Object.keys(sidewalls).length && !Object.keys(rims).length && !Object.keys(caps).length) || !skins.includes(base)) return null;
-    return {coats, caps, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
+    if (!skins.includes(base) || (compound === undefined &&
+      [sizes, coats, sidewalls, rims, caps, treads].every(group => !Object.keys(group).length))) return null;
+    return {coats, sizes, caps, treads, compound, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 

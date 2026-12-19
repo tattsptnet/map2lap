@@ -31,6 +31,8 @@ the same indices in the original position, so the side view locates an isolated 
 [garageHover.ts](../ui/src/editor/scene/garageHover.ts) tints the triangles a click would select in
 Paint or Parts. It shares the original vertex positions and keeps a separate index buffer per hovered
 mesh. The tint follows the exploded offset in Parts and stays out of the paint draft and export.
+Hover meshes and Parts slices detach shared vertex attributes before disposal. Freeing a shared
+buffer leaves the original tyre drawing an old size after a rim swap.
 
 [GarageParts.tsx](../ui/src/components/GarageParts.tsx)
 keeps manual assignments in this browser by car, geometry revision and partition version. Change the
@@ -54,9 +56,10 @@ The showroom manifest gives each batch its first region ID in `paintStart`. Tyre
 and rim IDs. Additional rim labels such as Cerchione follow the tyre IDs to keep existing drafts valid.
 
 The Wheels selector groups rim and tyre regions by the model's wheel or upright corner, independent
-of piece order and count. Switching between Rims, Rubber and Sidewall retains the selected corner
-and camera view. Availability is tracked per surface so a missing sidewall cannot redirect an edit to
-the rubber or to all wheels. Unassigned regions remain selectable under Other when there are also
+of piece order and count. Rims includes Caps and Rubber includes Tread and Sidewall. Switching between
+surfaces retains the selected corner. Tread frames the exposed shoulder from the nearer bumper.
+Availability is tracked per surface so a missing sidewall cannot redirect an edit to the rubber or
+to all wheels. Unassigned regions remain selectable under Other when there are also
 known wheels. Picking a stock rim piece in 3D selects that piece alone. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
 estimates its label from its extent and distance to the hub in side view.
 
@@ -66,9 +69,60 @@ region IDs. Wheel close-ups allow panning and orbiting below hub height. The low
 the target height and zoom distance to keep the camera above the showroom floor.
 
 The Garage uses the `ksTyres` shader to identify rubber. Picking a tread or sidewall selects all the rubber
-on that wheel. The default matte finish retains texture shading. Export colours both `txDiffuse` and
-`txBlur` where present and keeps the original normal and dirt bindings. Models without a dedicated
+on that wheel. Colour edits use a matte finish that retains texture shading. Saved paints supply only
+the colour for rubber. Export colours both `txDiffuse` and `txBlur` where present and keeps
+the original normal and dirt bindings. Models without a dedicated
 tyre material at a given detail level keep their original rubber there. Tyre physics are unchanged.
+
+Reset paint clears colours, sidewall artwork and custom caps while retaining rim models, axle sizes,
+treads, compound and tuning. Reset car also restores stock wheels and tuning on the current livery. Both leave
+saved colour presets, other cars and installed variants alone.
+
+### Tread and compound
+
+[garagetread.py](../src/app/garagetread.py) follows connected rolling faces around the shoulders
+to the texture seam. It unwraps one turn of the matching donor wheel from the locally installed
+model's UVs and original maps. The preview draws over the recipient's rolling faces. Export replaces
+them under the same animated parent with separate diffuse, normal and spin maps. The sidewall keeps
+its own UVs and artwork. A painted tyre tints the new tread with the same shading rule as the rest of
+the rubber. Distant models without a distinct rolling band keep their original texture.
+
+Changing the tread source selects that car's default compound. Each wheel can have its own visual
+source, while the last chosen compound applies to both axles. Compound names can be shared across
+cars with different grip, wear and temperature data. The selection identifies the source car and
+the pair index. Index zero selects the unsuffixed front and rear sections.
+
+[garagesize.py](../src/app/garagesize.py) appends a donor pair and its thermal sections in the exported
+copy's `tyres.ini`. It copies the referenced curves under new local names and preserves the recipient's
+width, radii and rotational inertia for each axle. The original options remain available.
+`COMPOUND_DEFAULT.INDEX` selects the requested pair. Donor handling is uncalibrated for the recipient's
+loads and suspension. The size readout and E30 gearing estimate use the selected nominal dimensions.
+
+### Wheel size
+
+[garagesize.py](../src/app/garagesize.py) reads nominal tyre dimensions from the default compound.
+AC's Kunos flange diameter includes an extra inch. The size label uses the nominal bead diameter
+and rounds the calculated aspect ratio to the nearest percent. Each axle stores its own changes from
+stock. Changing the rim diameter leaves the rolling diameter alone. Width scales the tyre and rim
+barrel about the tyre midplane. Positive offset moves them inboard. Both edits keep the rim centre,
+bolts and cap at the hub. The spokes blend into the displaced barrel outside the brake area.
+Hardware inside the barrel sets the protected radius, limited to 50–85% of the lip radius to
+cover the bolt circle and leave space for the transition. Large offsets can visibly bend short spokes.
+
+[garageSize.ts](../ui/src/editor/scene/garageSize.ts) and export use the same measured lip, shoulder
+and width in model space. Mesh measurements and nominal physics dimensions can differ, so both
+receive the same dimensional changes relative to their own originals. The transform runs after
+rim fitting and includes the caps and sidewall prints. Lower detail models without separable wheels
+retain their original geometry. A missing pair on the main model disables sizing for that axle.
+
+Static clearance uses the closer side of the axle. It samples nearby body and upright vertices
+against a tyre envelope and checks the radius of recognised brake discs. The estimate can miss
+a large triangle, a spoke or a caliper and can overstate contact at a rounded shoulder. It excludes
+steering and suspension movement. A warning leaves export available.
+
+Export applies changes to `WIDTH`, `RADIUS` and `RIM_RADIUS` across the selected axle's compounds
+in the copy's `tyres.ini`. The E30 gearing estimate follows the rear radius. Grip curves, inertia
+and suspension geometry stay original. The offset adjustment is visual only.
 
 ### Rim swaps
 

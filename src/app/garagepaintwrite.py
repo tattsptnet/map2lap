@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from app import garageassemblies, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, racecarassets
+from app import garageassemblies, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread, racecarassets
 from track import kn5
 
 
@@ -104,7 +104,7 @@ def _tree(node, splits, skin):
         yield from _tree(child, splits, skin)
 
 
-def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps):
+def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads):
     """Write all colours at one detail level, preserving materials and pixels of every unselected face."""
     skin, groups, nodes, pivots = {}, {}, {}, {}
     model = kn5.read(source, bind_pose=True, skin_bytes=skin)
@@ -112,7 +112,7 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
     racecarassets._parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots,
                          showroom=True, mesh_nodes=nodes)
     main = reference is None
-    rims = garagerims.rim_vertices(model, groups, nodes) if sidewalls or layers else set()
+    rims = garagerims.rim_vertices(model, groups, nodes) if sidewalls or layers or sizes or treads else set()
     if not layers:
         labels, reference = {}, {}
     elif main:
@@ -137,11 +137,15 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
                 continue
             if ids.any():
                 splits[id(node)] = garagepaint.split(node, ids, material)
+    if treads:
+        garagetread.apply(groups, nodes, pivots, materials, images, splits, treads, main, rims, labels, material)
     if sidewalls:
         garagesidewall.append(groups, nodes, pivots, materials, images, splits, sidewalls, main, rims)
     if positions:
         garagecaps.append(model, positions, caps, images)
-    if splits or fitted or positions:
+    if sizes:
+        garagesize.apply(model, groups, nodes, pivots, rims, splits, sizes, main)
+    if splits or fitted or positions or sizes:
         with source.open("rb") as f, target.open("wb") as out:
             kn5._copy_header(f, out, None, materials, images)
             out.writelines(_tree(model["root"], splits, skin))
@@ -151,7 +155,7 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
     return reference, rim_coats
 
 
-def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None):
+def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None, sizes=None, treads=None):
     """Install colours in the staged LODs, reading original textures in the same order as the showroom."""
     main = models[0]
     embedded, _ = racecarassets._header(main, racecarassets._stamp(main))
@@ -173,4 +177,4 @@ def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_pain
     rim_coats = {}
     for source in models:
         reference, rim_coats = _rewrite(source, stage / source.name, layers, read, reference,
-                                        sidewalls, donors, rim_coats, rim_paint or {}, caps)
+                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads)

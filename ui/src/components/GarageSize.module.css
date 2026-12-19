@@ -1,0 +1,16 @@
+.sizing { display: grid; gap: 16px; }
+.axle { display: grid; gap: 5px; }
+.axle + .axle { border-top: 1px solid var(--line); padding-top: 14px; }
+.header, .readout { display: flex; align-items: baseline; gap: 9px; }
+.header b { margin-right: auto; font-size: 15px; }
+.axle .header button { font-size: 12px; color: var(--accent); font-weight: 600; }
+.header button:hover { text-decoration: underline; }
+.readout { flex-wrap: wrap; gap: 2px 8px; justify-content: space-between; margin-bottom: 5px; }
+.readout strong { font-size: 17px; letter-spacing: -.025em; white-space: nowrap; }
+.fit, .help { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.fit[data-fit=overlap] { color: var(--error); }
+.fit[data-fit=tight] { color: var(--warn); }
+.fit[data-fit=clear] { color: var(--ok); }
+.control { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
+.control output { color: var(--accent); font-weight: 600; }
+.control input { grid-column: 1/-1; height: 13px; cursor: pointer; }

@@ -964,7 +964,15 @@ class Handler(server.Handler):
             from garage_fixture import make_e30, rim_car
             root = make_e30(AC)
             rim_car(root)
+            (root / "data/tyres.ini").write_text("[COMPOUND_DEFAULT]\nINDEX=1\n" + "".join(
+                f"[FRONT{suffix}]\nNAME={name}\nWIDTH=0.210\nRADIUS=0.28\nRIM_RADIUS=0.2032\n"
+                f"[REAR{suffix}]\nNAME={name}\nWIDTH=0.260\nRADIUS=0.30\nRIM_RADIUS=0.2286\n"
+                for suffix, name in (("", "Street"), ("_1", "Semislick"))))
             rim_car(root.parent / "car_b", True, cap=True)
+            data = root.parent / "car_b/data"
+            data.mkdir()
+            (data / "tyres.ini").write_text("[COMPOUND_DEFAULT]\nINDEX=0\n" + "".join(
+                f"[{axle}]\nNAME=Vintage\nWIDTH=0.28\nRADIUS=0.36\nRIM_RADIUS=0.28\n" for axle in ("FRONT","REAR")))
             Image.new("RGBA", (16, 16), "silver").save(root / "ui/badge.png")
             (root / "ui/ui_car.json").write_text(json.dumps({"name": "BMW M3 E30", "brand": "Test motors"}))
         elif self.path == "/__test/garage-edit":

@@ -38,6 +38,15 @@ def make_car(ac):
 
 
 class RaceAssetsTest(unittest.TestCase):
+    def test_empty_numbered_wheel_does_not_replace_the_rolling_pivot(self):
+        with tempfile.TemporaryDirectory() as ac:
+            root = kn5.read(make_car(ac) / "main.kn5")["root"]
+            root.children[0].name = "WHEEL_LF"
+            root.children.append(kn5.Node(1, "WHEEL_LF1", 1, matrix=np.eye(4).ravel(), children=[]))
+            pivots = {}
+            assets._parts(root, np.eye(4), {}, pivots, showroom=True)
+            np.testing.assert_array_equal(pivots["LF"], [0, 0, 2])
+
     def test_car_folder_ending_in_b_can_name_the_main_texture_donor(self):
         with tempfile.TemporaryDirectory() as ac:
             root = make_car(ac).rename(Path(ac, "content/cars/car_b"))

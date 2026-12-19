@@ -42,7 +42,7 @@ def rim_car(root, donor=False, cap=False):
     root.mkdir(exist_ok=True)
     (root / "skins/red").mkdir(parents=True, exist_ok=True)
     materials = [kn5.Material("Rim", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, "rim.dds")]),
-                 kn5.Material("Tyre", "ksTyres", 0, 0, 0, [], []),
+                 kn5.Material("Tyre", "ksTyres", 0, 0, 0, [], [("txDiffuse", 0, "rubber.dds")]),
                  kn5.Material("Disc", "ksPerPixel", 0, 0, 0, [], [])]
 
     def group(name, children, offset=(0, 0, 0)):
@@ -55,6 +55,8 @@ def rim_car(root, donor=False, cap=False):
         v = np.zeros(2*sides, kn5.VERTEX)
         v["pos"] = [(x, radius*np.cos(t), radius*np.sin(t)) for x in (-width/2, width/2) for t in a]
         v["normal"][:, 0] = 1
+        if index == 1:
+            v["uv"] = [(x, t / np.pi) for x in (0,1) for t in a]
         faces = []
         for i in range(sides):
             j = (i+1) % sides
@@ -81,5 +83,9 @@ def rim_car(root, donor=False, cap=False):
         wheels.append(group("WHEEL_"+c, children, (1 if c[0] == "L" else -1, .32, 1 if c[1] == "F" else -1)))
     data = BytesIO()
     Image.new("RGBA", (4, 4), "tomato" if donor else "silver").save(data, "DDS")
+    tyre = BytesIO()
+    pattern = Image.new("RGB", (32, 32), (95, 55, 45) if donor else (40, 40, 40))
+    pattern.paste((10, 8, 6), (8, 0, 12, 32))
+    pattern.save(tyre, "DDS")
     for suffix in (("",) if donor else ("", "_LOD_B")):
-        kn5.write(root / (root.name+suffix+".kn5"), [("rim.dds", data.getvalue())], materials, group("car", wheels))
+        kn5.write(root / (root.name+suffix+".kn5"), [("rim.dds", data.getvalue()), ("rubber.dds", tyre.getvalue())], materials, group("car", wheels))
