@@ -28,6 +28,10 @@ sharing the stock vertices and materials. The inspector measures each selection 
 original axes in millimetres. [garageElevation.ts](../ui/src/editor/scene/garageElevation.ts) uses
 the same indices in the original position, so the side view locates an isolated part on the car.
 
+[garageHover.ts](../ui/src/editor/scene/garageHover.ts) tints the triangles a click would select in
+Paint or Parts. It shares the original vertex positions and keeps a separate index buffer per hovered
+mesh. The tint follows the exploded offset in Parts and stays out of the paint draft and export.
+
 [GarageParts.tsx](../ui/src/components/GarageParts.tsx)
 keeps manual assignments in this browser by car, geometry revision and partition version. Change the
 partition version when piece ordering or boundaries change. Visibility and spacing are transient.
@@ -45,7 +49,59 @@ clearance and physics separately before turning a candidate into a replacement.
 [garagepaint.py](../src/app/garagepaint.py) identifies candidate paint materials from shader bindings,
 texture names and material labels. Regions refer to index ranges in the same piece order as Parts.
 Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are
-estimates and the available regions depend on the car. Whole body excludes the rims.
+estimates and the available regions depend on the car. Whole body excludes rims and tyres.
+The showroom manifest gives each batch its first region ID in `paintStart`. Tyre IDs follow all body
+and rim IDs regardless of mesh order, so existing Custom drafts and Parts assignments stay valid.
+
+The Wheels selector groups rim and tyre regions by the model's wheel or upright corner, independent
+of piece order and count. Switching between Rims, Rubber and Sidewall retains the selected corner
+and camera view. Availability is tracked per surface so a missing sidewall cannot redirect an edit to
+the rubber or to all wheels. Unassigned regions remain selectable under Other when there are also
+known wheels. Picking a rim piece in 3D selects that piece alone. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
+estimates its label from its extent and distance to the hub in side view.
+
+The camera frames the whole tyre from the hub pivot and rolling radius even for a single bolt. A group
+spanning several wheels frames the nearest matching wheel. Painting and restoring still use all selected
+region IDs. Wheel close-ups allow panning and orbiting below hub height. The lower orbit limit follows
+the target height and zoom distance to keep the camera above the showroom floor.
+
+The Garage uses the `ksTyres` shader to identify rubber. Picking a tread or sidewall selects all the rubber
+on that wheel. The default matte finish retains texture shading. Export colours both `txDiffuse` and
+`txBlur` where present and keeps the original normal and dirt bindings. Models without a dedicated
+tyre material at a given detail level keep their original rubber there. Tyre physics are unchanged.
+
+### Sidewall graphics
+
+[garagesidewall.py](../src/app/garagesidewall.py) measures the outer rubber at each rotating hub.
+The draft stores a design by corner independently of paint layers. It can contain just the markings.
+In the showroom [garageSidewall.ts](../ui/src/editor/scene/garageSidewall.ts) projects a cutout onto the
+outboard triangles. Export attaches matching `ksPerPixelAT` meshes under the original rotating parents.
+The sign of the horizontal texture coordinate changes between left and right for readable text on
+both sides. A lower detail model without separate tyres gets no markings.
+
+Preview and export use the same circular artwork. Text starts at twelve o'clock and repeats at equal
+angles. An emblem goes halfway between text runs or starts at twelve when used alone. The stripe width
+is a percentage of the measured sidewall height. On very low profile tyres, short text stays clearer.
+The design covers existing artwork only under the printed pixels. It has no separate speed-blur shader.
+
+The [offline decal catalogue](../assets/garage/decals.zip) contains a JSON index and WebP images
+rendered from [Game Icons](https://github.com/game-icons/icons) and
+[flag-icons](https://github.com/lipis/flag-icons). Stable IDs link drafts to the artwork. Game Icons
+use a one-bit silhouette for the cutout shader. Flags keep their colours. Exports using catalogue
+images include [the artists and licences](../assets/garage/decals.txt).
+
+[garageDecals.ts](../ui/src/editor/garageDecals.ts) stores personal originals in this browser's
+IndexedDB. It decodes SVG, PNG and WebP in an isolated image and sends only a PNG up to 320 pixels
+on its longest edge to the local renderer. Drafts embed the print so removing a library entry
+leaves applied graphics intact. Custom colour uses the image alpha as a stencil. For a solid
+rectangular background, the whole rectangle takes the colour.
+
+The design references are [Coker's classic sidewall styles](https://cokertire.com/tires/styles/bias-ply-tires.html),
+[BFGoodrich's white lettering](https://www.bfgoodrichtires.com/auto/tires/bfgoodrich-radial-t-a)
+and [Pirelli's racing stripes](https://press.pirelli.com/whats-new-with-pirellis-2019-formula-1-tyres).
+The Garage draws its own markings with the bundled Archivo Black font.
+
+### Draft and export
 
 [GaragePaint.tsx](../ui/src/components/GaragePaint.tsx) keeps one Custom draft per car and geometry
 revision in this browser. The draft includes its base skin. Choosing a stock skin hides the draft.
@@ -57,9 +113,10 @@ shares the original vertices and groups painted triangles by finish for the prev
 [garagepaintwrite.py](../src/app/garagepaintwrite.py) splits the selected rigid triangles under their
 original parents and projects colours to simpler models by nearest triangle centre of the same surface
 type. A merged panel on a distant car can have a different boundary. [garagecoats.py](../src/app/garagecoats.py)
-writes DDS textures and AC shader parameters. The livery mask keeps decals by default. An opaque racing
-livery can hide the paint until the driver chooses to cover it. Single-map materials use the original
-shading. The showroom and AC use different lighting and reflection models.
+writes DDS textures and AC shader parameters. New rim finishes cover the original texture by default
+so opaque bolt and trim artwork cannot hide their colour. Body paint keeps decals by default.
+An opaque racing livery can hide the paint until the driver chooses to cover it. Single-map materials
+retain the original shading when the texture is kept. The showroom and AC use different lighting and reflection models.
 
 ## What goes into a build
 

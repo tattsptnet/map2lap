@@ -59,7 +59,7 @@ def _swatch(coat):
     return Image.fromarray(pixels)
 
 
-def _diffuse(coat, raw):
+def _diffuse(coat, raw, *, tyre=False):
     """For single-map rims and solid panels keep the original shadow pattern and opacity. Pure."""
     if not raw:
         return _swatch(coat).convert("RGB").convert("RGBA")
@@ -69,7 +69,10 @@ def _diffuse(coat, raw):
         image = image.convert("RGBA")
         grey = np.asarray(image.convert("L"), dtype=np.float32)
         rgb = np.frombuffer(bytes.fromhex(coat["color"][1:]), dtype=np.uint8)
-        shade = np.clip(.12 + 1.12*grey/255, 0, 1)
+        # Dark rubber already contains its base colour. Expand the tread contrast
+        # around mid-dark grey while retaining half the chosen colour in black grooves.
+        # Bright lettering can saturate. Match garageSpray.ts in the showroom.
+        shade = np.clip(.5 + 2*grey/255 if tyre else .12 + 1.12*grey/255, 0, 1)
         pixels = np.array(image)
         pixels[..., :3] = np.rint(shade[..., None]*rgb).astype(np.uint8)
         return Image.fromarray(pixels)
@@ -99,8 +102,13 @@ def material(source, index, coat, read):
     slots = {k: fn for k, _, fn in source.maps}
     params = {k: v for k, v, *_ in source.props}
     detail = bool(params.get("useDetail") and "txDetail" in slots)
-    swatch = _swatch(coat) if detail else _diffuse(coat, read(slots["txDiffuse"])
-                                                  if "txDiffuse" in slots and not coat.get("cover") else None)
+    tyre = source.shader == "ksTyres"
+
+    def diffuse(slot):
+        raw = read(slots[slot]) if slot in slots and not coat.get("cover") else None
+        return _diffuse(coat, raw, tyre=tyre)
+
+    swatch = _swatch(coat) if detail else diffuse("txDiffuse")
     slot = "txDetail" if detail else "txDiffuse"
     filename = name + ".dds"
     maps = [(k, pos, filename if k == slot else fn) for k, pos, fn in source.maps]
@@ -109,6 +117,11 @@ def material(source, index, coat, read):
     values = _values(coat)
     props = [(k, values.get(k, v), *rest) for k, v, *rest in source.props]
     images = [(filename, _dds(swatch))]
+    if tyre and "txBlur" in slots:
+        # AC blends to this texture as the wheel spins. Keep both normal maps and dirt intact.
+        blur = name+"_blur.dds"
+        maps = [(k, pos, blur if k == "txBlur" else fn) for k, pos, fn in maps]
+        images.append((blur, _dds(diffuse("txBlur"))))
     if detail and coat.get("cover"):
         # A white diffuse with zero alpha exposes the entire paint layer.
         blank = name+"_base.dds"

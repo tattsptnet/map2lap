@@ -9,7 +9,7 @@ import tempfile
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import garagecoats, garagepaint, garagepaintwrite, garageparts, garagephysics as physics, racecarassets as assets
+from app import garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts, garagephysics as physics, garagesidewall, racecarassets as assets
 from app.racecarassets import _child, _header, _images, _stamp
 
 PREFIX = "/api/garage/"
@@ -111,10 +111,12 @@ def appearance(ac, model, skin):
 
 
 def serve(ac, url):
-    """Serve only installed, named car resources and the four local kit assets."""
+    """Serve installed car resources and the bundled kits and decals."""
     path = urlsplit(url)
     model, action = map(unquote, path.path[len(PREFIX):].split("/", 1))
     params = {k: v[0] for k, v in parse_qs(path.query).items()}
+    if model == "decals":
+        return garagedecals.serve(action)
     if model == "parts" and action in physics.PARTS:
         return (garageparts.ASSETS / (action + ".glb")).read_bytes(), "model/gltf-binary"
     skin = params.get("skin", "")
@@ -218,8 +220,9 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
         return set()
 
     shutil.copytree(root, stage, ignore=skip)
-    layers = info.get("paint")
-    if keys or layers:
+    layers = info.get("paint", [])
+    sidewalls = info.get("sidewalls")
+    if keys or layers or sidewalls:
         lods = physics.ini(data, "lods")
         models = [_main(root)]
         for section in lods.sections():
@@ -231,12 +234,14 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             source = _child(root, name)
             if source not in models:
                 models.append(source)
-        if layers:
-            garagepaintwrite.apply(root, stage, skin, models, layers)
+        if layers or sidewalls:
+            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls)
+            if sidewalls and any(garagedecals.contains(d["symbol"]) for d in sidewalls.values()):
+                shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
             for source in models:
                 target = _child(stage, source.name)
-                if layers:
+                if layers or sidewalls:
                     painted = target.with_suffix(".painted.kn5")
                     garageparts.append(target, painted, keys)
                     painted.replace(target)
@@ -277,7 +282,11 @@ def install(ac, request):
         recipe = dict(source=root.name, sourceHash=_contents(root, skin), skin=skin, parts=keys, final=request["final"], physics=info, version=1)
         if "paint" in request:
             geometry = _url(root.name, "geometry", r=_stamp(_main(root)))
-            recipe["paint"] = garagepaint.validate(request["paint"], geometry)
+            layers = garagepaint.validate(request["paint"], geometry)
+            if layers:
+                recipe["paint"] = layers
+            if "sidewalls" in request["paint"]:
+                recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
         digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
         for file in sorted(data):
             digest.update(data[file])
@@ -290,6 +299,8 @@ def install(ac, request):
         if "paint" in recipe:
             first = recipe["paint"][0]["coat"]
             labels.append(first["finish"].title()+" "+first["color"])
+        if recipe.get("sidewalls"):
+            labels.append("Sidewalls")
         car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)
         title = str(car.get("name") or root.name) + " · " + " / ".join([*labels, skin.replace("_", " ")])
         target = _child(root.parent, name)

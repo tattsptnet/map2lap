@@ -131,12 +131,23 @@ test("gearing follows the selected final drive and the Garage remembers the fitt
   await expect(page.getByTestId("garage-mass")).toContainText("1275");
 });
 
-test("test drive uses the skin shown in the Garage", async ({page}) => {
+test("track selection and test drive stay in Showroom and use the selected skin", async ({page}) => {
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   await page.getByLabel("Garage car").selectOption("car_b");
   await page.getByLabel("Paint & livery").selectOption("team_blue");
-  await page.getByRole("button", {name: "Test drive"}).click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  const track = page.getByLabel("Test track");
+  await expect(track).toBeVisible();
+  const selected = await track.inputValue();
+  for (const mode of ["Paint", "Parts"]) {
+    await action(mode).click();
+    await expect(track).toHaveCount(0, {timeout: 2000});
+    await expect(action("Test drive")).toHaveCount(0);
+  }
+  await action("Showroom").click();
+  await expect(track).toHaveValue(selected);
+  await action("Test drive").click();
   const request = page.waitForRequest("**/api/play");
   await startDriving(page);
   expect((await request).postDataJSON()).toMatchObject({car: "car_b", skin: "team_blue"});
@@ -367,6 +378,7 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await action("Club").click();
   await action("Paint").click();
   await expect(action("Whole body")).toBeVisible();
+  await expect(page.getByLabel("Paint over livery")).not.toBeChecked();
   const surfaces = page.getByRole("group", {name: "Paint surfaces"});
   const overflow = await surfaces.evaluate(list => {
     let extra = 0;
@@ -546,4 +558,348 @@ test("Delete confirms one edited car and returns to the original after the last 
   await expect(car).toHaveValue("bmw_m3_e30");
   await expect(button("Race")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("tab", {name: "Edited"})).toBeDisabled();
+});
+
+// Paint and camera changes reach the canvas on the next animation frame.
+async function settledView(view: import("@playwright/test").Locator) {
+  await view.evaluate(() => new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  return view.screenshot();
+}
+
+// One material, uneven wheel counts, with the rear wheel first in the model.
+// A centre click in a wheel close-up hits its little square cap.
+function rimModel(noSidewall?: string) {
+  const buffers: Buffer[] = [];
+  let start = 0;
+  const batches = (["RR", "LF", "LR", "RF"] as const).flatMap((corner, i) => {
+    const side = corner[0] === "L" ? -1 : 1, z = corner[1] === "F" ? -1 : 1;
+    const vertices: number[] = [], indices: number[] = [];
+    function square(x: number, y: number, half: number) {
+      const start = vertices.length/8;
+      for (const [dy, dz] of [[-1,-1], [1,-1], [1,1], [-1,1]])
+        vertices.push(side*x, .3+y+dy*half, z+side*dz*half, side,0,0, 0,0);
+      indices.push(start,start+1,start+2, start,start+2,start+3);
+    }
+    const wheel = {corner, pivot: [.8*side,.3,z], radius: .3,
+      sidewall: corner === noSidewall ? undefined : {inner: 67, radius: .3, centre: .75*side}};
+    square(.79, 0, .3);
+    buffers.push(Buffer.from(new Float32Array(vertices).buffer), Buffer.from(new Uint32Array(indices).buffer));
+    const tyre = {material: 0, vertices: 4, indices: 6, pieces: [[6,"tyres","shape"]],
+      wheel, paintStart: 9+i, paint: [[0,"tyres",[0,6]]]};
+    vertices.length = indices.length = 0;
+    square(.8, 0, .2);
+    square(.81, 0, .04);
+    if (corner === "LF") square(.81, .06, .01);
+    const pieces = Array.from({length: indices.length/6}, () => [6, "rims", "shape"]);
+    buffers.push(Buffer.from(new Float32Array(vertices).buffer), Buffer.from(new Uint32Array(indices).buffer));
+    const rim = {material: 0, vertices: vertices.length/8, indices: indices.length, pieces,
+      wheel, paintStart: start, paint: pieces.map((_, i) => [i,"rims",[6*i,6]])};
+    start += pieces.length;
+    return [tyre, rim];
+  });
+  const json = JSON.stringify(batches);
+  const header = Buffer.from(json.padEnd(Math.ceil(json.length/4)*4));
+  return Buffer.concat([Buffer.from(new Uint32Array([header.length]).buffer), header, ...buffers]);
+}
+
+test("rim paint skips the Part list and frames the whole wheel or a picked piece", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await action("Paint").click();
+  await expect(action("Export to AC")).toBeEnabled();
+  const view = page.getByTestId("garage-view");
+  const original = await settledView(view);
+  const surfaces = page.getByRole("group", {name: "Paint surfaces"});
+  await expect(surfaces.getByRole("button", {name: "Wheels"})).toContainText("4 wheels");
+  await expect(surfaces.getByRole("button", {name: /Rims|Tyres/})).toHaveCount(0);
+  await action("Wheels").click();
+  await expect(action("Rims")).toHaveAttribute("aria-pressed", "true");
+  const inspector = page.getByRole("complementary", {name: "Garage inspector"});
+  const wheel = inspector.getByRole("group", {name: "Wheel", exact: true});
+  await expect(wheel).toBeVisible({timeout: 2000});
+  await expect(wheel.getByRole("button")).toHaveText(
+    ["All wheels", "Front left", "Front right", "Rear left", "Rear right"]);
+  const part = page.getByRole("combobox", {name: "Part", exact: true});
+  await expect(part).toHaveCount(0, {timeout: 2000});
+  await expect(page.getByText(/Select a wheel to list its pieces/)).toHaveCount(0);
+  await action("Front left").click();
+  await expect(part).toHaveCount(0);
+  await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(false);
+  await action("Reset").click();
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
+  const cover = page.getByLabel("Paint over livery");
+  await expect(cover).toBeChecked();
+  await action("Matte").click();
+  await action("All wheels").click();
+  await action("Rear right").click();
+  await expect(part).toHaveCount(0);
+  await view.click();
+  await expect(inspector.getByText(/Piece 2/)).toBeVisible();
+  await cover.uncheck();
+  await action("Solid").click();
+  await expect(cover).not.toBeChecked();
+  await expect(page.getByText(/If the original texture hides/)).toBeVisible();
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  expect((await request).postDataJSON().paint.layers).toMatchObject([
+    {ids: [1], coat: {finish: "solid"}}, {ids: [2,3,4], coat: {finish: "matte", cover: true}},
+  ]);
+});
+
+test("rubber can be painted on one tyre independently of the rims", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await action("Paint").click();
+  await action("Wheels").click();
+  await action("Front left").click();
+  await action("Rubber").click();
+  await expect(action("Front left")).toHaveAttribute("aria-pressed", "true");
+  await expect(action("Matte")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Paint over livery")).not.toBeChecked();
+  await action("Colour #CA1325").click();
+  await action("Rims").click();
+  await expect(page.getByLabel("Paint over livery")).toBeChecked();
+  await expect(action("Restore")).toHaveCount(0);
+  await expect(action("Front left")).toHaveAttribute("aria-pressed", "true");
+  await action("Rubber").click();
+  await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  expect((await request).postDataJSON().paint.layers).toMatchObject([
+    {ids: [10], coat: {color: "#CA1325", finish: "matte"}},
+  ]);
+});
+
+test("sidewall lettering and symbols stay on their tyre without repainting the rubber", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await action("Paint").click();
+  await action("Wheels").click();
+  await action("Front left").click();
+  await action("Sidewall").click();
+  const result = page.waitForResponse("**/api/garage/sidewall");
+  await action("Race").click();
+  expect((await result).ok()).toBe(true);
+  await page.getByLabel("Sidewall text").fill("APEX");
+  await expect(action("Front left")).toHaveAttribute("aria-pressed", "true");
+  await action("4 repeats").click();
+  await action("Bolt").click();
+  await action("Rear right").click();
+  await expect(action("None")).toHaveAttribute("aria-pressed", "true");
+  await action("Star").click();
+  await expect(page.getByLabel("Sidewall text")).toHaveValue("");
+  await action("None").click();
+  await action("Front left").click();
+  await expect(page.getByLabel("Sidewall text")).toHaveValue("APEX");
+  await page.reload();
+  await action("Paint").click();
+  await action("Wheels").click();
+  await action("Front left").click();
+  await action("Sidewall").click();
+  await expect(action("4 repeats")).toHaveAttribute("aria-pressed", "true");
+  await expect(action("Bolt")).toHaveAttribute("aria-pressed", "true");
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  const paint = (await request).postDataJSON().paint;
+  expect(paint.layers).toEqual([]);
+  expect(Object.keys(paint.sidewalls)).toEqual(["LF"]);
+  expect(paint.sidewalls.LF).toMatchObject({style:"race", text:"APEX", repeat:4, symbol:"bolt"});
+});
+
+test("sidewall colour pickers stay inside the window and edit stripe and lettering separately", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  for (const name of ["Paint", "Wheels", "Sidewall", "Race"]) await action(name).click();
+  await expect(page.getByRole("group", {name: "Sidewall design"}).getByRole("button")).toHaveText(
+    ["None", "Whitewall", "Pinstripe", "Twin stripe", "Letters", "Race"]);
+  for (const [name, hex] of [["Stripe colour", "#CA1325"], ["Lettering colour", "#1848BE"]]) {
+    await expect(action(name)).toBeVisible({timeout: 2000});
+    await action(name).click();
+    const picker = page.getByRole("dialog", {name});
+    for (const size of [{width: 1440, height: 900}, {width: 1024, height: 520}, {width: 360, height: 740}]) {
+      await page.setViewportSize(size);
+      await expect(picker).toBeInViewport({ratio: 1});
+      await expect(picker.getByLabel("Hex colour")).toBeInViewport({ratio: 1});
+      await expect(picker.getByRole("group", {name: "Colour palette"})).toBeInViewport({ratio: 1});
+    }
+    await expect(picker.getByLabel("Hex colour")).toHaveValue("#FFCE21");
+    await picker.getByLabel("Hex colour").fill(hex);
+    await picker.getByRole("button", {name: "Done"}).click();
+    await expect(picker).toBeHidden();
+  }
+  await action("Stripe colour").click();
+  await expect(page.getByRole("dialog").getByLabel("Hex colour")).toHaveValue("#CA1325");
+  await page.keyboard.press("Escape");
+  await action("Lettering colour").click();
+  await expect(page.getByRole("dialog").getByLabel("Hex colour")).toHaveValue("#1848BE");
+});
+
+test("Wheels keeps Sidewall active and skips unsupported wheels without changing their rubber", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel("RF")}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  for (const name of ["Paint", "Wheels", "Sidewall"]) await action(name).click();
+  await expect(action("Front right")).toBeDisabled({timeout: 2000});
+  await action("Rear left").click();
+  await expect(action("Sidewall")).toHaveAttribute("aria-pressed", "true");
+  await action("All wheels").click();
+  await action("Pinstripe").click();
+  await action("Rubber").click();
+  await action("Front right").click();
+  await expect(action("Sidewall")).not.toBeEnabled();
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  const paint = (await request).postDataJSON().paint;
+  expect(paint.layers).toEqual([]);
+  expect(Object.keys(paint.sidewalls).sort()).toEqual(["LF", "LR", "RR"]);
+});
+
+test("wheel close-ups allow orbit and pan and keep the view across surface changes", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await action("Paint").click();
+  await expect(action("Export to AC")).toBeEnabled();
+  const view = page.getByTestId("garage-view");
+  const original = await settledView(view);
+  await action("Wheels").click();
+  await action("Front left").click();
+  await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(false);
+  const box = (await view.boundingBox())!;
+  const x = box.x + box.width/2, y = box.y + box.height/2;
+  async function drag(dx: number, dy: number, button: "left" | "right") {
+    const before = await settledView(view);
+    await page.mouse.move(x, y);
+    await page.mouse.down({button});
+    await page.mouse.move(x+dx, y+dy, {steps: 5});
+    await page.mouse.up({button});
+    // Keep the hover tint out of the comparison so only camera motion counts.
+    await page.mouse.move(0, 0);
+    expect((await settledView(view)).equals(before)).toBe(false);
+  }
+  await drag(65, 0, "left");
+  await drag(0, -18, "left");
+  await drag(85, 40, "right");
+  const moved = await settledView(view);
+  for (const name of ["Rubber", "Sidewall", "Rims"]) {
+    await action(name).click();
+    await expect(action("Front left")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await view.screenshot()).equals(moved), {timeout: 2000}).toBe(true);
+  }
+  await action("Reset").click();
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
+});
+
+test("hover previews just the pointed piece in Paint and Parts without selecting or recolouring it", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await expect(action("Export to AC")).toBeEnabled();
+  const view = page.getByTestId("garage-view");
+  async function checkHover(position?: {x: number; y: number}) {
+    await page.mouse.move(0, 0);
+    const original = await settledView(view);
+    await view.hover({position});
+    await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(false);
+    await page.mouse.move(0, 0);
+    await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
+  }
+  for (const name of ["Paint", "Wheels", "Front left"]) await action(name).click();
+  await checkHover();
+  await expect(action("Reset paint")).toHaveCount(0);
+  await expect(page.getByText(/Piece 2/)).toHaveCount(0);
+  await action("Colour #CA1325").click();
+  await checkHover();
+  await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
+  await action("Parts").click();
+  await page.getByRole("slider", {name:"Exploded view"}).fill("0");
+  await action("Side").click();
+  const box = (await view.boundingBox())!;
+  // The wheel-only fixture has empty space in the middle when seen from the side.
+  await checkHover({x: box.width*.17, y: box.height*.53});
+  await expect(page.getByLabel("Assign piece")).toHaveCount(0);
+});
+
+test("the sidewall library searches offline, imports artwork and restores custom colours", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact:true});
+  for (const name of ["Paint", "Wheels", "Front left", "Sidewall"]) await action(name).click();
+  await expect(action("Decal library")).toBeVisible({timeout:2000});
+  await action("Decal library").click();
+  const gallery = page.getByRole("dialog", {name:"Decal library"});
+  await expect(gallery).toBeInViewport({ratio:1});
+  await gallery.getByRole("searchbox").fill("checkered");
+  await action("Checkered flag").click();
+  await action("Decal library").click();
+  await action("Flags").click();
+  await gallery.getByRole("searchbox").fill("Austria");
+  const ready = page.waitForResponse(r => r.url().endsWith("/api/garage/sidewall") &&
+    r.request().postDataJSON().design.symbol === "flag-at");
+  await action("Austria").click();
+  expect((await ready).ok()).toBe(true);
+  await action("Decal library").click();
+  const file = gallery.locator('input[type="file"]');
+  await file.setInputFiles({name:"broken.png", mimeType:"image/png", buffer:Buffer.from("broken")});
+  await expect(gallery.getByRole("alert")).toBeVisible();
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="#33CC44"/></svg>';
+  // User files can be larger than the entire bundled library.
+  const source = svg.replace("<circle", " ".repeat(2*1024*1024)+"<circle");
+  await file.setInputFiles({name:"Green dot.svg", mimeType:"image/svg+xml", buffer:Buffer.from(source)});
+  await expect(gallery).toBeHidden();
+  await action("Custom").click();
+  await action("Symbol colour").click();
+  await page.getByRole("dialog", {name:"Symbol colour"}).getByLabel("Hex colour").fill("#33AACC");
+  await action("Done").click();
+  await page.getByLabel("Symbol size").fill("120");
+  await page.getByLabel("Symbol rotation").fill("45");
+  await page.getByLabel("Sidewall text").fill("TEST");
+  await action("After").click();
+  await page.reload();
+  for (const name of ["Paint", "Wheels", "Front left", "Sidewall", "Decal library", "My symbols"]) await action(name).click();
+  await expect(action("Green dot")).toBeVisible();
+  expect(await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const open = indexedDB.open("map2lap.garageDecals");
+      open.onsuccess = () => resolve(open.result);
+    });
+    const result = await new Promise<number>(resolve => {
+      const all = db.transaction("symbols").objectStore("symbols").getAll();
+      all.onsuccess = () => resolve(all.result[0].original.size);
+    });
+    db.close();
+    return result;
+  })).toBe(source.length);
+  await page.setViewportSize({width:390,height:700});
+  await expect(gallery).toBeInViewport({ratio:1});
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:1500,height:900});
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  const walls = (await request).postDataJSON().paint.sidewalls;
+  expect(Object.keys(walls)).toEqual(["LF"]);
+  expect(walls.LF).toMatchObject({symbol:"upload", symbolInk:"#33AACC", position:"after", rotation:45, symbolSize:120});
+  expect(walls.LF.image).toMatch(/^data:image\/png;base64,/);
 });

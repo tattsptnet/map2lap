@@ -1,0 +1,26 @@
+.panel { display: grid; gap: 12px; }
+.panel strong { font-size: 16px; font-weight: 620; }
+.panel p { font-size: 12px; line-height: 1.45; color: var(--muted); margin: 0; }
+.samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 2px; margin: 0 -6px; }
+.panel .samples button { display: grid; justify-items: center; gap: 4px; padding: 6px 0; border-radius: 6px;
+  color: var(--muted); font-weight: 550; font-size: clamp(10px, 3.6cqw, 12px); }
+.samples svg { width: min(91%, 56px); }
+.samples button:hover, .options button:hover { color: var(--text); background: var(--raised); }
+.panel .samples button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.line { display: flex; align-items: center; justify-content: space-between; font-weight: 580; }
+.stripe { border-block: 1px solid var(--line); padding-block: 10px 12px; display: grid; gap: 9px; }
+.stripe label { display: grid; grid-template-columns: 1fr auto; gap: 5px; font-weight: 580; }
+.stripe output { color: var(--accent); }
+.panel .swatch { width: 48px; height: 26px; border: 1px solid var(--line); border-radius: 6px; }
+.swatch:enabled:hover { outline: 1px solid var(--text); outline-offset: 2px; }
+.picker { position: fixed; inset: 12px; margin: auto 0 auto auto; width: min(320px, 100dvw - 24px);
+  max-height: calc(100dvh - 24px); overflow: auto; padding: 14px 16px 0; background: var(--panel);
+  color: var(--text); font-weight: 400; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.picker .line button { padding: 5px 12px; background: var(--accent); color: var(--accent-ink); border-radius: 6px; }
+.stripe label input { grid-column: 1/-1; height: 13px; }
+.text { width: 100%; min-width: 0; background: var(--raised); color: var(--text); border-radius: 7px;
+  padding: 9px; border: 1px solid var(--line); font: inherit; }
+.options { display: flex; gap: 4px; }
+.panel .options button { flex: 1; background: var(--raised); color: var(--muted); padding: 7px 0; border-radius: 6px; font-size: 14px; }
+.panel .options button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); font-weight: 650; }
+.options svg { display: block; width: 18px; height: 18px; margin: auto; }

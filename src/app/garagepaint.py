@@ -14,7 +14,7 @@ def validate(paint, geometry):
     if not isinstance(paint, dict) or paint.get("geometry") != geometry:
         raise ValueError("Car geometry changed. Reload the Garage.")
     layers = paint.get("layers")
-    if not isinstance(layers, list) or not layers:
+    if not isinstance(layers, list) or (not layers and not paint.get("sidewalls")):
         raise ValueError("Choose a paint surface")
     seen, result = set(), []
     for layer in layers:
@@ -44,6 +44,10 @@ def material_kind(material):
     name = material.name.casefold()
     if material.blend or material.alpha_tested or name.startswith(("int_", "m2lp_")):
         return None
+    # The tyre shader also drives tread blur. Material names can be as broad as
+    # "Wheel" or "Gomma", which can also describe rims or interior rubber trim.
+    if material.shader == "ksTyres":
+        return "tyres"
     if re.search(r"glass|tyre|tire|rubber|badge|sticker|decal|logo|brake|disc|caliper|light|chrome|suspension", name):
         return None
     if re.search(r"(?:^|[_ .])(?:rim|rims|cerchio|alloy)(?:$|[0-9_ .])", name):
@@ -106,10 +110,18 @@ def regions(groups, layout, materials):
     xyz = np.vstack([v[:, :3] for group in groups.values() for v, _, _ in group])
     base, top = np.quantile(xyz, [.002, .998], axis=0, method="nearest")
     size = np.maximum(top-base, .001)
-    result = {}
+    result, tyres = {}, {}
     for key, group in groups.items():
         kind = material_kind(materials[key[2]])
         if not kind:
+            continue
+        if kind == "tyres":
+            # Keep each piece addressable in the same partition as the Parts inspector.
+            entries, offset = [], 0
+            for i, (count, _, _) in enumerate(layout[key][1]):
+                entries.append([i, kind, [offset, count]])
+                offset += count
+            tyres[key] = entries
             continue
         verts = np.vstack([v for v, _, _ in group])
         indices, pieces = layout[key]
@@ -131,4 +143,6 @@ def regions(groups, layout, materials):
             start += n//3
         if entries:
             result[key] = entries
-    return result
+    # Existing drafts index body and rim regions in batch order. Append rubber
+    # even when its mesh is the very first one in the car.
+    return result | tyres

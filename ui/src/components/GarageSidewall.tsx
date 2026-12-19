@@ -1,0 +1,141 @@
+import {useId} from "react";
+import {sidewallStyles, symbols, type Sidewall} from "../editor/scene/garagePaint";
+import {GarageColour} from "./GarageColour";
+import {GarageDecals} from "./GarageDecals";
+import styles from "./GarageSidewall.module.css";
+
+type Style = Sidewall["style"];
+const white = "#F5F2E6";
+const defaults: Record<Style, Pick<Sidewall, "width" | "stripe" | "ink">> = {
+  whitewall: {width: 72, stripe: white, ink: "#191C1E"},
+  pinstripe: {width: 6, stripe: white, ink: white},
+  twin: {width: 8, stripe: white, ink: white},
+  letters: {width: 10, stripe: white, ink: white},
+  race: {width: 17, stripe: "#FFCE21", ink: "#FFCE21"},
+};
+const glyphs = {
+  none: "M3 11H21V13H3Z",
+  star: "M12 1L15 8L23 9L17 14L19 22L12 18L5 22L7 14L1 9L9 8Z",
+  bolt: "M12 1H21L14 10H20L4 23L9 14H3Z",
+  flag: "M2 2H4V23H2Z M4 2H10V7H4Z M16 2H22V7H16Z M10 7H16V12H10Z M4 12H10V17H4Z M16 12H22V17H16Z",
+  diamond: "M12 1L22 12L12 23L2 12Z",
+  heart: "M12 22L3 13C-4 5 6 -2 12 6C18 -2 28 5 21 13Z",
+};
+
+function Sample({style}: {style?: Style}) {
+  const stripe = style && defaults[style].stripe;
+  const marked = style === "race" || style === "letters";
+  return <svg viewBox="0 0 56 56" aria-hidden="true">
+    <circle cx="28" cy="28" r="26" fill="#121619" stroke="#52595C"/>
+    <circle cx="28" cy="28" r="14" fill="#383F43" stroke="#757D80"/>
+    {style && style !== "letters" && <circle cx="28" cy="28" r="20" fill="none" stroke={stripe}
+      strokeWidth={defaults[style].width/10+.6} strokeDasharray={marked ? "26 36.83" : undefined}
+      strokeDashoffset={marked ? 13 : 0}/>}
+    {style === "twin" && <circle cx="28" cy="28" r="23" fill="none" stroke={stripe}/>}
+    {marked && [0,180].map(angle => <g key={angle} transform={`rotate(${angle} 28 28)`}>
+      {[-30,-20,-10,0,10,20,30].map(a => <rect key={a} transform={`rotate(${a} 28 28)`}
+        x="26.8" y="5" width="2.4" height="6" fill={stripe}/>)}
+    </g>)}
+  </svg>;
+}
+
+function Swatch({label, color, set, disabled}: {
+  label: string; color: string; set: (hex: string) => void; disabled?: boolean;
+}) {
+  const id = useId();
+  return <>
+    <button className={styles.swatch} style={{backgroundColor: color}} disabled={disabled}
+      aria-label={label} aria-haspopup="dialog" popoverTarget={id}/>
+    <div id={id} role="dialog" aria-label={label} popover="auto" className={styles.picker}>
+      <div className={styles.line}>
+        <strong>{label}</strong>
+        <button popoverTarget={id} popoverTargetAction="hide">Done</button>
+      </div>
+      <GarageColour color={color} set={set}/>
+    </div>
+  </>;
+}
+
+export function GarageSidewall({design, title, mixed, set}: {
+  design?: Sidewall; title: string; mixed: boolean; set: (value?: Sidewall) => void;
+}) {
+  const current: Sidewall = design ?? {style:"letters", ...defaults.letters, text:"", symbol:"none", repeat:1};
+  const fullColour = current.symbol === "upload" || current.symbol.startsWith("flag-");
+  function update(change: Partial<Sidewall>) {
+    const next = {...current, ...change};
+    set(next.style === "letters" && !next.text && next.symbol === "none" ? undefined : next);
+  }
+  function preset(style: Style) {
+    const lettering = style === "race" || style === "letters";
+    set({...current, style, ...defaults[style], text: design?.text || (lettering && current.symbol === "none" ? "MAP2LAP" : ""),
+      repeat: design?.repeat ?? (lettering ? 2 : 1)});
+  }
+  function choose({symbol, image}: Pick<Sidewall, "symbol" | "image">) {
+    update({symbol, image, symbolInk: undefined});
+  }
+  return <div className={styles.panel}>
+    <strong>{title}</strong>
+    {mixed && <p>Different sidewalls. Changes apply to all selected tyres.</p>}
+    <div className={styles.samples} role="group" aria-label="Sidewall design">
+      <button aria-pressed={!design && !mixed} onClick={() => set()}><Sample/>None</button>
+      {(Object.keys(sidewallStyles) as Style[]).map(style =>
+        <button key={style} aria-pressed={!mixed && design?.style === style} onClick={() => preset(style)}>
+          <Sample style={style}/>{sidewallStyles[style]}
+        </button>)}
+    </div>
+    {design && design.style !== "letters" && <div className={styles.stripe}>
+        <div className={styles.line}>Stripe colour
+          <Swatch label="Stripe colour" color={design.stripe} set={stripe => update({stripe})}/>
+        </div>
+        <label>Width<output>{design.width}%</output>
+          <input type="range" min="1" max={design.style === "twin" ? 28 : 80} value={design.width}
+            aria-label="Stripe width" onChange={e => update({width:e.target.valueAsNumber})}/></label>
+      </div>}
+    <div className={styles.line}>Lettering
+      <Swatch label="Lettering colour" disabled={!design} color={current.ink} set={ink => update({ink})}/>
+    </div>
+    <input className={styles.text} aria-label="Sidewall text" placeholder="Your text" maxLength={32}
+      value={current.text} onChange={e => update({text:e.target.value})}/>
+    <div className={styles.options} role="group" aria-label="Sidewall symbol">
+      {(Object.keys(symbols) as (keyof typeof symbols)[]).map(key =>
+        <button key={key} aria-label={symbols[key]} title={symbols[key]} aria-pressed={current.symbol === key}
+          onClick={() => choose({symbol:key})}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={glyphs[key]}/></svg>
+        </button>)}
+    </div>
+    <GarageDecals current={current} select={choose}/>
+    {current.symbol !== "none" && <div className={styles.stripe}>
+      <div className={styles.line}>Symbol colour
+        {current.symbolInk && <Swatch label="Symbol colour" color={current.symbolInk}
+          set={symbolInk => update({symbolInk})}/>}
+      </div>
+      <div className={styles.options} role="group" aria-label="Symbol colour mode">
+        <button aria-pressed={!current.symbolInk} onClick={() => update({symbolInk:undefined})}>
+          {fullColour ? "Original" : "Match text"}
+        </button>
+        <button aria-pressed={!!current.symbolInk} onClick={() => update({symbolInk:current.symbolInk ?? current.ink})}>Custom</button>
+      </div>
+      <label>Size<output>{current.symbolSize ?? 100}%</output>
+        <input type="range" min="50" max="150" value={current.symbolSize ?? 100} aria-label="Symbol size"
+          onChange={e => update({symbolSize:e.target.valueAsNumber})}/></label>
+      <label>Rotation<output>{current.rotation ?? 0}°</output>
+        <input type="range" min="-180" max="180" value={current.rotation ?? 0} aria-label="Symbol rotation"
+          onChange={e => update({rotation:e.target.valueAsNumber})}/></label>
+      {current.text.trim() && <>
+        <b>Position relative to text</b>
+        <div className={styles.options} role="group" aria-label="Symbol position">
+          {(["before","between","after"] as const).map(position => <button key={position}
+            aria-pressed={(current.position ?? "between") === position} onClick={() => update({position})}>
+            {position[0].toUpperCase()+position.slice(1)}
+          </button>)}
+        </div>
+      </>}
+    </div>}
+    <b>Repeat around tyre</b>
+    <div className={styles.options} role="group" aria-label="Sidewall repeats">
+      {[1,2,3,4].map(n => <button key={n} aria-label={n === 1 ? "1 repeat" : n+" repeats"}
+        disabled={!design} aria-pressed={current.repeat === n} onClick={() => update({repeat:n})}>{n}×</button>)}
+    </div>
+    <p>Repeats start at the top. Leave the text empty to print symbols alone.</p>
+  </div>;
+}

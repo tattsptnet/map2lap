@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type {GarageHover} from "./garageHover";
 
 /** These roles are shared with app/garageassemblies.py. A piece is one connected triangle island. */
 export const names = {
@@ -176,6 +177,14 @@ export class PartLayout {
     this.resize(camera, width, height);
   }
 
+  /** A square around the orbit target keeps a small paint detail centred as the view resizes. */
+  closeUp(camera: THREE.PerspectiveCamera, width: number, height: number, span: number, distance: number) {
+    const half = span/(2*distance);
+    this.framing.min.set(-half, -half);
+    this.framing.max.set(half, half);
+    this.resize(camera, width, height);
+  }
+
   /** Reuse the last automatic framing after a manual orbit or zoom. Restoring
    * the window size then returns to exactly the same projection. */
   resize(camera: THREE.PerspectiveCamera, width: number, height: number) {
@@ -213,6 +222,17 @@ export class PartLayout {
     for (const piece of this.slices.get(hit.object as Surface)!.pieces) {
       if (offset < piece.indices.length) return piece.id;
       offset -= piece.indices.length;
+    }
+  }
+
+  preview(id: number, hover: GarageHover) {
+    for (const [mesh, slice] of this.slices) {
+      if (!mesh.visible) continue;
+      const piece = slice.pieces.find(p => p.id === id);
+      if (piece) {
+        hover.add(slice.surface, piece.indices, mesh.position);
+        return;
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {asHex, asHsv, changeCoats, fromHsv, inRange, layersOf, paintValues, presets, savedCoats, type Finish} from "./garagePaint";
+import {asHex, asHsv, changeCoats, readPaint, fromHsv, inRange, layersOf, paintValues, presets, savedCoats, type Finish} from "./garagePaint";
 
 const blue: Finish = {...presets.metallic, color: "#3760BF"};
 const white: Finish = {...presets.satin, color: "#FFFFFF"};
@@ -30,4 +30,27 @@ test("a finish change keeps different panel colours and leaves the other surface
   expect(updated[3]).toEqual(white);
   expect(changeCoats(updated, [0, 1], () => white)).toEqual({3: white});
   expect(source[1]).toEqual(blue);
+});
+
+test("sidewall-only drafts keep their base skin and reject invalid wheel controls", () => {
+  const design = {style:"race", stripe:"#FFCC00", ink:"#FFFFFF", text:"APEX", symbol:"star", repeat:3, width:12} as const;
+  const restore = (sidewalls: object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[], sidewalls}),
+    "g", 2, "blue", ["red","blue"]);
+  expect(restore({LF: design})?.sidewalls).toEqual({LF:design});
+  for (const style of ["redline", "goldline"]) {
+    expect(restore({LF: {...design, style}})?.sidewalls.LF).toEqual({...design, style:"pinstripe"});
+  }
+  expect(restore({LF: design})?.skin).toBe("red");
+  expect(restore({LF: {...design,repeat:5}})).toBeNull();
+  expect(restore({xx: design})).toBeNull();
+});
+
+test("catalogue symbols keep independent placement and ink and reject invalid image references", () => {
+  const design = {style:"race", stripe:"#FFCC00", ink:"#FFFFFF", text:"APEX", symbol:"flag-at", repeat:3, width:12,
+    rotation:45, symbolSize:125, position:"after", symbolInk:"#9FBB22"} as const;
+  const restore = (edits: object) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[],
+    sidewalls:{RF:{...design,...edits}}}), "g", 2, "blue", ["red","blue"]);
+  expect(restore({})?.sidewalls.RF).toEqual(design);
+  for (const change of [{symbol:"flag-../private"}, {symbol:"upload",image:"https://bad"}, {rotation:190},
+    {symbolInk:"invalid"}, {symbolSize:0}, {position:"above"}]) expect(restore(change)).toBeNull();
 });

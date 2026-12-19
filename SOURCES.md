@@ -21,6 +21,7 @@ in [CREDITS.md](CREDITS.md), and each track's generated description. Upstream cr
 | OSM railway details and US crossing data | Rail equipment and level crossings | `engine/railtags.py`, `engine/fra.py` |
 | Bundled climate/bridge/region data | Regional scenery and bridge choices | `tools/data/`, consumers in `engine/` and `src/scenery/` |
 | ambientCG textures and Map2Lap artwork | Shared assets and painted scenery | `tools/get_textures.py`, `src/scenery/` |
+| [Game Icons](https://game-icons.net/) (CC BY 3.0) and [flag-icons](https://github.com/lipis/flag-icons) (MIT) | Garage tyre decals, [artists and licences](assets/garage/decals.txt) | `assets/garage/decals.zip`, `src/app/garagedecals.py` |
 
 SD builds sample red and green from EOX imagery over WorldCover grass and shrubland. The result tints the painted
 ground in the corridor and distant view. Where vegetation samples are insufficient, land cells use the bundled Köppen

@@ -1,3 +1,5 @@
+import type {Wheel} from "./raceCarAssets";
+import type {GarageHover} from "./garageHover";
 import * as THREE from "three";
 import {paintValues, rgb, type Coats, type Finish, type PaintRange, type PaintRegion} from "./garagePaint";
 
@@ -24,22 +26,23 @@ function swatch(coat: Finish) {
   return map;
 }
 
-function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean) {
+function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean, tyre: boolean) {
   const detail = swatch(coat);
   const repeat = 80-.68*coat.flakes;
   const source = !coat.cover && map;
   const mat = new THREE.MeshPhysicalMaterial({...paintValues(coat), map: source || detail});
   if (!source) detail.repeat.setScalar(repeat);
   else {
-    mat.customProgramCacheKey = () => masked ? "garage-masked" : "garage-solid";
+    mat.customProgramCacheKey = () => masked ? "garage-masked" : tyre ? "garage-tyre" : "garage-solid";
     mat.onBeforeCompile = shader => {
       shader.uniforms.paintDetail = {value: detail};
       shader.uniforms.paintRepeat = {value: repeat};
-      // On a single-map wheel retain the shadow values without the old hue.
+      // Match garagecoats._diffuse, lifting dark rubber while keeping tread contrast.
+      const shade = tyre ? ".5 + 2." : ".12 + 1.12";
       const formula = masked
         ? "diffuseColor.rgb *= mix(basePaint, vec3(1.), sampledDiffuseColor.a);"
         : `vec3 encoded = sRGBTransferOETF(vec4(sampledDiffuseColor.rgb, 1.)).rgb;
-           float shade = min(1., .12 + 1.12*dot(encoded, vec3(.299, .587, .114)));
+           float shade = min(1., ${shade}*dot(encoded, vec3(.299, .587, .114)));
            diffuseColor.rgb = basePaint * pow(shade, 2.2);`;
       shader.fragmentShader = "uniform sampler2D paintDetail; uniform float paintRepeat;\n" +
         shader.fragmentShader.replace("#include <map_fragment>", `
@@ -53,19 +56,45 @@ function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean) {
   return mat;
 }
 
+/** Bounds of just the painted triangles. A welded piece can also contain other panels. Pure. */
+function regionBounds({index, attributes}: THREE.BufferGeometry, runs: number[]) {
+  const box = new THREE.Box3(), vertex = new THREE.Vector3();
+  for (let i=0; i<runs.length; i+=2) {
+    for (let n=runs[i]; n<runs[i]+runs[i+1]; n++)
+      box.expandByPoint(vertex.fromBufferAttribute(attributes.position, index!.getX(n)));
+  }
+  return box;
+}
+
+/** Estimate detail groups in the plane of the wheel. Pure. */
+function rimArea(box: THREE.Box3, {pivot, radius}: Wheel) {
+  const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
+  // A third of the rolling radius covers a typical centre cap and bolt circle.
+  // Large caps or short individual spokes can cross that boundary, so keep individual picks.
+  const hub = radius/3;
+  if (Math.max(size.y, size.z) > hub) return "main";
+  return Math.hypot(centre.y-pivot[1], centre.z-pivot[2]) < hub ? "hub" : "outer";
+}
+
 /** One alternate draw per painted material, sharing the stock attributes and exact face IDs. */
 export class Spray {
+  private readonly wheels = new Map<Wheel["corner"], Wheel>();
+  private readonly boxes: THREE.Box3[] = [];
   readonly regions: PaintRegion[] = [];
   readonly group = new THREE.Group();
   private readonly batches: {source: Surface; copy: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial[]>;
     zones: Zone[]; material: number; partition?: string}[] = [];
   private readonly finishes = new Map<string, THREE.MeshPhysicalMaterial>();
 
-  add(source: Surface, material: number, pieces: number, rows?: PaintRange[]) {
+  add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length) {
     if (!rows?.length) return;
-    const zones = rows.map(([piece, zone, runs]) => {
-      const id = this.regions.length;
-      this.regions.push({piece: pieces+piece, zone, material});
+    if (wheel) this.wheels.set(wheel.corner, wheel);
+    const zones = rows.map(([piece, zone, runs], i) => {
+      const id = start+i;
+      const box = regionBounds(source.geometry, runs);
+      this.boxes[id] = box;
+      this.regions[id] = {piece: pieces+piece, zone, material, corner: wheel?.corner, area: wheel && rimArea(box, wheel),
+        sidewall: zone === "tyres" && !!wheel?.sidewall};
       return {id, runs};
     });
     const geometry = new THREE.BufferGeometry();
@@ -74,6 +103,33 @@ export class Spray {
     copy.visible = false;
     this.group.add(copy);
     this.batches.push({source, copy, zones, material});
+  }
+
+  bounds(ids: number[]) {
+    const box = new THREE.Box3();
+    for (const id of ids) box.union(this.boxes[id]);
+    return box;
+  }
+
+  /** Show the nearest matching wheel without narrowing the paint selection. Pure. */
+  focus(ids: number[], eye: THREE.Vector3) {
+    let nearest = Infinity, corner: PaintRegion["corner"];
+    for (const id of ids) {
+      if (!this.regions[id]?.corner) continue;
+      const distance = this.boxes[id].distanceToPoint(eye);
+      if (distance < nearest) {
+        nearest = distance;
+        corner = this.regions[id].corner;
+      }
+    }
+    if (corner) {
+      // Frame the same complete tyre for a bolt, a rim or the rubber itself.
+      const {pivot, radius} = this.wheels.get(corner)!;
+      const box = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(...pivot),
+        new THREE.Vector3(0, 2*radius, 2*radius));
+      return {box, corner};
+    }
+    return {box: this.bounds(ids.filter(id => this.regions[id])), corner};
   }
 
   pick(ray: THREE.Raycaster, stock: THREE.Group) {
@@ -87,7 +143,18 @@ export class Spray {
       for (let i=0; i<runs.length; i+=2) if (index >= runs[i] && index < runs[i]+runs[i+1]) return id;
   }
 
-  apply(coats: Coats, paints: {detail: string | null}[]) {
+  preview(ids: number[], hover: GarageHover) {
+    const selected = new Set(ids);
+    for (const {source, zones} of this.batches) {
+      const index = source.geometry.index!.array;
+      for (const {id, runs} of zones) {
+        if (!selected.has(id)) continue;
+        for (let i=0; i<runs.length; i+=2) hover.add(source, index.subarray(runs[i], runs[i]+runs[i+1]));
+      }
+    }
+  }
+
+  apply(coats: Coats, paints: {detail: string | null; shader: string}[]) {
     const used = new Set<string>();
     for (const batch of this.batches) {
       const {source, zones, copy, material} = batch;
@@ -102,7 +169,7 @@ export class Spray {
         const key = source.material.uuid + JSON.stringify(coat);
         used.add(key);
         if (!this.finishes.has(key))
-          this.finishes.set(key, lacquer(coat, source.material.map, !!paints[material].detail));
+          this.finishes.set(key, lacquer(coat, source.material.map, !!paints[material].detail, paints[material].shader === "ksTyres"));
         if (!slots.has(key)) slots.set(key, materials.push(this.finishes.get(key)!)-1);
         return slots.get(key)!;
       });

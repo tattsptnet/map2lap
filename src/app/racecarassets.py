@@ -121,9 +121,14 @@ def geometry(path, *, showroom, hints=True):
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagepaint
+        from app import garageassemblies, garagepaint, garagesidewall
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
         paint = garagepaint.regions(groups, layout, model["materials"])
+        sidewalls = garagesidewall.profiles(groups, pivots, model["materials"])
+        starts, cursor = {}, 0
+        for key, entries in paint.items():
+            starts[key] = cursor
+            cursor += len(entries)
     ground = 0. if showroom else min(v[:, 1].min() for group in groups.values() for v, _, _ in group)
     wheels = {}
     for corner, pivot in pivots.items():
@@ -133,6 +138,8 @@ def geometry(path, *, showroom, hints=True):
                       for v, _, _ in group), default=0.)
         if radius > 0:
             wheels[corner] = dict(corner=corner, pivot=(pivot - [0., ground, 0.]).tolist(), radius=float(radius))
+            if showroom and corner in sidewalls:
+                wheels[corner]["sidewall"] = sidewalls[corner]
     description, body = [], []
     for (corner, upright, material), group in groups.items():
         vertices = np.concatenate([v for v, _, _ in group]).astype("<f4")
@@ -147,6 +154,7 @@ def geometry(path, *, showroom, hints=True):
             part["pieces"] = pieces
             if zones := paint.get((corner, upright, material)):
                 part["paint"] = zones
+                part["paintStart"] = starts[corner, upright, material]
         if corner in wheels and (not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
         description.append(part)

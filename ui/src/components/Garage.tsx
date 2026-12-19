@@ -31,7 +31,7 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   const geometry = info.geometry;
   const scene = useRef<ReturnType<typeof garageView> | null>(null);
   const {report: profile, pick, inspection} = parts;
-  const {report: zones, coats, pick: pickZone} = shop;
+  const {report: zones, coats, pick: pickZone, focus, keepView, sidewalls, previewIds} = shop;
   useEffect(() => {
     const current = garageView(canvas.current!, geometry, report, profile, pick, zones);
     scene.current = current;
@@ -43,8 +43,10 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
     scene.current?.inspect(inspecting ? inspection : null, diagram.current);
   }, [geometry, inspecting, inspection, diagram, painting]);
   useEffect(() => {
-    scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null);
-  }, [geometry, coats, compare, inspecting, painting, pickZone]);
+    scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null, previewIds);
+  }, [geometry, coats, compare, inspecting, painting, pickZone, previewIds]);
+  useEffect(() => { scene.current?.mark(compare ? {} : sidewalls); }, [geometry, compare, sidewalls]);
+  useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView); }, [geometry, painting, focus, keepView]);
   return <>
     <canvas className={styles.canvas} ref={canvas} aria-label={name+" 3D preview"} data-testid="garage-view" />
     {message && <div role="status" className={styles.message}>{message}</div>}
@@ -162,6 +164,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
 }) {
   const inspecting = mode === "parts";
   const painting = mode === "paint" && !car.edited;
+  const showroom = !inspecting && !painting;
   const [skin, setSkin] = useStored<string>("map2lap.garageSkin."+car.id, "");
   const [front, setFront] = useStored<string>("map2lap.e30.front", "stock", ["stock", "club", "race"]);
   const [rear, setRear] = useStored<string>("map2lap.e30.rear", "stock", ["stock", "sport", "gt"]);
@@ -208,7 +211,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
   return <>
     <div className={styles.scroll}>
       <div className={styles.mode} role="group" aria-label="Garage view">
-        <button aria-pressed={!inspecting && !painting} onClick={() => switchMode("workshop")}>{car.id === E30 ? "Workshop" : "Showroom"}</button>
+        <button aria-pressed={showroom} onClick={() => switchMode("workshop")}>{car.id === E30 ? "Workshop" : "Showroom"}</button>
         <button aria-pressed={painting} disabled={saving || car.edited} title={car.edited ? "Paint the original car" : undefined}
                 onClick={() => switchMode("paint")}>Paint</button>
         <button aria-pressed={inspecting} disabled={saving} onClick={() => switchMode("parts")}>Parts</button>
@@ -241,7 +244,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
       {info?.tuning || shop.changed ? <button className={styles.primary}
         disabled={saving || pending || !!message || compare || (info?.tuning && (numbers.pending || !numbers.figures)) || busy} onClick={() => void exportCar()}>
         {saving ? "Exporting…" : "Export to AC"}</button> :
-        info && <>
+        showroom && info && <>
           <select aria-label="Test track" value={track?.name ?? ""} onChange={e => setTrack(e.target.value)}>
             {!track && <option value="">Build a track to test drive</option>}
             {available.map(t => <option value={t.name} key={t.name}>{t.title}</option>)}
@@ -261,7 +264,8 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
         {!inspecting && changed && <button disabled={saving} aria-pressed={compare} onClick={() => setCompare(!compare)}>
           {compare ? "Show build" : "Compare stock"}</button>}
       </div>
-      <div className={styles.bottom}>Drag to orbit · Scroll to zoom{inspecting && " · Pick a piece to inspect"}{painting && " · Pick a surface"}</div>
+      <div className={styles.bottom}>Drag to orbit · Scroll to zoom{inspecting && " · Pick a piece to inspect"}
+        {painting && (shop.wheelZone ? " · Right-drag to pan" : " · Pick a surface")}</div>
     </div>, view)}
     {details && createPortal(<div className={styles.inspector}>
       <h2>{inspecting ? "Parts inspector" : painting ? "Paint studio" : car.id === E30 ? "Vehicle analysis" : "Vehicle overview"}</h2>
@@ -272,7 +276,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
         {numbers.baseline && numbers.figures ? <Readout gears={gears} setGears={setGears}
           baseline={numbers.baseline} figures={compare ? numbers.baseline : numbers.figures} kit={compare ? STOCK : kit} /> :
           <p className={styles.hint}>{numbers.error || error || "Reading vehicle data…"}</p>}
-      </div> : !inspecting && !painting && (parts.profile.length
+      </div> : showroom && (parts.profile.length
         ? <VehicleOverview parts={parts} diagram={diagram} inspect={role => { parts.openGroup(role); switchMode("parts"); }} />
         : <p className={styles.hint}>{error || message || "Reading vehicle data…"}</p>)}
     </div>, details)}

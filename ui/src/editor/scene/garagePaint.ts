@@ -1,8 +1,34 @@
+import type {Wheel} from "./raceCarAssets";
 import type {Role} from "./garageLayout";
 
 export type PaintZone = Role | "roof";
 export type PaintRange = [piece: number, zone: PaintZone, runs: number[]];
-export type PaintRegion = {piece: number; zone: PaintZone; material: number};
+export type RimArea = "main" | "hub" | "outer";
+export type PaintRegion = {piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; sidewall?: boolean};
+export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twin:"Twin stripe", letters:"Letters", race:"Race"};
+export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
+export type CatalogueId = `game-${string}` | `flag-${string}`;
+export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink: string; width: number;
+  text: string; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
+  symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
+export type Corner = Wheel["corner"];
+export type Sidewalls = Partial<Record<Corner, Sidewall>>;
+
+function validSidewall(value: Sidewall) {
+  if (!value || !Object.hasOwn(sidewallStyles, value.style)) return false;
+  const {symbol, image, symbolSize = 100, rotation = 0, position = "between"} = value;
+  const valid = symbol === "upload" ? typeof image === "string" && image.length <= 600000 &&
+    /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(image)
+    : image === undefined && (Object.hasOwn(symbols, symbol) || /^(game|flag)-[a-z0-9-]+$/.test(symbol));
+  return valid && Number.isInteger(symbolSize) && symbolSize >= 50 && symbolSize <= 150
+    && Number.isInteger(rotation) && rotation >= -180 && rotation <= 180
+    && ["between","before","after"].includes(position)
+    && [value.stripe, value.ink, value.symbolInk ?? value.ink].every(color => /^#[a-f0-9]{6}$/i.test(color))
+    && typeof value.text === "string" && value.text.length <= 32 && !/[\r\n\t]/.test(value.text)
+    && Number.isInteger(value.repeat) && value.repeat >= 1 && value.repeat <= 4
+    && Number.isInteger(value.width) && value.width >= 1 && value.width <= 80;
+}
+
 export type Finish = {color: string; finish: "solid" | "gloss" | "satin" | "matte" | "metallic";
   gloss: number; metal: number; flakes: number; clear: number; cover?: boolean};
 export type Coats = Record<number, Finish>;
@@ -70,10 +96,18 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
         coats[id] = coat;
       }
     }
+    const sidewalls = data.sidewalls ?? {};
+    if (typeof sidewalls !== "object" || Array.isArray(sidewalls)) return null;
+    for (const corner of Object.keys(sidewalls)) {
+      const design = sidewalls[corner];
+      // Older drafts stored the two pinstripe colour presets as separate styles.
+      if (design?.style === "redline" || design?.style === "goldline") design.style = "pinstripe";
+      if (!["LF","RF","LR","RR"].includes(corner) || !validSidewall(design)) return null;
+    }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if (!Object.keys(coats).length || !skins.includes(base)) return null;
-    return {coats, skin: base as string, active: data.active !== false};
+    if ((!Object.keys(coats).length && !Object.keys(sidewalls).length) || !skins.includes(base)) return null;
+    return {coats, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 

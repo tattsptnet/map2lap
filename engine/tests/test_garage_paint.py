@@ -60,6 +60,52 @@ class GaragePaintTest(unittest.TestCase):
         self.assertEqual(body["paint"], [[0, "body", [0, 6]], [1, "body", [6, 6]]])
         self.assertFalse(glass.get("paint"))
 
+    def test_rubber_appends_after_existing_regions_and_colours_both_rolling_maps(self):
+        for path in self.root.glob("*.kn5"):
+            model = kn5.read(path)
+            tyre = kn5.Material("EXT_Wheel", "ksTyres", 0, 0, 0, [],
+                                [("txDiffuse", 0, "rubber.dds"), ("txNormal", 1, "normal.dds"),
+                                 ("txBlur", 3, "rolling.dds"), ("txNormalBlur", 4, "normal_blur.dds")])
+            tree = model["root"]
+            for corner, x in (("LF", 1), ("RF", -1)):
+                matrix = np.eye(4)
+                matrix[3, 0] = x
+                v = np.zeros(3, kn5.VERTEX)
+                v["pos"] = [(0, 0, .3), (0, .3, 0), (0, 0, -.3)]
+                tread = kn5.Node(2, "rubber", 1, visible=1, vertices=v, indices=[0, 1, 2],
+                                 material=2, bs_center=(0, 0, 0))
+                tree.children.insert(0, kn5.Node(1, "WHEEL_"+corner, 1, matrix=matrix.ravel(), children=[tread]))
+            textures = [(n, b) for n, _, b in model["textures"]]
+            for filename, grey in (("rubber.dds", 40), ("rolling.dds", 55)):
+                data = BytesIO()
+                Image.new("RGBA", (4, 4), (grey, grey, grey, 140)).save(data, "DDS")
+                textures.append((filename, data.getvalue()))
+            kn5.write(path, textures, model["materials"]+[tyre], tree)
+        raw, _ = garage.serve(self.ac, garage.appearance(self.ac, self.root.name, "red")["geometry"])
+        size, = struct.unpack_from("<I", raw)
+        right, left, body, _ = json.loads(raw[4:4+size])
+        self.assertEqual(right.get("paint"), [[0, "tyres", [0, 3]]])
+        self.assertEqual([b["paintStart"] for b in (body, right, left)], [0, 2, 3])
+        out = garage.install(self.ac, paint_request(self.ac, self.root.name, (RED, [3])))
+        copy = self.root.parent / out["id"]
+        self.assertEqual(garage.read_data(copy), garage.read_data(self.root))
+        for path in copy.glob("*.kn5"):
+            model = kn5.read(path)
+            right, left, body, _ = model["root"].children
+            self.assertEqual(right.children[0].material, 2)
+            self.assertEqual(body.material, 0)
+            painted = model["materials"][left.children[0].material]
+            self.assertEqual(painted.shader, "ksTyres")
+            maps = {k: v for k, _, v in painted.maps}
+            self.assertEqual(maps["txNormal"], "normal.dds")
+            self.assertEqual(maps["txNormalBlur"], "normal_blur.dds")
+            textures = {k: v for k, _, v in model["textures"]}
+            for slot in ("txDiffuse", "txBlur"):
+                r, g, b, a = Image.open(BytesIO(textures[maps[slot]])).getpixel((0, 0))
+                self.assertGreater(r, 120)
+                self.assertGreater(r, max(g, b))
+                self.assertEqual(a, 140)
+
     def test_initial_colour_follows_the_skin_detail_beneath_the_livery(self):
         for skin, colour in (("red", "#A81228"), ("blue", "#185AD9")):
             Image.new("RGBA", (4, 4), colour+"00").save(self.root / "skins" / skin / "metal_detail.dds")

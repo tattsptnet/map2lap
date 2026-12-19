@@ -1,0 +1,287 @@
+Map2Lap Garage decals
+
+Icons made by Carl Olsen, Caro Asercion, DarkZaitzev, Delapouite, Faithtoken, Lorc, Sbed, Skoll, Willdabeast for Game-icons.net
+https://game-icons.net/
+https://github.com/game-icons/icons/tree/82d948812bfe3f269ef8f731dcdb07b08160edc4
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+
+The icon backgrounds were removed and the icons rasterised. Tyre designs
+may recolour, resize, rotate, repeat and curve the artwork. Each entry below
+lists its title, artist and the path to the original SVG in the linked source.
+
+Checkered flag — Delapouite — delapouite/checkered-flag.svg
+Finish line — Delapouite — delapouite/finish-line.svg
+Race car — Skoll — skoll/race-car.svg
+F1 car — Skoll — skoll/f1-car.svg
+Car wheel — Delapouite — delapouite/car-wheel.svg
+Tyre — Lorc — lorc/tyre.svg
+Tire tracks — Delapouite — delapouite/tire-tracks.svg
+Steering wheel — Delapouite — delapouite/steering-wheel.svg
+Speedometer — Delapouite — delapouite/speedometer.svg
+Gear stick — Delapouite — delapouite/gear-stick.svg
+Gear stick pattern — Delapouite — delapouite/gear-stick-pattern.svg
+Full motorcycle helmet — Delapouite — delapouite/full-motorcycle-helmet.svg
+Trophy — Lorc — lorc/trophy.svg
+Trophy cup — Delapouite — delapouite/trophy-cup.svg
+Podium winner — Delapouite — delapouite/podium-winner.svg
+Stopwatch — Skoll — skoll/stopwatch.svg
+Sport medal — Delapouite — delapouite/sport-medal.svg
+Gas pump — Delapouite — delapouite/gas-pump.svg
+Fuel tank — Delapouite — delapouite/fuel-tank.svg
+Oil can — Delapouite — delapouite/oil-can.svg
+Spark plug — Delapouite — delapouite/spark-plug.svg
+Car battery — Delapouite — delapouite/car-battery.svg
+Car key — Delapouite — delapouite/car-key.svg
+Auto repair — Lorc — lorc/auto-repair.svg
+Flat tire — Delapouite — delapouite/flat-tire.svg
+Mechanic garage — Delapouite — delapouite/mechanic-garage.svg
+Gears — Lorc — lorc/gears.svg
+Big gear — DarkZaitzev — darkzaitzev/big-gear.svg
+Wrench — Sbed — sbed/wrench.svg
+Tire iron cross — Delapouite — delapouite/tire-iron-cross.svg
+Traffic lights green — Delapouite — delapouite/traffic-lights-green.svg
+Traffic cone — Delapouite — delapouite/traffic-cone.svg
+Road — Delapouite — delapouite/road.svg
+Horizon road — Delapouite — delapouite/horizon-road.svg
+Mountain road — Delapouite — delapouite/mountain-road.svg
+Crossroad — Delapouite — delapouite/crossroad.svg
+Turbine — Delapouite — delapouite/turbine.svg
+Car seat — Delapouite — delapouite/car-seat.svg
+Car door — Delapouite — delapouite/car-door.svg
+Monkey wrench — Delapouite — delapouite/monkey-wrench.svg
+Laurels trophy — Delapouite — delapouite/laurels-trophy.svg
+Medal — Lorc — lorc/medal.svg
+Star medal — Delapouite — delapouite/star-medal.svg
+Diamond trophy — Delapouite — delapouite/diamond-trophy.svg
+Ribbon medal — Delapouite — delapouite/ribbon-medal.svg
+Podium — Delapouite — delapouite/podium.svg
+Home garage — Delapouite — delapouite/home-garage.svg
+Tow truck — Delapouite — delapouite/tow-truck.svg
+Truck — Delapouite — delapouite/truck.svg
+Tire iron — Delapouite — delapouite/tire-iron.svg
+Flame — Carl Olsen — carl-olsen/flame.svg
+Flame spin — Lorc — lorc/flame-spin.svg
+Flame claws — Lorc — lorc/flame-claws.svg
+Fireball — Lorc — lorc/fireball.svg
+Fire tail — Lorc — lorc/fire-tail.svg
+Fire wave — Lorc — lorc/fire-wave.svg
+Fire dash — Lorc — lorc/fire-dash.svg
+Afterburn — Lorc — lorc/afterburn.svg
+Fire ring — Lorc — lorc/fire-ring.svg
+Fire breath — Lorc — lorc/fire-breath.svg
+Burning meteor — Lorc — lorc/burning-meteor.svg
+Comet spark — Lorc — lorc/comet-spark.svg
+Evil comet — Lorc — lorc/evil-comet.svg
+Meteor impact — Lorc — lorc/meteor-impact.svg
+Fast arrow — Lorc — lorc/fast-arrow.svg
+Supersonic arrow — Lorc — lorc/supersonic-arrow.svg
+Winged arrow — Lorc — lorc/winged-arrow.svg
+Charged arrow — Lorc — lorc/charged-arrow.svg
+Energy arrow — Lorc — lorc/energy-arrow.svg
+Spiral arrow — Lorc — lorc/spiral-arrow.svg
+Lightning arc — Lorc — lorc/lightning-arc.svg
+Power lightning — Lorc — lorc/power-lightning.svg
+Hypersonic bolt — Lorc — lorc/hypersonic-bolt.svg
+Heavy lightning — Lorc — lorc/heavy-lightning.svg
+Sonic lightning — Lorc — lorc/sonic-lightning.svg
+Lightning trio — Lorc — lorc/lightning-trio.svg
+Lightning slashes — Lorc — lorc/lightning-slashes.svg
+Lightning flame — Delapouite — delapouite/lightning-flame.svg
+Lightning storm — Lorc — lorc/lightning-storm.svg
+Chain lightning — Willdabeast — willdabeast/chain-lightning.svg
+Thunderball — Lorc — lorc/thunderball.svg
+Thunder struck — Lorc — lorc/thunder-struck.svg
+Plasma bolt — Lorc — lorc/plasma-bolt.svg
+Arcing bolt — Lorc — lorc/arcing-bolt.svg
+Claw slashes — Lorc — lorc/claw-slashes.svg
+Triple claws — Lorc — lorc/triple-claws.svg
+Crossed claws — Lorc — lorc/crossed-claws.svg
+Swirl ring — Lorc — lorc/swirl-ring.svg
+Ink swirl — Lorc — lorc/ink-swirl.svg
+Whirlwind — Lorc — lorc/whirlwind.svg
+Windy stripes — Lorc — lorc/windy-stripes.svg
+Tribal gear — Delapouite — delapouite/tribal-gear.svg
+Tribal mask — Lorc — lorc/tribal-mask.svg
+Tribal shield — Delapouite — delapouite/tribal-shield.svg
+Tribal pendant — Delapouite — delapouite/tribal-pendant.svg
+Arrow wings — Delapouite — delapouite/arrow-wings.svg
+Wingfoot — Lorc — lorc/wingfoot.svg
+Fire flower — Delapouite — delapouite/fire-flower.svg
+Fire ray — Lorc — lorc/fire-ray.svg
+Flame tunnel — Lorc — lorc/flame-tunnel.svg
+Eagle emblem — Lorc — lorc/eagle-emblem.svg
+Eagle head — Delapouite — delapouite/eagle-head.svg
+Batwing emblem — Lorc — lorc/batwing-emblem.svg
+Winged emblem — Lorc — lorc/winged-emblem.svg
+Condor emblem — Lorc — lorc/condor-emblem.svg
+Steelwing emblem — Lorc — lorc/steelwing-emblem.svg
+Angel wings — Lorc — lorc/angel-wings.svg
+Heart wings — Delapouite — delapouite/heart-wings.svg
+Winged shield — Lorc — lorc/winged-shield.svg
+Feathered wing — Lorc — lorc/feathered-wing.svg
+Lion — Lorc — lorc/lion.svg
+Fox tail — Delapouite — delapouite/fox-tail.svg
+Wolf head — Lorc — lorc/wolf-head.svg
+Direwolf — Lorc — lorc/direwolf.svg
+Fox head — Lorc — lorc/fox-head.svg
+Bear head — Delapouite — delapouite/bear-head.svg
+Deer head — Caro Asercion — caro-asercion/deer-head.svg
+Elephant head — Delapouite — delapouite/elephant-head.svg
+Bull — Lorc — lorc/bull.svg
+Charging bull — Delapouite — delapouite/charging-bull.svg
+Bull horns — Lorc — lorc/bull-horns.svg
+Cobra — Skoll — skoll/cobra.svg
+Snake — Lorc — lorc/snake.svg
+Scorpion — Lorc — lorc/scorpion.svg
+Masked spider — Lorc — lorc/masked-spider.svg
+Shark fin — Delapouite — delapouite/shark-fin.svg
+Dolphin — Delapouite — delapouite/dolphin.svg
+Whale tail — Delapouite — delapouite/whale-tail.svg
+Horse head — Lorc — lorc/horse-head.svg
+Unicorn — Delapouite — delapouite/unicorn.svg
+Cat — Lorc — lorc/cat.svg
+Paw print — Lorc — lorc/paw-print.svg
+Raven — Lorc — lorc/raven.svg
+Barn owl — Caro Asercion — caro-asercion/barn-owl.svg
+Falcon moon — Delapouite — delapouite/falcon-moon.svg
+Dragon head — Lorc — lorc/dragon-head.svg
+Double dragon — Lorc — lorc/double-dragon.svg
+Dragon spiral — Lorc — lorc/dragon-spiral.svg
+Dragonfly — Lorc — lorc/dragonfly.svg
+Bee — Lorc — lorc/bee.svg
+Flower emblem — Delapouite — delapouite/flower-emblem.svg
+Lotus flower — Lorc — lorc/lotus-flower.svg
+Clover — Sbed — sbed/clover.svg
+Crown — Lorc — lorc/crown.svg
+Crowned heart — Lorc — lorc/crowned-heart.svg
+Laurels — Lorc — lorc/laurels.svg
+Fleur de lys — Delapouite — delapouite/fleur-de-lys.svg
+Griffin shield — Delapouite — delapouite/griffin-shield.svg
+Flat paw print — Lorc — lorc/flat-paw-print.svg
+Bat wing — Lorc — lorc/bat-wing.svg
+Death skull — Sbed — sbed/death-skull.svg
+Skull crossed bones — Lorc — lorc/skull-crossed-bones.svg
+Skull bolt — Lorc — lorc/skull-bolt.svg
+Thunder skull — Lorc — lorc/thunder-skull.svg
+Burning skull — Skoll — skoll/burning-skull.svg
+Crowned skull — Lorc — lorc/crowned-skull.svg
+Spade skull — Lorc — lorc/spade-skull.svg
+Skull shield — Lorc — lorc/skull-shield.svg
+Pirate flag — Delapouite — delapouite/pirate-flag.svg
+Pirate skull — Lorc — lorc/pirate-skull.svg
+Ghost — Lorc — lorc/ghost.svg
+Alien skull — Lorc — lorc/alien-skull.svg
+Alien egg — Delapouite — delapouite/alien-egg.svg
+Alien fire — Lorc — lorc/alien-fire.svg
+Robot helmet — Delapouite — delapouite/robot-helmet.svg
+Robot golem — Lorc — lorc/robot-golem.svg
+Daemon skull — Lorc — lorc/daemon-skull.svg
+Imp — Lorc — lorc/imp.svg
+Devil mask — Delapouite — delapouite/devil-mask.svg
+Oni — Delapouite — delapouite/oni.svg
+Gas mask — Skoll — skoll/gas-mask.svg
+Ninja head — DarkZaitzev — darkzaitzev/ninja-head.svg
+Samurai helmet — Delapouite — delapouite/samurai-helmet.svg
+Spartan helmet — Delapouite — delapouite/spartan-helmet.svg
+Viking helmet — Delapouite — delapouite/viking-helmet.svg
+Crested helmet — Lorc — lorc/crested-helmet.svg
+Wizard staff — Lorc — lorc/wizard-staff.svg
+Magic swirl — Lorc — lorc/magic-swirl.svg
+Crystal ball — Lorc — lorc/crystal-ball.svg
+Alien stare — Lorc — lorc/alien-stare.svg
+Rolling dices — Delapouite — delapouite/rolling-dices.svg
+Dice six faces six — Delapouite — delapouite/dice-six-faces-six.svg
+Perspective dice six — Delapouite — delapouite/perspective-dice-six.svg
+Dice fire — Delapouite — delapouite/dice-fire.svg
+Card joker — Delapouite — delapouite/card-joker.svg
+Diamonds smile — Lorc — lorc/diamonds-smile.svg
+Happy skull — Lorc — lorc/happy-skull.svg
+Sunglasses — Delapouite — delapouite/sunglasses.svg
+Gamepad — Delapouite — delapouite/gamepad.svg
+Joystick — Delapouite — delapouite/joystick.svg
+Rocket — Lorc — lorc/rocket.svg
+Space shuttle — Delapouite — delapouite/space-shuttle.svg
+UFO — Delapouite — delapouite/ufo.svg
+Astronaut helmet — Delapouite — delapouite/astronaut-helmet.svg
+Space suit — Lorc — lorc/space-suit.svg
+Starfighter — Delapouite — delapouite/starfighter.svg
+Guitar — Lorc — lorc/guitar.svg
+Headphones — Delapouite — delapouite/headphones.svg
+Eyeball — Lorc — lorc/eyeball.svg
+Ninja mask — Lorc — lorc/ninja-mask.svg
+Plain circle — Delapouite — delapouite/plain-circle.svg
+Plain square — Delapouite — delapouite/plain-square.svg
+Square — Delapouite — delapouite/square.svg
+Nested hexagons — Delapouite — delapouite/nested-hexagons.svg
+Moebius triangle — Lorc — lorc/moebius-triangle.svg
+Triangle target — Delapouite — delapouite/triangle-target.svg
+Cut diamond — Lorc — lorc/cut-diamond.svg
+Diamonds — Skoll — skoll/diamonds.svg
+Spades — Skoll — skoll/spades.svg
+Clubs — Skoll — skoll/clubs.svg
+Hearts — Skoll — skoll/hearts.svg
+Suits — Lorc — lorc/suits.svg
+Yin yang — Delapouite — delapouite/yin-yang.svg
+Triple yin — Lorc — lorc/triple-yin.svg
+Triquetra — Delapouite — delapouite/triquetra.svg
+Diamond hard — Lorc — lorc/diamond-hard.svg
+Over infinity — Lorc — lorc/over-infinity.svg
+Knot — Delapouite — delapouite/knot.svg
+Pentagram rose — Lorc — lorc/pentagram-rose.svg
+Prism — Delapouite — delapouite/prism.svg
+Justice star — Lorc — lorc/justice-star.svg
+Polar star — Delapouite — delapouite/polar-star.svg
+Round star — Delapouite — delapouite/round-star.svg
+Seven pointed star — Delapouite — delapouite/seven-pointed-star.svg
+Ninja star — Faithtoken — faithtoken/ninja-star.svg
+Star swirl — Lorc — lorc/star-swirl.svg
+Moebius star — Lorc — lorc/moebius-star.svg
+Rainbow star — Lorc — lorc/rainbow-star.svg
+Stars stack — Delapouite — delapouite/stars-stack.svg
+Star cycle — Lorc — lorc/star-cycle.svg
+Sun — Lorc — lorc/sun.svg
+Moon — Lorc — lorc/moon.svg
+Striped sun — Delapouite — delapouite/striped-sun.svg
+Sunbeams — Lorc — lorc/sunbeams.svg
+Heraldic sun — Caro Asercion — caro-asercion/heraldic-sun.svg
+Moon orbit — Delapouite — delapouite/moon-orbit.svg
+Snowflake 1 — Lorc — lorc/snowflake-1.svg
+Snowflake 2 — Lorc — lorc/snowflake-2.svg
+Orbital — Lorc — lorc/orbital.svg
+Orbit — Skoll — skoll/orbit.svg
+Atom — Skoll — skoll/atom.svg
+Bullseye — Skoll — skoll/bullseye.svg
+On target — Lorc — lorc/on-target.svg
+Shield — Sbed — sbed/shield.svg
+Round shield — Willdabeast — willdabeast/round-shield.svg
+Nested hearts — Delapouite — delapouite/nested-hearts.svg
+Heart beats — Delapouite — delapouite/heart-beats.svg
+Cube — Delapouite — delapouite/cube.svg
+Hexagonal nut — Delapouite — delapouite/hexagonal-nut.svg
+Crystal growth — Lorc — lorc/crystal-growth.svg
+
+Flags from flag-icons 7.9.0, rasterised from the 4x3 SVG collection.
+https://github.com/lipis/flag-icons/tree/v7.9.0
+
+The MIT License (MIT)
+
+Copyright (c) 2013 Panayiotis Lipiridis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

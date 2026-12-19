@@ -7,8 +7,10 @@ import {makeTexture} from "./texture";
 import {oneByOne} from "./taskQueue";
 import {studio, contactPatch} from "./garageStudio";
 import {garageElevation} from "./garageElevation";
+import {SidewallPrints} from "./garageSidewall";
 import {Spray} from "./garageSpray";
-import {paintValues, type Coats, type Finish, type PaintRegion} from "./garagePaint";
+import {GarageHover} from "./garageHover";
+import {paintValues, type Coats, type Finish, type PaintRegion, type Sidewalls} from "./garagePaint";
 import {PartLayout, type PieceInfo, type Inspection} from "./garageLayout";
 
 interface Paint {name: string; shader: string; map: string | null; detail: string | null; repeat: number;
@@ -96,17 +98,40 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   scene.add(car);
   let frame = 0, ready = false, autoFit = true, angle: Angle = "Reset";
   const layout = new PartLayout(), stock = new THREE.Group(), target = new THREE.Vector3();
-  const spray = new Spray();
+  const spray = new Spray(), prints = new SidewallPrints(), hover = new GarageHover();
+  spray.group.add(prints.group);
   let palette: Coats = {}, pickZone: ((id?: number) => void) | null = null;
+  let previewIds: (id: number) => number[];
   let finishes: Paint[] = [];
-  car.add(stock, layout.group, spray.group);
+  car.add(stock, layout.group, spray.group, hover.group);
   let inspection: Inspection | null = null, patch: THREE.Mesh | undefined;
   let length = 4.5, focusSize = 0;
   const render = () => {
     if (frame || !ready || signal.aborted) return;
     frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, camera); });
   };
+  let closeUp = false;
+  function wheelOrbit(active: boolean) {
+    controls.enablePan = active;
+    controls.maxPolarAngle = Math.PI / 2;
+    if (!active) return;
+    // The hub is above the floor. Allow looking up at it until the near plane
+    // reaches the concrete. Panning or zooming out can also lower the eye.
+    const lift = camera.near - Math.min(camera.position.y, controls.target.y);
+    if (lift > 0) {
+      camera.position.y += lift;
+      controls.target.y += lift;
+    }
+    const clearance = controls.target.y - camera.near;
+    controls.maxPolarAngle += Math.asin(Math.min(1, clearance / controls.getDistance()));
+  }
   function position(next: Angle) {
+    if (closeUp) {
+      closeUp = false;
+      wheelOrbit(false);
+      controls.target.copy(target);
+      controls.minDistance = 1;
+    }
     angle = next;
     autoFit = true;
     const spread = inspection?.spread ?? 0;
@@ -118,7 +143,38 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     layout.frame(camera, car.position, canvas.clientWidth || 1, canvas.clientHeight || 1, inspection);
     render();
   }
+  function focusPaint(ids: number[] | null, keepView = false) {
+    if (!ids?.length) {
+      if (closeUp) position(angle);
+      return;
+    }
+    if (keepView && controls.enablePan) return;
+    const {box, corner} = spray.focus(ids, camera.position.clone().sub(car.position));
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3());
+    box.getCenter(controls.target).add(car.position);
+    const direction = controls.target.clone().sub(target);
+    if (corner) direction.set(corner[0] === "L" ? -1 : 1, 0, 0);
+    else {
+      // Look down on horizontal panels and approach doors from their own side.
+      direction.y = Math.max(.15, direction.y);
+      if (size.y < Math.min(size.x, size.z)) direction.y += direction.length();
+    }
+    // Leave room for the tyre shoulder and nearby bodywork even on a deep rim.
+    // For small trim without a hub, keep at least a hand's breadth of context.
+    const span = corner ? size.y * 1.18 : Math.max(.18, size.length()) * 1.4;
+    const distance = Math.min(controls.maxDistance, 2*span + size.x/2);
+    closeUp = true;
+    autoFit = false;
+    controls.minDistance = .12;
+    camera.position.copy(direction).setLength(distance).add(controls.target);
+    wheelOrbit(!!corner);
+    controls.update();
+    layout.closeUp(camera, canvas.clientWidth || 1, canvas.clientHeight || 1, span, distance);
+    render();
+  }
   function resize() {
+    clearHover();
     const {clientWidth: width, clientHeight: height} = canvas;
     if (!width || !height) return;
     camera.aspect = width / height;
@@ -133,35 +189,65 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   // OrbitControls also starts on a stationary tap to inspect a piece. Keep
   // automatic framing until the driver actually moves the camera.
   let navigating = false;
-  controls.addEventListener("start", () => { navigating = true; });
+  controls.addEventListener("start", () => { navigating = true; clearHover(); });
   controls.addEventListener("end", () => { navigating = false; });
   controls.addEventListener("change", () => {
+    clearHover();
     if (navigating) autoFit = false;
+    if (controls.enablePan) wheelOrbit(true);
     render();
   });
+  const ray = new THREE.Raycaster(), point = new THREE.Vector2();
+  function hitAt(x: number, y: number) {
+    const box = canvas.getBoundingClientRect();
+    point.set((x-box.left)*2/box.width-1, 1-(y-box.top)*2/box.height);
+    ray.setFromCamera(point, camera);
+    if (pickZone) return spray.pick(ray, stock);
+    layout.group.updateWorldMatrix(true, true);
+    return layout.pick(ray);
+  }
+  let hoverFrame = 0, hovered: number | undefined;
+  function clearHover() {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = 0;
+    if (hovered == null) return;
+    hovered = undefined;
+    hover.clear();
+    render();
+  }
+  // Mouse motion can outpace rendering. Only raycast the latest position per frame.
+  canvas.addEventListener("pointermove", event => {
+    if (!ready || (!inspection && !pickZone) || navigating || event.buttons || event.pointerType !== "mouse") return;
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      const id = hitAt(event.clientX, event.clientY);
+      if (id === hovered) return;
+      hover.clear();
+      hovered = id;
+      if (id != null) {
+        if (pickZone) spray.preview(previewIds(id), hover);
+        else layout.preview(id, hover);
+      }
+      render();
+    });
+  }, {signal});
+  canvas.addEventListener("pointerleave", clearHover, {signal});
+  canvas.addEventListener("pointercancel", clearHover, {signal});
   let start: THREE.Vector2 | undefined;
   canvas.addEventListener("pointerdown", event => {
     start = (inspection || pickZone) && event.button === 0 && event.isPrimary ? new THREE.Vector2(event.clientX, event.clientY) : undefined;
   }, {signal});
   canvas.addEventListener("pointerup", event => {
     if (!start || (!inspection && !pickZone) || !ready || !event.isPrimary) return;
-    const point = new THREE.Vector2(event.clientX, event.clientY);
-    if (point.distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
-    const box = canvas.getBoundingClientRect();
-    point.set((point.x-box.left)*2/box.width-1, 1-(point.y-box.top)*2/box.height);
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(point, camera);
-    if (pickZone) {
-      pickZone(spray.pick(ray, stock));
-      return;
-    }
-    layout.group.updateWorldMatrix(true, true);
-    pick(layout.pick(ray));
+    if (point.set(event.clientX, event.clientY).distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
+    (pickZone ?? pick)(hitAt(event.clientX, event.clientY));
   }, {signal});
 
   let elevation: ReturnType<typeof garageElevation> | undefined;
   let diagram: HTMLCanvasElement | null = null;
   function inspect(next: Inspection | null, elevationCanvas: HTMLCanvasElement | null = null, loaded = false) {
+    clearHover();
     const last = inspection;
     const redraw = loaded || elevationCanvas !== diagram || !!last !== !!next || last?.selected !== next?.selected ||
       last?.picked !== next?.picked || last?.edits !== next?.edits || last?.hidden !== next?.hidden;
@@ -179,6 +265,8 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     const changed = !!last !== !!next || !!last?.solo !== !!next?.solo ||
       next?.solo && (last?.selected !== next.selected || last?.picked !== next.picked);
     if (loaded || changed || last?.spread !== next?.spread || last?.edits !== next?.edits) {
+      closeUp = false;
+      wheelOrbit(false);
       focusSize = 0;
       controls.target.copy(target);
       if (next?.solo) {
@@ -198,10 +286,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   let releaseStudio: (() => void) | undefined;
   let selected = new Set<string>();
   const inflight = new Set<string>();
-  let failure = "", painting = true;
+  let failure = "", printError = "", painting = true;
   function status() {
     if (signal.aborted) return;
-    report(failure || (!ready ? "Preparing showroom…" : painting ? "Applying livery…" :
+    report(failure || printError || (!ready ? "Preparing showroom…" : painting ? "Applying livery…" :
       [...selected].some(key => !parts.has(key)) ? "Fitting parts…" : ""));
   }
   async function fit(key: string) {
@@ -255,9 +343,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     signal.throwIfAborted();
     releaseStudio = studio(renderer, scene);
     const placeholder = new THREE.MeshStandardMaterial();
-    for (const {geometry, material, pieces, paint} of model) {
+    for (const {geometry, material, pieces, paint, paintStart, wheel, upright} of model) {
       const mesh = new THREE.Mesh(geometry, placeholder);
-      spray.add(mesh, material, layout.profile.length, paint);
+      spray.add(mesh, material, layout.profile.length, paint, wheel ?? upright, paintStart);
+      if (wheel?.sidewall && paint?.some(([,zone]) => zone === "tyres")) prints.add(geometry, wheel);
       layout.add(mesh, pieces ?? [[geometry.index!.count, "body", "other"]], material);
       if (!surfaces.has(material)) surfaces.set(material, []);
       surfaces.get(material)!.push(mesh);
@@ -317,20 +406,28 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       if (!signal.aborted) { failure = "Could not load this car in 3D. Select another model."; status(); }
     }
   }
-  function respray(coats: Coats, selectZone: ((id?: number) => void) | null) {
+  function respray(coats: Coats, selectZone: ((id?: number) => void) | null, preview: (id: number) => number[]) {
+    clearHover();
     pickZone = selectZone;
+    previewIds = preview;
     palette = coats;
     if (ready) spray.apply(coats, finishes);
     render();
   }
-  return {select, paint, position, inspect, respray, dispose() {
+  function mark(designs: Sidewalls) {
+    if (!signal.aborted) prints.apply(designs, render, error => { printError = error; status(); });
+  }
+  return {select, paint, position, inspect, respray, focusPaint, mark, dispose() {
     abort.abort();
+    clearHover();
     cancelAnimationFrame(frame);
     observer.disconnect();
     controls.dispose();
     releaseStudio?.();
     elevation?.dispose();
     layout.dispose();
+    hover.dispose();
+    prints.dispose();
     spray.dispose();
     for (const pending of images.values()) void pending.then(releaseTexture);
     stock.traverse(child => { if (child instanceof THREE.Mesh) child.material.map = null; });

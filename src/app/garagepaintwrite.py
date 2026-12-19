@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from app import garageassemblies, garagecoats, garagepaint, racecarassets
+from app import garageassemblies, garagecoats, garagepaint, garagesidewall, racecarassets
 from track import kn5
 
 
@@ -118,14 +118,17 @@ def _tree(node, splits, skin):
         yield from _tree(child, splits, skin)
 
 
-def _rewrite(source, target, layers, read, reference):
+def _rewrite(source, target, layers, read, reference, sidewalls):
     """Write all colours at one detail level, preserving materials and pixels of every unselected face."""
-    skin, groups, nodes = {}, {}, {}
+    skin, groups, nodes, pivots = {}, {}, {}, {}
     model = kn5.read(source, bind_pose=True, skin_bytes=skin)
     materials = model["materials"]
-    racecarassets._parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, {},
+    racecarassets._parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots,
                          showroom=True, mesh_nodes=nodes)
-    if reference is None:
+    main = reference is None
+    if not layers:
+        labels, reference = {}, {}
+    elif main:
         labels, reference = _original(groups, materials, layers)
     else:
         labels = _simplified(groups, materials, reference)
@@ -143,6 +146,8 @@ def _rewrite(source, target, layers, read, reference):
         for node, ids in zip(nodes[key], parts, strict=True):
             if ids.any():
                 splits[id(node)] = _split(node, ids, material)
+    if sidewalls:
+        garagesidewall.append(groups, nodes, pivots, materials, images, splits, sidewalls, main)
     if splits:
         with source.open("rb") as f, target.open("wb") as out:
             kn5._copy_header(f, out, None, materials, images)
@@ -153,7 +158,7 @@ def _rewrite(source, target, layers, read, reference):
     return reference
 
 
-def apply(root, stage, skin, models, layers):
+def apply(root, stage, skin, models, layers, sidewalls=None):
     """Install colours in the staged LODs, reading original textures in the same order as the showroom."""
     main = models[0]
     embedded, _ = racecarassets._header(main, racecarassets._stamp(main))
@@ -172,4 +177,4 @@ def apply(root, stage, skin, models, layers):
 
     reference = None
     for source in models:
-        reference = _rewrite(source, stage / source.name, layers, read, reference)
+        reference = _rewrite(source, stage / source.name, layers, read, reference, sidewalls)

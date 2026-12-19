@@ -1,0 +1,50 @@
+import {expect, test} from "bun:test";
+import * as THREE from "three";
+import {GarageHover} from "./garageHover";
+import {Spray} from "./garageSpray";
+
+test("wheel groups use the model hub and the painted triangles, even inside one piece", () => {
+  const shape = new THREE.BufferGeometry();
+  shape.setAttribute("position", new THREE.Float32BufferAttribute([
+    1, 0, 0, 1, .5, 0, 1, 0, .5,
+    1, .25, .25, 1, .26, .25, 1, .25, .26,
+    1, .45, .25, 1, .46, .25, 1, .45, .26,
+  ], 3));
+  shape.setIndex([0,1,2, 3,4,5, 6,7,8]);
+  const source = new THREE.Mesh(shape, new THREE.MeshStandardMaterial());
+  const spray = new Spray();
+  spray.add(source, 0, 0, [[0,"rims",[0,3]], [0,"rims",[3,3]], [1,"rims",[6,3]]],
+    {corner:"RR", pivot:[1,.25,.25], radius:.32});
+  spray.add(source, 0, 2, [[0,"rims",[0,3,6,3]]]);
+  expect(spray.regions.map(r => [r.corner, r.area])).toEqual([
+    ["RR","main"], ["RR","hub"], ["RR","outer"], [undefined,undefined],
+  ]);
+  expect(spray.bounds([1]).min.toArray()).toEqual([1,.25,.25]);
+  expect(spray.bounds([1,2]).max.y).toBeCloseTo(.46);
+  expect(spray.bounds([1]).max.y).toBeCloseTo(.26);
+  const tyre = spray.focus([2], new THREE.Vector3(2,0,0));
+  expect(tyre.box.getCenter(new THREE.Vector3()).toArray()).toEqual([1,.25,.25]);
+  expect(tyre.box.getSize(new THREE.Vector3()).y).toBeCloseTo(.64);
+  expect(tyre.box).toEqual(spray.focus([0,1,2], new THREE.Vector3()).box);
+  spray.dispose();
+});
+
+test("the hover tint uses only the requested paint triangles and leaves the original indices intact", () => {
+  const shape = new THREE.BoxGeometry();
+  const mesh = new THREE.Mesh(shape, new THREE.MeshStandardMaterial());
+  const spray = new Spray(), hover = new GarageHover();
+  spray.add(mesh, 0, 0, [[0, "rims", [0,3,9,3]], [1, "rims", [3,6]]]);
+  const original = shape.index!.array.slice();
+  spray.preview([0], hover);
+  const overlay = hover.group.children[0] as THREE.Mesh;
+  expect(overlay.geometry.drawRange.count).toBe(6);
+  expect([...overlay.geometry.index!.array.slice(0,6)]).toEqual([...original.slice(0,3), ...original.slice(9,12)]);
+  hover.clear();
+  expect(hover.group.children).toHaveLength(0);
+  spray.preview([0,1], hover);
+  expect(hover.group.children).toEqual([overlay]);
+  expect(overlay.geometry.drawRange.count).toBe(12);
+  expect(shape.index!.array).toEqual(original);
+  hover.dispose();
+  spray.dispose();
+});
