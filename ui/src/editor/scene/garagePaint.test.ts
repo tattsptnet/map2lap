@@ -63,6 +63,8 @@ test("sidewall-only drafts keep their base skin and reject invalid wheel control
   }
   expect(restore({LF: design})?.skin).toBe("red");
   expect(restore({LF: {...design,repeat:5}})).toBeNull();
+  expect(restore({LF: {...design,letterHeight:151}})).toBeNull();
+  expect(restore({LF: {...design,letterSpacing:-11}})).toBeNull();
   expect(restore({xx: design})).toBeNull();
 });
 

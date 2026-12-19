@@ -1,6 +1,8 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
 import {PartLayout, partSize, assemblySpread, type Inspection} from "./garageLayout";
+import {Spray} from "./garageSpray";
+import {presets} from "./garagePaint";
 
 function sample() {
   const shape = new THREE.BufferGeometry();
@@ -108,4 +110,53 @@ test("showroom parts ease between the current gap and the requested gap in eithe
   expect(assemblySpread(mid, 0, .5)).toBeCloseTo(.2);
   expect(assemblySpread(mid, 0, 1)).toBe(0);
   expect(assemblySpread(0, .8, 1.5)).toBe(.8);
+});
+
+test("a fitted rim keeps separate hardware meshes without any paint ranges", () => {
+  const {source, layout, initial} = sample();
+  layout.reset();
+  layout.rim(source, [], "LF");
+  layout.apply({...initial, spread:1});
+  expect(layout.profile.map(piece => piece.role)).toEqual(["rims"]);
+  expect((layout.group.children[0] as THREE.Mesh).geometry.index!.count).toBe(9);
+  layout.dispose();
+});
+
+test("a tread or print follows each visible island of the tyre, including isolation", () => {
+  const {source, layout, initial} = sample();
+  const overlay = new THREE.Mesh(source.geometry.toNonIndexed(), new THREE.MeshStandardMaterial());
+  layout.overlay(source,overlay,[0,3,6]);
+  layout.apply({...initial, solo:true, picked:1, spread:1});
+  const visible = layout.group.children.filter(m => m.visible) as THREE.Mesh[];
+  expect(visible).toHaveLength(2);
+  expect(visible[0].position.toArray()).toEqual(visible[1].position.toArray());
+  expect([...visible[1].geometry.index!.array]).toEqual([3,4,5]);
+  layout.apply({...initial, hidden:new Set([1])});
+  expect(layout.group.children.every(m => !(m as THREE.Mesh).geometry.index!.array.includes(4))).toBe(true);
+  layout.dispose();
+});
+
+test("exploded paint follows the original triangles even when one piece spans two coats", () => {
+  const {source, layout, initial} = sample();
+  layout.reset();
+  layout.add(source, [[6,"body","shape"],[3,"hood","shape"]], 0);
+  const spray = new Spray();
+  spray.add(source, 0, 0, [[0,"body",[3,3]],[1,"hood",[6,3]]]);
+  spray.apply({0:{...presets.gloss,color:"#ff0000"},1:{...presets.matte,color:"#00ff00"}},[]);
+  layout.paint(spray.painted);
+  layout.apply({...initial, solo:true, selected:"body"});
+  const meshes = layout.group.children.filter(m => m.visible) as THREE.Mesh[];
+  expect(meshes).toHaveLength(2);
+  const coat = (spray.group.children[0] as THREE.Mesh).material as THREE.Material[];
+  expect(meshes.find(m => m.geometry.index!.getX(0) === 0)?.material).toBe(source.material);
+  expect(meshes.find(m => m.geometry.index!.getX(0) === 3)?.material).toBe(coat[1]);
+  layout.group.updateMatrixWorld(true);
+  for (const y of [.35,2.35]) expect(layout.pick(new THREE.Raycaster(
+    new THREE.Vector3(0,y,1),new THREE.Vector3(0,0,-1)))).toBe(0);
+  spray.apply({},[]);
+  layout.paint(spray.painted);
+  layout.apply(initial);
+  expect(layout.group.children.every(m => (m as THREE.Mesh).material === source.material)).toBe(true);
+  layout.dispose();
+  spray.dispose();
 });

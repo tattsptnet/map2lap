@@ -34,29 +34,33 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   const geometry = info.geometry;
   const scene = useRef<ReturnType<typeof garageView> | null>(null);
   const {report: profile, pick, inspection} = parts;
-  const {car, report: zones, rims, caps, sizes, coats, pick: pickZone, focus, keepView, treading, sidewalls, treads, previewIds} = shop;
+  const {car, report: zones, caps, sizes, coats, pick: pickZone, focus, keepView, treading, sidewalls, previewIds} = shop;
+  const rims = shop.preview?.rims ?? shop.rims;
+  const treads = shop.preview?.treads ?? shop.treads;
   useEffect(() => {
     const current = garageView(canvas.current!, geometry, report, profile, pick, zones);
     scene.current = current;
     return () => { current.dispose(); scene.current = null; };
   }, [geometry, report, profile, pick, zones]);
   useEffect(() => {
-    scene.current?.resizeWheels(compare || inspecting ? {} : sizes);
-  }, [geometry, sizes, compare, inspecting]);
+    scene.current?.resizeWheels(compare ? {} : sizes);
+  }, [geometry, sizes, compare]);
   useEffect(() => { scene.current?.paint(info); }, [info]);
   useEffect(() => { scene.current?.select(kit.front, kit.rear); }, [info, kit.front, kit.rear]);
   useEffect(() => {
     scene.current?.inspect(inspecting ? inspection : null, diagram?.current ?? null, !!diagram);
   }, [geometry, inspecting, inspection, diagram]);
   useEffect(() => {
-    scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null, previewIds, compare || inspecting);
-  }, [geometry, coats, compare, inspecting, painting, pickZone, previewIds]);
+    scene.current?.respray(compare ? {} : coats, painting && !compare ? pickZone : null, previewIds, compare);
+  }, [geometry, coats, compare, painting, pickZone, previewIds]);
+  const spinning = painting && !compare && shop.wheelZone && !shop.sizing && shop.wheel !== "other" ? shop.wheel : null;
+  useEffect(() => { scene.current?.playback(spinning, shop.playing); }, [geometry, spinning, shop.playing]);
   const inserts = new URLSearchParams(rims).toString();
   useEffect(() => { scene.current?.fitRims(inserts); }, [geometry, inserts]);
   useEffect(() => {
-    scene.current?.fitCaps(car, rims, compare || inspecting ? {} : caps);
-  }, [geometry, car, rims, caps, compare, inspecting]);
-  useEffect(() => { scene.current?.tread(compare || inspecting ? {} : treads, coats); }, [geometry, compare, inspecting, treads, coats]);
+    scene.current?.fitCaps(car, rims, compare ? {} : caps);
+  }, [geometry, car, rims, caps, compare]);
+  useEffect(() => { scene.current?.tread(compare ? {} : treads, coats); }, [geometry, compare, treads, coats]);
   useEffect(() => { scene.current?.mark(compare ? {} : sidewalls); }, [geometry, compare, sidewalls]);
   useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView, treading); }, [geometry, painting, focus, keepView, treading]);
   return <>
@@ -199,17 +203,18 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   const track = available.find(t => t.name === trackName) ?? available[0];
   const parts = useGarageParts(car.id, info?.geometry ?? "", car.edited);
   const diagram = useRef<HTMLCanvasElement>(null);
-  const shop = useGaragePaint(car.id, info, parts.inspection.edits, () => {
+  const shop = useGaragePaint(car.id, info, parts.assignments, () => {
     setCompare(false);
     setFailure("");
   });
   const numbers = useFigures(car.id, info?.tuning ? info.skin : "", kit, shop.sizes, shop.compound);
   const kitChanged = sections.some(([key]) => kit[key] !== "stock");
   const changed = shop.changed || kitChanged;
+  const shownParts = changed && !compare ? {...parts, modelLabel:"Custom build"} : parts;
   const affectsPhysics = kitChanged || shop.compound != null || !!shop.layers?.sizes;
   const physicsUnavailable = !!info?.tuning && (numbers.pending || !numbers.figures);
   const paintable = info?.paintable !== false && !!shop.groups.size;
-  const switchMode = (next: Mode) => { setCompare(false); setMode(next); };
+  const switchMode = (next: Mode) => { shop.setPlaying(false); setCompare(false); setMode(next); };
   const exportCar = async (exportMode?: ExportMode) => {
     setChoosingExport(false);
     setSaving(true);
@@ -285,7 +290,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
       busy={busy || saving || !!pending || !!message} physicsUnavailable={physicsUnavailable}
       cancel={() => setChoosingExport(false)} confirm={exportCar}/>}
     {view && createPortal(<div className={styles.stage}>
-      {info ? <Showroom info={info} name={car.name} kit={compare || inspecting ? STOCK : kit} report={report}
+      {info ? <Showroom info={info} name={car.name} kit={compare ? STOCK : kit} report={report}
                          message={message} parts={parts} inspecting={inspecting} diagram={customizing ? null : diagram}
                          shop={shop} painting={painting} compare={compare} />
         : <div className={styles.message} role="status">{error ?? "Reading car…"}</div>}
@@ -299,17 +304,17 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         {painting && (shop.wheelZone ? " · Right-drag to pan" : " · Pick a surface")}</div>
     </div>, view)}
     {details && createPortal(<div className={styles.inspector}>
-      <h2>{inspecting ? "Parts inspector" : painting ? "Customize" : tuning ? "Vehicle analysis" : "Vehicle overview"}</h2>
+      {!painting && <h2>{inspecting ? "Parts inspector" : tuning ? "Vehicle analysis" : "Vehicle overview"}</h2>}
       {painting && (paintable ? <PaintEditor shop={shop} donors={donors} disabled={saving || !!pending || compare} /> :
         <p className={styles.hint}>{error || message || "Choose an original car with editable paint."}</p>)}
-      {inspecting && <PartInspector parts={parts} materials={info?.materials ?? []} diagram={diagram} />}
+      {inspecting && <PartInspector parts={shownParts} materials={info?.materials ?? []} diagram={diagram} />}
       {info?.tuning && <div hidden={!tuning} className={styles.analysis}>
         {numbers.baseline && numbers.figures ? <Readout gears={gears} setGears={setGears}
           baseline={numbers.baseline} figures={compare ? numbers.baseline : numbers.figures} kit={compare ? STOCK : kit} /> :
           <p className={styles.hint}>{numbers.error || error || "Reading vehicle data…"}</p>}
       </div>}
       {assembled && (parts.profile.length
-        ? <VehicleOverview parts={parts} diagram={diagram} inspect={role => { parts.openGroup(role); switchMode("exploded"); }} />
+        ? <VehicleOverview parts={shownParts} diagram={diagram} inspect={role => { parts.openGroup(role); switchMode("exploded"); }} />
         : <p className={styles.hint}>{error || message || "Reading vehicle data…"}</p>)}
     </div>, details)}
   </>;

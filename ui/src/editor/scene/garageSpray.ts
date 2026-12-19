@@ -7,6 +7,7 @@ type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 type Insert = {mesh: Surface; corner: Wheel["corner"]; counts: number[]; start: number; revision: string;
   color?: string | null; masked: boolean};
 type Zone = {id: number; runs: number[]};
+export type PaintedSurface = {slots: Uint32Array; materials: THREE.MeshStandardMaterial[]};
 
 /** The same metal grain as garagecoats._swatch. Original livery alpha masks only the base colour. */
 function swatch(coat: Finish) {
@@ -87,8 +88,9 @@ export class Spray {
   private readonly boxes: THREE.Box3[] = [];
   readonly regions: PaintRegion[] = [];
   readonly group = new THREE.Group();
+  readonly painted = new Map<Surface, PaintedSurface>();
   private readonly batches: {source: Surface; copy: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial[]>;
-    zones: Zone[]; material: number; partition?: string; insert?: Insert}[] = [];
+    zones: Zone[]; material: number; partition?: string; slots?: Uint32Array; insert?: Insert}[] = [];
   private readonly finishes = new Map<string, THREE.MeshPhysicalMaterial>();
 
   add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length, insert?: Insert) {
@@ -113,6 +115,7 @@ export class Spray {
     const geometry = new THREE.BufferGeometry();
     for (const [k,v] of Object.entries(source.geometry.attributes)) geometry.setAttribute(k, v);
     const copy = new THREE.Mesh(geometry, [] as THREE.MeshStandardMaterial[]);
+    copy.pivot = source.pivot;
     copy.visible = false;
     this.group.add(copy);
     this.batches.push({source, copy, zones, material, insert});
@@ -213,6 +216,7 @@ export class Spray {
   }
 
   apply(coats: Coats, paints: {detail: string | null; shader: string}[], original = false) {
+    this.painted.clear();
     const used = new Set<string>();
     for (const mesh of this.hidden) mesh.visible = original;
     for (const {mesh} of this.inserts.values()) mesh.visible = !original;
@@ -241,10 +245,11 @@ export class Spray {
       // of painted faces or their sharing between coats changes.
       const signature = active.map(({id}, i) => id+"="+assignments[i]).join(",");
       if (batch.partition !== signature) {
-        regroup(copy.geometry, source.geometry.index!, active, assignments, materials.length);
+        batch.slots = regroup(copy.geometry, source.geometry.index!, active, assignments, materials.length);
         batch.partition = signature;
       }
       copy.material = materials;
+      this.painted.set(source, {slots: batch.slots!, materials});
       copy.castShadow = source.castShadow;
       copy.receiveShadow = source.receiveShadow;
     }
@@ -255,6 +260,7 @@ export class Spray {
   }
 
   dispose() {
+    this.painted.clear();
     for (const mat of this.finishes.values()) mat.dispose();
     for (const {copy} of this.batches) copy.geometry.dispose();
     this.group.clear();
@@ -279,4 +285,5 @@ function regroup(geometry: THREE.BufferGeometry, index: THREE.BufferAttribute, z
   const target = geometry.index!;
   for (let i=0; i<labels.length; i++) target.array[offset[labels[i]]++] = index.array[i];
   target.needsUpdate = true;
+  return labels;
 }

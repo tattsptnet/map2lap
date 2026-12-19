@@ -25,8 +25,11 @@ shallow rear blade can take its separate stays and endplates with it. For exampl
 spoiler and boot lid share a paint mesh but have separate edges. Node, parent and material names supply
 additional clues for ambiguous pieces such as interior door trim. They never define the cuts.
 
-[garageLayout.ts](../ui/src/editor/scene/garageLayout.ts) moves and picks the original index ranges,
-sharing the stock vertices and materials. Switching views animates the offsets and camera together.
+[garageLayout.ts](../ui/src/editor/scene/garageLayout.ts) moves and picks the current build.
+It shares the showroom vertices and paint materials. A paint boundary may split a draw while
+both sides retain one piece ID. Tread and sidewall triangles follow the source tyre islands.
+Centre caps and fitted body parts use their mounted transforms before the assemblies separate.
+Switching views animates the offsets and camera together.
 The spacing slider, isolated parts and reduced-motion preference use immediate positioning.
 The inspector measures each selection along the car's
 original axes in millimetres. [garageElevation.ts](../ui/src/editor/scene/garageElevation.ts) uses
@@ -39,8 +42,10 @@ Hover meshes and assembly slices detach shared vertex attributes before disposal
 buffer leaves the original tyre drawing an old size after a rim swap.
 
 [GarageParts.tsx](../ui/src/components/GarageParts.tsx)
-keeps manual assignments in this browser by car, geometry revision and partition version. Change the
-partition version when piece ordering or boundaries change. Visibility and spacing are transient.
+keeps manual assignments in this browser by car, geometry revision and partition version.
+Inspector rows map back to original piece IDs so replacing a wheel cannot move a saved correction
+onto another part. Temporary fitted pieces support selection and hiding without saved reassignments.
+Change the partition version when source piece ordering or boundaries change. Visibility and spacing are transient.
 Toggling individual pieces keeps an isolated assembly and its camera, even with every piece hidden.
 Inspection leaves the export, physical properties, lower detail meshes and source car unchanged.
 
@@ -66,6 +71,12 @@ Availability is tracked per surface so a missing sidewall cannot redirect an edi
 to all wheels. Unassigned regions remain selectable under Other when there are also
 known wheels. Picking a stock rim piece in 3D selects that piece alone. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
 estimates its label from its extent and distance to the hub in side view.
+
+[GarageSource](../ui/src/components/GarageSource.tsx) keeps rim and tread previews separate from the
+saved donor choices. Confirming a source commits the rim paint reset or default compound once.
+[WheelSpin](../ui/src/editor/scene/garageSpin.ts) turns wheel meshes and their paint, tread, sidewall
+and hover copies about the shared hub. Uprights stay fixed. The preview angle lives only in the scene
+and resets when leaving wheel editing.
 
 The camera frames the whole tyre from the hub pivot and rolling radius even for a single bolt. A group
 spanning several wheels frames the nearest matching wheel. Painting and restoring still use all selected
@@ -184,8 +195,9 @@ can share brake materials. A full brake disc inside the rim group blocks replace
 and an inner barrel share a shader, the showroom splits the draw at the original mesh boundary,
 preserving paint and piece IDs. Only the rubber receives the sidewall overlay.
 
-The showroom requests the fitted meshes alone and hides the matching stock batches. Exploded view and
-Compare stock show the original wheels. Each fitted rim initially inherits the first stock rim
+The showroom requests the fitted meshes alone and hides the matching stock batches. Exploded view
+uses the fitted rims, including separate hardware without paint ranges. Compare stock restores
+the original wheels. Each fitted rim initially inherits the first stock rim
 region’s finish. Painting a fitted piece saves the wheel’s own layers in `rimPaint`, keyed by
 corner, donor revision and local piece index. Changing another wheel can reorder the scene
 without moving the paint. Restoring a stock rim restores its original piece assignments.
@@ -227,7 +239,9 @@ both sides. A lower detail model without separate tyres gets no markings.
 
 Preview and export use the same circular artwork. Text starts at twelve o'clock and repeats at equal
 angles. An emblem goes halfway between text runs or starts at twelve when used alone. The stripe width
-is a percentage of the measured sidewall height. On very low profile tyres, short text stays clearer.
+is a percentage of the measured sidewall height. Letter height scales the automatically fitted size.
+Letter spacing adds a gap between characters as a percentage of their ink height. Long runs compress
+along the arc to leave room for the emblem and neighbouring repeats.
 The design covers existing artwork only under the printed pixels. It has no separate speed-blur shader.
 
 The [offline decal catalogue](../assets/garage/decals.zip) contains a JSON index and WebP images

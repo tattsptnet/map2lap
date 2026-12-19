@@ -11,7 +11,7 @@ export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twi
 export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
 export type CatalogueId = `game-${string}` | `flag-${string}`;
 export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink: string; width: number;
-  text: string; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
+  text: string; letterHeight?: number; letterSpacing?: number; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
 export type Corner = Wheel["corner"];
 export type CompoundChoice = number | {model: string; index: number};
@@ -24,11 +24,13 @@ export type Sidewalls = Partial<Record<Corner, Sidewall>>;
 
 function validSidewall(value: Sidewall) {
   if (!value || !Object.hasOwn(sidewallStyles, value.style)) return false;
-  const {symbol, image, symbolSize = 100, rotation = 0, position = "between"} = value;
+  const {symbol, image, symbolSize = 100, letterHeight = 100, letterSpacing = 0, rotation = 0, position = "between"} = value;
   const valid = symbol === "upload" ? typeof image === "string" && image.length <= 600000 &&
     /^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(image)
     : image === undefined && (Object.hasOwn(symbols, symbol) || /^(game|flag)-[a-z0-9-]+$/.test(symbol));
   return valid && Number.isInteger(symbolSize) && symbolSize >= 50 && symbolSize <= 150
+    && Number.isInteger(letterHeight) && letterHeight >= 50 && letterHeight <= 150
+    && Number.isInteger(letterSpacing) && letterSpacing >= -10 && letterSpacing <= 50
     && Number.isInteger(rotation) && rotation >= -180 && rotation <= 180
     && ["between","before","after"].includes(position)
     && [value.stripe, value.ink, value.symbolInk ?? value.ink].every(color => /^#[a-f0-9]{6}$/i.test(color))

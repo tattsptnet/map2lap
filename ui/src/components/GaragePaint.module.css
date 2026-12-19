@@ -52,6 +52,11 @@
 }
 .cover + .note { margin: -8px 0 12px; }
 .wheels { display: grid; gap: 6px; margin: -4px 0 16px; }
+.wheelRow { display: flex; align-items: center; gap: 6px; }
+.wheelRow label { flex: 1; min-width: 0; }
+.wheelRow .play { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px;
+  background: var(--raised); border: 1px solid var(--line); }
+.wheelRow .play:hover { color: var(--accent); border-color: var(--accent); }
 .wheels label { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); }
 .wheels select { width: 100%; min-width: 0; text-overflow: ellipsis; font-size: 13px; }
 .surface { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--raised); border-radius: 9px;

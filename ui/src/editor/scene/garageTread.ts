@@ -7,12 +7,13 @@ import {makeTexture} from "./texture";
 export type Band = {start: number; width: number; turns: number; runs: number[]};
 
 /** Map the measured crown like garagetread._wrap. Keep independent UVs at the angular seam. Pure. */
-export function treadGeometry(source: THREE.BufferGeometry, pivot: number[], band: Band) {
+export function treadGeometry(source: THREE.BufferGeometry, pivot: number[], band: Band, offsets?: number[]) {
   const {position, normal} = source.attributes;
   const {runs, start, width, turns} = band;
   const points: number[] = [], normals: number[] = [], uv: number[] = [];
   for (let k=0; k<runs.length; k+=2) {
     for (let i=runs[k]; i<runs[k]+runs[k+1]; i+=3) {
+      offsets?.push(i);
       const face = [0,1,2].map(j => source.index!.getX(i+j));
       const phase = face.map(j => Math.atan2(position.getZ(j)-pivot[2], position.getY(j)-pivot[1])/(2*Math.PI));
       const seam = Math.max(...phase)-Math.min(...phase) > .5;
@@ -43,6 +44,7 @@ export class TyreTreads {
     mesh.receiveShadow = true;
     this.group.add(mesh);
     this.meshes.push({corner,region,mesh});
+    return mesh;
   }
 
   async apply(sources: Treads, coats: Coats, signal: AbortSignal, render: () => void, report: (error:string) => void) {

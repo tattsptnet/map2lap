@@ -96,6 +96,14 @@ export function GarageSidewall({design, title, mixed, set}: {
     </div>
     <input className={styles.text} aria-label="Sidewall text" placeholder="Your text" maxLength={32}
       value={current.text} onChange={e => update({text:e.target.value})}/>
+    {current.text.trim() && <div className={styles.stripe}>
+      <label>Letter height<output>{current.letterHeight ?? 100}%</output>
+        <input type="range" min="50" max="150" value={current.letterHeight ?? 100} aria-label="Letter height"
+          onChange={e => update({letterHeight:e.target.valueAsNumber})}/></label>
+      <label>Letter spacing<output>{current.letterSpacing ?? 0}%</output>
+        <input type="range" min="-10" max="50" value={current.letterSpacing ?? 0} aria-label="Letter spacing"
+          onChange={e => update({letterSpacing:e.target.valueAsNumber})}/></label>
+    </div>}
     <div className={styles.options} role="group" aria-label="Sidewall symbol">
       {(Object.keys(symbols) as (keyof typeof symbols)[]).map(key =>
         <button key={key} aria-label={symbols[key]} title={symbols[key]} aria-pressed={current.symbol === key}
@@ -131,11 +139,11 @@ export function GarageSidewall({design, title, mixed, set}: {
         </div>
       </>}
     </div>}
-    <b>Repeat around tyre</b>
-    <div className={styles.options} role="group" aria-label="Sidewall repeats">
-      {[1,2,3,4].map(n => <button key={n} aria-label={n === 1 ? "1 repeat" : n+" repeats"}
-        disabled={!design} aria-pressed={current.repeat === n} onClick={() => update({repeat:n})}>{n}×</button>)}
-    </div>
+    <label className={styles.line}>Repeat around tyre
+      <select disabled={!design} value={current.repeat} onChange={e => update({repeat:Number(e.target.value)})}>
+        {[1,2,3,4].map(n => <option key={n} value={n}>{n}×</option>)}
+      </select>
+    </label>
     <p>Repeats start at the top. Leave the text empty to print symbols alone.</p>
   </div>;
 }

@@ -2,7 +2,7 @@ import * as THREE from "three";
 
 /** Fixed side elevation, sharing the stock vertices and the selected triangle ranges.
  * The highlight is visible through the shell, so even a brake disc can be located. */
-export function garageElevation(renderer: THREE.WebGLRenderer, stock: THREE.Group) {
+export function garageElevation(renderer: THREE.WebGLRenderer, surfaces: THREE.Mesh[]) {
   const width = 640, height = 256;
   const frame = new ImageData(width, height);
   const pixels = new Uint8Array(frame.data.buffer);
@@ -11,9 +11,7 @@ export function garageElevation(renderer: THREE.WebGLRenderer, stock: THREE.Grou
   scene.background = new THREE.Color(0x121b1e);
   const base = new THREE.MeshMatcapMaterial({color: 0xb5c9cc, side: THREE.DoubleSide});
   const highlight = new THREE.MeshBasicMaterial({color: 0x56f5da, depthTest: false, side: THREE.DoubleSide});
-  for (const mesh of stock.children) {
-    if (mesh instanceof THREE.Mesh) scene.add(new THREE.Mesh(mesh.geometry, base));
-  }
+  for (const mesh of surfaces) scene.add(new THREE.Mesh(mesh.geometry, base));
   const box = new THREE.Box3().setFromObject(scene);
   const size = box.getSize(new THREE.Vector3()), centre = box.getCenter(new THREE.Vector3());
   // Look down about one degree. Flat splitter faces otherwise disappear edge-on.

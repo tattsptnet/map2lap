@@ -1,0 +1,78 @@
+import {useId, useLayoutEffect, useRef, useState} from "react";
+import styles from "./GarageSource.module.css";
+
+/** Keep native selection and type-ahead, but show an in-page list so arrows can preview before Enter. */
+export function GarageSource({label, value, original, mixed, cars, loading, preview, choose}: {
+  label: string; value: string; original: string; mixed: string; cars: {id:string; name:string}[];
+  loading?: boolean; preview: (model?:string) => void; choose: (model:string) => void;
+}) {
+  const id = useId();
+  const field = useRef<HTMLSelectElement>(null);
+  const list = useRef<HTMLSelectElement>(null);
+  const [cursor, setCursor] = useState<string>();
+  const open = cursor !== undefined;
+  const options = <>
+    {value === "*" && <option value="*" disabled>{mixed}</option>}
+    <option value="">{original}</option>
+    {value && value !== "*" && !cars.some(c => c.id === value) &&
+      <option value={value} disabled>{loading ? "Loading…" : "Unavailable"}</option>}
+    {cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+  </>;
+  useLayoutEffect(() => {
+    const menu = list.current;
+    if (!menu) return;
+    const rect = field.current!.getBoundingClientRect();
+    const below = window.innerHeight-rect.bottom;
+    const above = below < rect.top && below < window.innerHeight*.36;
+    menu.style[above ? "bottom" : "top"] = (above ? window.innerHeight-rect.top : rect.bottom)+4+"px";
+    menu.style.right = window.innerWidth-rect.right+"px";
+    menu.style.minWidth = rect.width+"px";
+    menu.showPopover();
+    menu.focus({preventScroll:true});
+    menu.selectedOptions[0]?.scrollIntoView({block:"nearest"});
+    return () => menu.hidePopover();
+  }, [open]);
+  function browse(model: string) {
+    setCursor(model);
+    preview(model === value ? undefined : model);
+  }
+  function close(accept: boolean, focus = true) {
+    setCursor(undefined);
+    preview();
+    if (accept && cursor !== undefined && cursor !== value) choose(cursor);
+    if (focus) field.current?.focus({preventScroll:true});
+  }
+  return <>
+    <label htmlFor={id}>{label}
+      <select id={id} ref={field} disabled={loading} value={cursor ?? value} aria-expanded={open}
+        aria-controls={open ? id+"-choices" : undefined}
+        onMouseDown={e => { if (e.button === 0) e.preventDefault(); }}
+        onClick={() => open ? close(false) : setCursor(value)}
+        onKeyDown={e => {
+          if (!e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            const {options, selectedIndex} = e.currentTarget;
+            const step = e.key === "ArrowDown" ? 1 : -1;
+            let index = selectedIndex+step;
+            while (options[index]?.disabled) index += step;
+            browse(options[index]?.value ?? value);
+          } else if (["Enter"," ","F4"].includes(e.key) || e.altKey && e.key === "ArrowDown") {
+            e.preventDefault();
+            setCursor(value);
+          }
+        }}
+        onChange={e => choose(e.target.value)}>{options}</select>
+    </label>
+    {open && <select popover="manual" id={id+"-choices"} aria-label="Available cars" ref={list} className={styles.menu}
+      size={Math.max(2, Math.min(10, cars.length+1))} value={cursor} onChange={e => browse(e.target.value)}
+      onBlur={() => close(false, false)}
+      onClick={e => { if (e.target instanceof HTMLOptionElement && !e.target.disabled) close(true); }}
+      onKeyDown={e => {
+        if (["Enter"," ","Escape"].includes(e.key)) {
+          e.preventDefault();
+          e.stopPropagation();
+          close(e.key !== "Escape");
+        }
+      }}>{options}</select>}
+  </>;
+}

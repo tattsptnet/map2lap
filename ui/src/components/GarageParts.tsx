@@ -20,13 +20,35 @@ function savedGrouping(raw: string, geometry: string, count: number): Assignment
 
 /** An edit is a piece assignment, valid only for this exact revision of the car model. */
 export function useGarageParts(car: string, geometry: string, edited: boolean) {
-  const [profile, report] = useState<PieceInfo[]>([]);
+  const [profile, setProfile] = useState<PieceInfo[]>([]);
+  const [stockCount, setStockCount] = useState(0);
   const [stored, save] = useStored<string>("map2lap.garageParts."+car, "");
-  const edits = useMemo(() => savedGrouping(stored, geometry, profile.length), [stored, geometry, profile]);
+  const assignments = useMemo(() => savedGrouping(stored, geometry, stockCount), [stored, geometry, stockCount]);
+  // Fitted rims replace whole batches. Keep stored corrections and paint regions
+  // indexed by the original KN5 even when the inspector's rows have shifted.
+  const edits = useMemo(() => {
+    const result: Assignments = {};
+    profile.forEach(({stockId}, id) => {
+      if (stockId != null && assignments[stockId]) result[id] = assignments[stockId];
+    });
+    return result;
+  }, [assignments, profile]);
   const [choice, choose] = useState<Role | number>();
   const [hidden, hide] = useState<Set<number>>(() => new Set());
   const [solo, isolate] = useState(false);
   const [spread, setSpread] = useState(.55);
+  const previous = useRef<PieceInfo[]>([]);
+  const report = useCallback((pieces: PieceInfo[], count: number) => {
+    const last = previous.current;
+    if (last.length !== pieces.length || pieces.some((p,i) => p.stockId !== last[i].stockId || p.label !== last[i].label)) {
+      choose(undefined);
+      hide(new Set());
+      isolate(false);
+    }
+    previous.current = pieces;
+    setStockCount(count);
+    setProfile(pieces);
+  }, []);
   const picked = typeof choice === "number" && profile[choice] ? choice : undefined;
   const selected = typeof choice === "string" ? choice : picked == null ? undefined : edits[picked] ?? profile[picked].role;
   const inspection = useMemo<Inspection>(() => ({selected, picked, hidden, solo: !!selected && solo, spread, edits}),
@@ -83,8 +105,10 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
   }
   function assign(role: Role) {
     if (picked == null) return;
-    const updated = {...edits, [picked]: role};
-    if (profile[picked].role === role) delete updated[picked];
+    const {stockId} = profile[picked];
+    if (stockId == null) return;
+    const updated = {...assignments, [stockId]: role};
+    if (profile[picked].role === role) delete updated[stockId];
     save(JSON.stringify({version: 1, geometry, edits: updated}));
   }
   function reset() {
@@ -92,7 +116,7 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
     showAll();
   }
   const modelLabel = edited ? "Edited model" : "Original model";
-  return {profile, report, inspection, groups, modelLabel, pick, focus, openGroup, toggle, togglePiece, inspectPiece,
+  return {profile, report, assignments, inspection, groups, modelLabel, pick, focus, openGroup, toggle, togglePiece, inspectPiece,
     showAll, assign, reset, isolate, setSpread};
 }
 type Parts = ReturnType<typeof useGarageParts>;
@@ -181,7 +205,7 @@ function Pieces({parts, ids, materials}: {parts: Parts; ids: number[]; materials
     </div>
     <div className={styles.pieces} ref={list} role="group" aria-label="Assembly pieces">
       {ids.map((id, i) => {
-        const material = materials[profile[id].material]?.name || "Unpainted";
+        const material = profile[id].label || materials[profile[id].material]?.name || "Unpainted";
         const shown = visible(id);
         return <div key={id} className={styles.entry} data-visible={shown} data-active={picked === id}>
           <button onClick={() => parts.inspectPiece(id)} aria-pressed={picked === id}
@@ -263,7 +287,7 @@ export function PartInspector({parts, materials, diagram}: {
         {picked != null ? <button onClick={() => parts.togglePiece(picked)}>{allHidden ? "Show piece" : "Hide piece"}</button> :
           <button onClick={() => parts.toggle(selected)}>{allHidden ? "Show assembly" : "Hide assembly"}</button>}
       </div>}
-      {picked != null && <div className={styles.assign}>
+      {picked != null && profile[picked].stockId != null && <div className={styles.assign}>
         <label className="field">Assign piece
           <select value={selected} onChange={e => parts.assign(e.target.value as Role)}>
             {roles.map(r => <option key={r} value={r}>{names[r]}</option>)}

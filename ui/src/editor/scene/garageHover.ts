@@ -28,6 +28,7 @@ export class GarageHover {
     }
     const geometry = copy.geometry;
     if (!copy.parent) {
+      copy.pivot = source.pivot;
       copy.position.copy(shift);
       geometry.setDrawRange(0, 0);
       this.group.add(copy);

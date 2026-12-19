@@ -8,10 +8,13 @@ import {makeTexture} from "./texture";
 function printGeometry(source: THREE.BufferGeometry, wheel: Wheel) {
   const {centre, radius} = wheel.sidewall!, side = wheel.corner[0] === "L" ? -1 : 1;
   const {index, attributes: {position, normal}} = source;
-  const indices: number[] = [];
+  const indices: number[] = [], offsets: number[] = [];
   for (let i=0; i<index!.count; i+=3) {
     const a = index!.getX(i), b = index!.getX(i+1), c = index!.getX(i+2);
-    if (((position.getX(a)+position.getX(b)+position.getX(c))/3-centre)*side > 0) indices.push(a,b,c);
+    if (((position.getX(a)+position.getX(b)+position.getX(c))/3-centre)*side > 0) {
+      indices.push(a,b,c);
+      offsets.push(i);
+    }
   }
   if (!indices.length) return;
   const uv = new THREE.BufferAttribute(new Float32Array(position.count*2), 2);
@@ -23,7 +26,7 @@ function printGeometry(source: THREE.BufferGeometry, wheel: Wheel) {
   geometry.setAttribute("position", position);
   geometry.setAttribute("normal", normal);
   geometry.setAttribute("uv", uv);
-  return geometry;
+  return {geometry, offsets};
 }
 
 function release(texture: THREE.Texture) {
@@ -41,15 +44,16 @@ export class SidewallPrints {
   private previous = "";
 
   add(source: THREE.BufferGeometry, wheel: Wheel) {
-    const geometry = printGeometry(source, wheel);
-    if (!geometry) return;
+    const print = printGeometry(source, wheel);
+    if (!print) return;
     const material = new THREE.MeshStandardMaterial({alphaTest: .5, roughness: .8,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2});
-    const mesh = new THREE.Mesh(geometry, material);
+    const mesh = new THREE.Mesh(print.geometry, material);
     mesh.visible = false;
     mesh.receiveShadow = true;
     this.group.add(mesh);
     this.meshes.push({mesh, wheel});
+    return {mesh, offsets:print.offsets};
   }
 
   apply(designs: Sidewalls, render: () => void, report: (error: string) => void) {

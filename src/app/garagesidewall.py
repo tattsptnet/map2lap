@@ -29,9 +29,14 @@ def validate(design):
                     for k in ("ink", "stripe", "symbolInk") if k != "symbolInk" or k in design)
             and design.get("position", "between") in ("between", "before", "after")
             and type(design.get("rotation", 0)) is int and -180 <= design.get("rotation", 0) <= 180
+            and type(design.get("letterHeight", 100)) is int and 50 <= design.get("letterHeight", 100) <= 150
+            and type(design.get("letterSpacing", 0)) is int and -10 <= design.get("letterSpacing", 0) <= 50
             and type(design.get("symbolSize", 100)) is int and 50 <= design.get("symbolSize", 100) <= 150):
         raise ValueError("Invalid tyre sidewall design")
     result = {k: design[k] for k in ("style", "symbol", "repeat", "width", "text", "ink", "stripe")}
+    for key in ("letterHeight", "letterSpacing"):
+        if key in design:
+            result[key] = design[key]
     if symbol != "none":
         for key in ("symbolInk", "rotation", "symbolSize", "position"):
             if key in design:
@@ -101,13 +106,22 @@ def _symbol(name):
     return mask
 
 
-def _text(value):
-    """One line in the bundled display font, cropped to its ink."""
+def _text(value, spacing):
+    """Render the line with extra spacing in percent of its ink height. Return its original width for fitting."""
     font = ImageFont.truetype(str(Path(paths.FONTS, "ArchivoBlack-Regular.ttf")), 112)
     x, y, right, bottom = font.getbbox(value)
-    mask = Image.new("L", (right-x, bottom-y))
-    ImageDraw.Draw(mask).text((-x, -y), value, font=font, fill=255)
-    return mask
+    width, height = right-x, bottom-y
+    gap = height*spacing/100
+    mask = Image.new("L", (max(1, width+round(gap*(len(value)-1))), max(1, height)))
+    draw = ImageDraw.Draw(mask)
+    if not spacing:
+        draw.text((-x, -y), value, font=font, fill=255)
+    else:
+        for i, char in enumerate(value):
+            # Include pair kerning in the advance before adding the requested gap.
+            start = font.getlength(value[:i+1])-font.getlength(char)
+            draw.text((round(start+i*gap)-x, -y), char, font=font, fill=255)
+    return mask, max(1, width)
 
 
 def _emblem(design):
@@ -134,7 +148,7 @@ def _emblem(design):
 def _stamps(design, depth, length):
     """Fit one repeat within the usable sidewall and leave space between adjacent prints."""
     text = design["text"].strip()
-    label = _text(text) if text else None
+    label, natural = _text(text, design.get("letterSpacing", 0)) if text else (None, 0)
     emblem = _emblem(design) if design["symbol"] != "none" else None
     pos = design.get("position", "between")
     adjacent = label and emblem and pos != "between"
@@ -145,7 +159,7 @@ def _stamps(design, depth, length):
         scale = min(height/emblem.height, length*(.22 if label else .74)/emblem.width)
         width = scale*emblem.width
         if not label:
-            yield emblem, 0, scale
+            yield emblem, 0, scale, scale
             return
         offset = length/2
     if label:
@@ -153,15 +167,18 @@ def _stamps(design, depth, length):
         if adjacent:
             space = min(.12*depth, .04*length)
             room = min(room, .92*length-width-space)
-        size = min(depth*.53/label.height, room/label.width)
+        # At 150% the ink still fits the printable 82% of the wall. Only squeeze
+        # along the arc when extra spacing or size would run into the next repeat.
+        height = min(depth*.53/label.height, room/natural)*design.get("letterHeight", 100)/100
+        size = min(height, room/label.width)
         centre = 0
         if adjacent:
             sign = 1 if pos == "after" else -1
             centre = -sign*(width+space)/2
             offset = sign*(size*label.width+space)/2
-        yield label, centre, size
+        yield label, centre, size, height
     if emblem:
-        yield emblem, offset, scale
+        yield emblem, offset, scale, scale
 
 
 def artwork(design, inner):
@@ -182,10 +199,10 @@ def artwork(design, inner):
     length = pitch*centre
     gap = np.zeros(len(row), bool)
     stamps = []
-    for mask, offset, scale in _stamps(design, depth, length):
+    for mask, offset, scale, vertical in _stamps(design, depth, length):
         x = (arc-offset+length/2) % length - length/2
         u = np.floor(mask.width/2+x/scale).astype(int)
-        v = np.floor(mask.height/2-radial/scale).astype(int)
+        v = np.floor(mask.height/2-radial/vertical).astype(int)
         inside = np.flatnonzero((u >= 0) & (v >= 0) & (u < mask.width) & (v < mask.height))
         samples = np.asarray(mask)[v[inside], u[inside]]
         if mask.mode == "L":

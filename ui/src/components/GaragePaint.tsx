@@ -5,6 +5,7 @@ import type {Appearance, Compound} from "../editor/scene/garage";
 import {names, type Assignments} from "../editor/scene/garageLayout";
 import {changeCoats, fittedCoats, matchedCaps, separateCoats, layersOf, presets, readPaint, savedCoats,
   type Treads, type Coats, type Corner, type Cap, type Caps, type RimPaint, type Rims, type Sidewall, type Sidewalls, type Finish, type PaintRegion, type PaintZone} from "../editor/scene/garagePaint";
+import {GarageSource} from "./GarageSource";
 import {GarageSize} from "./GarageSize";
 import type {Axle, Sizes, SizeChange} from "../editor/scene/garageSize";
 import {GarageColour} from "./GarageColour";
@@ -73,12 +74,24 @@ const originalSizes: Sizes = {};
 const originalCaps: Caps = {};
 const originalRimPaint: RimPaint = {};
 
+/** Replace the donor on just the selected wheels. An empty model restores stock. Pure. */
+function withSource(sources: Rims | Treads, corners: Corner[], model: string) {
+  const next = {...sources};
+  for (const corner of corners) {
+    if (model) next[corner] = model;
+    else delete next[corner];
+  }
+  return next;
+}
+
 export function useGaragePaint(car: string, info: Appearance | undefined, assignments: Assignments, edited: () => void) {
   const geometry = info?.geometry ?? "";
   const [regions, report] = useState<PaintRegion[]>([]);
   const [raw, save] = useStored<string>("map2lap.paint."+car, "");
   // Picking the same piece again recentres the camera after a manual orbit or Reset.
   const [request, setChoice] = useState<{choice: Choice; keepView?: boolean; viewAxle?: Axle}>({choice: "all"});
+  const [preview, setPreview] = useState<{rims?: Rims; treads?: Treads}>();
+  const [playing, setPlaying] = useState(false);
   const [miss, showMiss] = useState(false);
   const stockCount = useMemo(() => regions.filter(r => !r.fitted).length, [regions]);
   const draft = useMemo(() => info && readPaint(raw, info.geometry, stockCount, info.skin, info.skins),
@@ -146,6 +159,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   const changed = compound != null || !!Object.keys(treads).length || painted || !!Object.keys(sizes).length || !!Object.keys(rims).length;
   function choose(value: Choice) {
     showMiss(false);
+    if (typeof value !== "object") setPlaying(false);
     setChoice({choice: value});
   }
   function switchSurface(surface: "rims" | "tyres" | "caps" | "sidewall" | "tread") {
@@ -179,15 +193,20 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     store(separate.stock, info.skin, true, {rimPaint:separate.rimPaint});
     edited();
   }
+  function previewSource(model?: string) {
+    if (model == null) return setPreview(undefined);
+    if (target.treading) setPreview({treads:withSource(treads, treadCorners, model)});
+    else {
+      // A replacement may have a completely different set of paintable pieces.
+      if (target.single != null) switchSurface("rims");
+      setPreview({rims:withSource(rims, rimCorners, model)});
+    }
+  }
   function fitRims(model: string) {
     if (!info) return;
-    const updated = {...rims}, pieces = {...rimPaint};
-    for (const corner of rimCorners) {
-      if (rims[corner] !== model) delete pieces[corner];
-      if (model) updated[corner] = model;
-      else delete updated[corner];
-    }
-    store(stock, info.skin, true, {rims:updated, rimPaint:pieces});
+    const pieces = {...rimPaint};
+    for (const corner of rimCorners) if (rims[corner] !== model) delete pieces[corner];
+    store(stock, info.skin, true, {rims:withSource(rims, rimCorners, model), rimPaint:pieces});
     switchSurface("rims");
     edited();
   }
@@ -202,16 +221,13 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   }
   function showSize(axle?: Axle) {
     if (!target.wheelZone) return;
+    setPlaying(false);
     setChoice({choice:{zone:target.wheelZone, wheel:target.wheel, sizing:true}, keepView:!axle, viewAxle:axle});
   }
   function setTread(model: string, index?: number) {
     if (!info || !treadCorners.length || (model && index == null)) return;
-    const updated = {...treads};
-    for (const corner of treadCorners) {
-      if (model) updated[corner] = model;
-      else delete updated[corner];
-    }
-    store(stock, info.skin, true, {treads:updated, compound:model && index != null ? {model,index} : undefined});
+    store(stock, info.skin, true, {treads:withSource(treads, treadCorners, model),
+      compound:model && index != null ? {model,index} : undefined});
     edited();
   }
   function setCompound(index: number) {
@@ -253,7 +269,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     choose("all");
     edited();
   }
-  return {car, report, groups, ...target, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
+  return {car, report, groups, ...target, preview, previewSource, playing, setPlaying, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
     treads, treadCorners, setTread, compound, compounds:info?.compounds, defaultCompound:info?.compound, setCompound,
     regions, sizes, resize, showSize, caps: displayedCaps, setCap, switchSurface, keepView: request.keepView, previewIds,
     changed, painted, resetPaint, custom: !!draft, selectSkin, layers: changed ? {geometry, layers: layersOf(stock),
@@ -345,12 +361,20 @@ export function PaintEditor({shop, disabled, donors}: {
         onClick={() => shop.switchSurface("tyres")}>Rubber</button>}
     </div>}
     {byWheel && wheelZone && !sizing && <div className={styles.wheels}>
-      <label>Wheel
-        <select value={wheel} onChange={e => shop.choose({zone: wheelZone, wheel: e.target.value as Wheel, printing, capping, treading})}>
-          {(Object.keys(wheels) as Wheel[]).map(key => (key === "all" || byWheel.has(key)) &&
-            <option key={key} value={key} disabled={capping && key === "other" || !surfaces[printing ? "sidewall" : treading ? "tread" : wheelZone].has(key)}>{wheels[key]}</option>)}
-        </select>
-      </label>
+      <div className={styles.wheelRow}>
+        <label>Wheel
+          <select value={wheel} onChange={e => shop.choose({zone: wheelZone, wheel: e.target.value as Wheel, printing, capping, treading})}>
+            {(Object.keys(wheels) as Wheel[]).map(key => (key === "all" || byWheel.has(key)) &&
+              <option key={key} value={key} disabled={capping && key === "other" || !surfaces[printing ? "sidewall" : treading ? "tread" : wheelZone].has(key)}>{wheels[key]}</option>)}
+          </select>
+        </label>
+        {wheel !== "other" && <button className={styles.play} aria-label={shop.playing ? "Pause wheel" : "Spin wheel"}
+          title={shop.playing ? "Pause wheel" : "Spin wheel"} onClick={() => shop.setPlaying(!shop.playing)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path fill="currentColor" d={shop.playing ? "M3 2H7V14H3Z M9 2H13V14H9Z" : "M4 2L14 8L4 14Z"}/>
+          </svg>
+        </button>}
+      </div>
       {wheelZone === "rims" && wheel !== "other" && <div className={styles.subTabs} role="group" aria-label="Rim options">
         <button aria-pressed={!capping} onClick={() => shop.switchSurface("rims")}>Rim paint</button>
         <button aria-pressed={capping} onClick={() => shop.switchSurface("caps")}>Caps</button>
@@ -362,15 +386,9 @@ export function PaintEditor({shop, disabled, donors}: {
         {surfaces.sidewall.size > 0 && <button aria-pressed={printing} disabled={!surfaces.sidewall.has(wheel)}
           onClick={() => shop.switchSurface("sidewall")}>Sidewall</button>}
       </div>}
-      {wheelZone === "rims" && !capping && shop.rimCorners.length > 0 && <label>Rim design
-        <select value={shop.rimDesign} onChange={e => shop.fitRims(e.target.value)}>
-          {shop.rimDesign === "*" && <option value="*" disabled>Mixed designs</option>}
-          <option value="">Original rims</option>
-          {shop.rimDesign && shop.rimDesign !== "*" && !donors.some(c => c.id === shop.rimDesign) &&
-            <option value={shop.rimDesign} disabled>Unavailable</option>}
-          {donors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>}
+      {wheelZone === "rims" && !capping && shop.rimCorners.length > 0 && <GarageSource label="Rim design"
+        value={shop.rimDesign} original="Original rims" mixed="Mixed designs" cars={donors}
+        preview={shop.previewSource} choose={shop.fitRims}/>}
     </div>}
     {sizing ? <GarageSize nominal={local?.sizes} widthLimits={widthLimits}
       regions={shop.regions} sizes={shop.sizes} set={shop.resize} focus={shop.showSize}/>
@@ -444,16 +462,9 @@ function TreadPicker({shop, donors, catalogue}: {shop: Shop; donors: {id:string;
   return <>
     <div className={styles.head}><strong>Tread · {wheels[shop.wheel]}</strong></div>
     <div className={styles.tyreSource}>
-      <label>Tread source
-        <select value={source} disabled={catalogue === undefined}
-          onChange={e => shop.setTread(e.target.value, catalogue?.[e.target.value]?.default)}>
-          {source === "*" && <option value="*" disabled>Mixed treads</option>}
-          <option value="">Original tyres</option>
-          {source && source !== "*" && !cars.some(c => c.id === source) &&
-            <option value={source} disabled>{catalogue === undefined ? "Loading…" : "Unavailable"}</option>}
-          {cars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      </label>
+      <GarageSource label="Tread source" value={source} original="Original tyres" mixed="Mixed treads"
+        cars={cars} loading={catalogue === undefined} preview={shop.previewSource}
+        choose={model => shop.setTread(model, catalogue?.[model]?.default)}/>
       {catalogue === undefined && <span>Reading installed tyres…</span>}
       {catalogue === null && <span role="alert">Could not read the installed tyres.</span>}
       <label>Compound
