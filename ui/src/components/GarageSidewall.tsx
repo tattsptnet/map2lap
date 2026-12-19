@@ -1,5 +1,5 @@
 import {useId} from "react";
-import {sidewallStyles, symbols, type Sidewall} from "../editor/scene/garagePaint";
+import {sidewallStyles, symbols, type Cap, type Sidewall} from "../editor/scene/garagePaint";
 import {GarageColour} from "./GarageColour";
 import {GarageDecals} from "./GarageDecals";
 import styles from "./GarageSidewall.module.css";
@@ -137,5 +137,43 @@ export function GarageSidewall({design, title, mixed, set}: {
         disabled={!design} aria-pressed={current.repeat === n} onClick={() => update({repeat:n})}>{n}×</button>)}
     </div>
     <p>Repeats start at the top. Leave the text empty to print symbols alone.</p>
+  </div>;
+}
+
+export function GarageCap({design, mixed, set}: {design?: Cap; mixed: boolean; set: (cap?: Partial<Cap>) => void}) {
+  const cap: Cap = design ?? {color:"#929E9D", symbol:"none", diameter:0};
+  return <div className={styles.panel}>
+    <strong>Centre cap</strong>
+    {mixed && <p>Different caps. Changes apply to the selected wheels.</p>}
+    <div className={styles.options}>
+      <button aria-pressed={!design && !mixed} onClick={() => set()}>Original cap</button>
+      <button aria-pressed={!!design && cap.symbol === "none" && !mixed}
+        onClick={() => set({symbol:"none", image:undefined, symbolInk:undefined})}>Plain cap</button>
+    </div>
+    <GarageDecals current={cap} select={({symbol, image}) => set({symbol, image, symbolInk:undefined})}/>
+    {!design ? <p>Choose a brand, a symbol or your own artwork. The cap centres on the hub, even on an unmarked rim.</p> : <>
+      <div className={styles.line}>Cap colour
+        <Swatch label="Cap colour" color={cap.color} set={color => set({color, matchRim:false})}/>
+      </div>
+      <div className={styles.options}>
+        <button aria-pressed={!!cap.matchRim} onClick={() => set({matchRim:true})}>Match rim</button>
+      </div>
+      {cap.symbol !== "none" && <>
+        <div className={styles.line}>Emblem colour
+          <Swatch label="Emblem colour" color={cap.symbolInk ?? "#FFFFFF"} set={symbolInk => set({symbolInk})}/>
+        </div>
+        {cap.symbolInk && <div className={styles.options}>
+          <button onClick={() => set({symbolInk:undefined})}>Restore emblem colours</button>
+        </div>}
+      </>}
+      <div className={styles.stripe}>
+        <label>Diameter<output>{cap.diameter ? cap.diameter+" mm" : "Auto"}</output>
+          <input type="range" min="20" max="120" value={cap.diameter || 64} aria-label="Cap diameter"
+            onChange={event => set({diameter:event.target.valueAsNumber})}/></label>
+        <div className={styles.options}>
+          <button aria-pressed={!cap.diameter} onClick={() => set({diameter:0})}>Auto fit</button>
+        </div>
+      </div>
+    </>}
   </div>;
 }

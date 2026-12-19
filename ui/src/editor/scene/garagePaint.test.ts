@@ -1,5 +1,6 @@
 import {expect, test} from "bun:test";
-import {asHex, asHsv, changeCoats, readPaint, fromHsv, inRange, layersOf, paintValues, presets, savedCoats, type Finish} from "./garagePaint";
+import {asHex, asHsv, changeCoats, fittedCoats, readPaint, fromHsv, inRange, layersOf, paintValues, presets, savedCoats,
+  separateCoats, type Finish, type PaintRegion} from "./garagePaint";
 
 const blue: Finish = {...presets.metallic, color: "#3760BF"};
 const white: Finish = {...presets.satin, color: "#FFFFFF"};
@@ -20,6 +21,26 @@ test("saved colours include the finish and only known controls survive", () => {
 
 test("group coats form nonoverlapping layers in the order of the car's paint regions", () => {
   expect(layersOf({0: blue, 6: white, 8: {...blue}})).toEqual([{coat: blue, ids: [0, 8]}, {coat: white, ids: [6]}]);
+});
+
+test("fitted paint follows the local piece even when another rim shifts the scene indices", () => {
+  const wheel: PaintRegion = {piece:0, zone:"rims", corner:"RF", material:1};
+  const face = {...wheel, fitted:{index:0, revision:"r"}};
+  const hub = {...wheel, fitted:{index:1, revision:"r"}};
+  const regions = [wheel, face, hub];
+  const coats = fittedCoats(regions, {0:blue}, {});
+  expect(coats).toEqual({0:blue, 1:blue, 2:blue});
+  const {stock, rimPaint} = separateCoats(regions, [2], {...coats, 2:white}, {});
+  expect(stock).toEqual({0:blue});
+  expect(fittedCoats([wheel, {...face, corner:"LF"}, face, hub], stock, rimPaint)).toEqual({0:blue, 2:blue, 3:white});
+  expect(fittedCoats([wheel], stock, rimPaint)).toEqual(stock);
+});
+
+test("a standalone centre cap survives reload and enforces the manual diameter range", () => {
+  const restore = (diameter: number) => readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[],
+    caps:{LF:{symbol:"star", color:"#012345", diameter}}}), "g", 2, "red", ["red"]);
+  for (const mm of [0,20,120]) expect(restore(mm)?.caps.LF?.diameter).toBe(mm);
+  for (const mm of [-1,19,80.5,121]) expect(restore(mm)).toBeNull();
 });
 
 test("a finish change keeps different panel colours and leaves the other surfaces alone", () => {
@@ -53,4 +74,13 @@ test("catalogue symbols keep independent placement and ink and reject invalid im
   expect(restore({})?.sidewalls.RF).toEqual(design);
   for (const change of [{symbol:"flag-../private"}, {symbol:"upload",image:"https://bad"}, {rotation:190},
     {symbolInk:"invalid"}, {symbolSize:0}, {position:"above"}]) expect(restore(change)).toBeNull();
+});
+
+test("only the old default cap colour follows the rim when reopening saved designs", () => {
+  const cap = {symbol:"none", color:"#20252C", diameter:0};
+  const paint = readPaint(JSON.stringify({version:1, geometry:"g", skin:"red", layers:[],
+    caps:{LF:cap, RF:{...cap,color:"#ABCDEF"}, RR:{...cap,matchRim:false}}}), "g", 2, "red", ["red"]);
+  expect(paint?.caps.LF?.matchRim).toBe(true);
+  expect(paint?.caps.RF?.matchRim).toBeFalsy();
+  expect(paint?.caps.RR?.matchRim).toBe(false);
 });

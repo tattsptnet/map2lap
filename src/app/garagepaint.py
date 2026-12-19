@@ -1,4 +1,5 @@
 """Paintable regions in the same triangle order as the Garage, independent of livery or exploded offsets."""
+from dataclasses import replace
 import re
 
 import numpy as np
@@ -14,29 +15,49 @@ def validate(paint, geometry):
     if not isinstance(paint, dict) or paint.get("geometry") != geometry:
         raise ValueError("Car geometry changed. Reload the Garage.")
     layers = paint.get("layers")
-    if not isinstance(layers, list) or (not layers and not paint.get("sidewalls")):
+    if not isinstance(layers, list) or (not layers and not paint.get("sidewalls") and not paint.get("rims") and not paint.get("caps")):
         raise ValueError("Choose a paint surface")
+    return validate_layers(layers)
+
+
+def validate_layers(layers):
+    """Normalise disjoint paint layers for a car or a fitted rim. Pure."""
+    if not isinstance(layers, list):
+        raise ValueError("Invalid paint layers")
     seen, result = set(), []
     for layer in layers:
         if not isinstance(layer, dict):
             raise ValueError("Invalid paint layer")
-        coat, ids = layer.get("coat"), layer.get("ids")
-        if not (isinstance(coat, dict) and coat.get("finish") in FINISHES
-                and isinstance(coat.get("color"), str) and re.fullmatch(r"#[a-fA-F0-9]{6}", coat["color"])
-                and isinstance(coat.get("cover", False), bool)
-                and all(type(coat.get(k)) is int and 0 <= coat[k] <= 100 for k in CONTROLS)
-                and isinstance(ids, list) and ids):
+        ids = layer.get("ids")
+        if not isinstance(ids, list) or not ids:
             raise ValueError("Invalid paint recipe")
+        coat = validate_coat(layer.get("coat"))
         for idx in ids:
             if type(idx) is not int or idx < 0 or idx in seen:
                 raise ValueError("Invalid paint surface")
             seen.add(idx)
-        normalized = {k: coat[k] for k in CONTROLS}
-        if coat.get("cover"):
-            normalized["cover"] = True
-        normalized.update(color=coat["color"].upper(), finish=coat["finish"])
-        result.append(dict(ids=sorted(ids), coat=normalized))
+        result.append(dict(ids=sorted(ids), coat=coat))
     return sorted(result, key=lambda row: row["ids"][0])
+
+
+def validate_coat(coat):
+    """Normalise one paint finish for a surface or a centre cap. Pure."""
+    if not (isinstance(coat, dict) and coat.get("finish") in FINISHES
+            and isinstance(coat.get("color"), str) and re.fullmatch(r"#[a-fA-F0-9]{6}", coat["color"])
+            and isinstance(coat.get("cover", False), bool)
+            and all(type(coat.get(k)) is int and 0 <= coat[k] <= 100 for k in CONTROLS)):
+        raise ValueError("Invalid paint recipe")
+    normalized = {k: coat[k] for k in CONTROLS}
+    if coat.get("cover"):
+        normalized["cover"] = True
+    normalized.update(color=coat["color"].upper(), finish=coat["finish"])
+    return normalized
+
+
+def _additional_rim(name):
+    """Italian labels and joined names such as AlloyRims. Pure."""
+    return (re.search(r"(?:^|[_ .])cerchion[ei](?:$|[0-9_ .])", name, re.I)
+            or re.search(r"[a-z]Rims?$", name))
 
 
 def material_kind(material):
@@ -51,6 +72,8 @@ def material_kind(material):
     if re.search(r"glass|tyre|tire|rubber|badge|sticker|decal|logo|brake|disc|caliper|light|chrome|suspension", name):
         return None
     if re.search(r"(?:^|[_ .])(?:rim|rims|cerchio|alloy)(?:$|[0-9_ .])", name):
+        return "rims"
+    if _additional_rim(material.name):
         return "rims"
     maps = {k: f.casefold() for k, _, f in material.maps}
     detail = maps.get("txDetail", "")
@@ -105,12 +128,12 @@ def _panel(role, coords, base, size):
     return role
 
 
-def regions(groups, layout, materials):
+def regions(groups, layout, materials, rims=()):
     """Paintable parts and subregions as [local piece, role, index runs] for each visible batch. Pure."""
     xyz = np.vstack([v[:, :3] for group in groups.values() for v, _, _ in group])
     base, top = np.quantile(xyz, [.002, .998], axis=0, method="nearest")
     size = np.maximum(top-base, .001)
-    result, tyres = {}, {}
+    result, tyres, extra = {}, {}, {}
     for key, group in groups.items():
         kind = material_kind(materials[key[2]])
         if not kind:
@@ -118,8 +141,10 @@ def regions(groups, layout, materials):
         if kind == "tyres":
             # Keep each piece addressable in the same partition as the Parts inspector.
             entries, offset = [], 0
+            ends = np.cumsum([faces.size for _, faces, _ in group])
             for i, (count, _, _) in enumerate(layout[key][1]):
-                entries.append([i, kind, [offset, count]])
+                vertices = group[np.searchsorted(ends, offset, side="right")][0]
+                entries.append([i, "rims" if id(vertices) in rims else kind, [offset, count]])
                 offset += count
             tyres[key] = entries
             continue
@@ -142,7 +167,25 @@ def regions(groups, layout, materials):
                     entries.append([i, "roof", _runs(start, roof)])
             start += n//3
         if entries:
-            result[key] = entries
-    # Existing drafts index body and rim regions in batch order. Append rubber
-    # even when its mesh is the very first one in the car.
-    return result | tyres
+            if kind == "rims" and _additional_rim(materials[key[2]].name):
+                extra[key] = entries
+            else:
+                result[key] = entries
+    # Preserve the previous paint IDs. Rubber follows the original body and rim
+    # regions. Newly recognised rim materials follow rubber even if drawn first.
+    return result | tyres | extra
+
+
+def split(node, labels, material):
+    """Subdivide one rigid mesh without moving it out of its door, wing or wheel hierarchy. Pure."""
+    if node.cls != 2:
+        raise ValueError("A skinned mesh cannot be repainted")
+    parts = []
+    for layer in np.unique(labels):
+        faces = node.indices.reshape(-1, 3)[labels == layer]
+        used, local = np.unique(faces.ravel(), return_inverse=True)
+        index = material(node.material, int(layer)) if layer else node.material
+        parts.append(replace(node, vertices=node.vertices[used], indices=local, material=index,
+                             name=node.name if not parts else f"{node.name}_M2LP_{layer}",
+                             children=[] if parts else node.children))
+    return parts

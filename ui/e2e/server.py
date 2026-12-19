@@ -959,6 +959,14 @@ class Handler(server.Handler):
             sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
             from garage_fixture import make_e30
             make_e30(AC)
+        elif self.path == "/__test/garage-rims":
+            sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
+            from garage_fixture import make_e30, rim_car
+            root = make_e30(AC)
+            rim_car(root)
+            rim_car(root.parent / "car_b", True, cap=True)
+            Image.new("RGBA", (16, 16), "silver").save(root / "ui/badge.png")
+            (root / "ui/ui_car.json").write_text(json.dumps({"name": "BMW M3 E30", "brand": "Test motors"}))
         elif self.path == "/__test/garage-edit":
             copy = next(Path(AC, "content/cars").glob("m2l_e30_*"))
             (copy / "data/car.ini").write_bytes(b"edited")

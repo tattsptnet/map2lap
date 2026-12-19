@@ -1,8 +1,10 @@
 """Small original fixture for local garage tests. No game assets."""
+from io import BytesIO
 import json
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from track import kn5
 
@@ -33,3 +35,51 @@ def make_e30(ac):
     }.items():
         (root / "data" / (name + ".ini")).write_text(text)
     return root
+
+
+def rim_car(root, donor=False, cap=False):
+    """Add two different wheel widths and an offset rim parent to the local test car."""
+    root.mkdir(exist_ok=True)
+    (root / "skins/red").mkdir(parents=True, exist_ok=True)
+    materials = [kn5.Material("Rim", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, "rim.dds")]),
+                 kn5.Material("Tyre", "ksTyres", 0, 0, 0, [], []),
+                 kn5.Material("Disc", "ksPerPixel", 0, 0, 0, [], [])]
+
+    def group(name, children, offset=(0, 0, 0)):
+        mat = np.eye(4)
+        mat[3, :3] = offset
+        return kn5.Node(1, name, 1, matrix=mat.ravel(), children=children)
+
+    def ring(name, index, width, radius, sides):
+        a = np.arange(sides)*2*np.pi/sides
+        v = np.zeros(2*sides, kn5.VERTEX)
+        v["pos"] = [(x, radius*np.cos(t), radius*np.sin(t)) for x in (-width/2, width/2) for t in a]
+        v["normal"][:, 0] = 1
+        faces = []
+        for i in range(sides):
+            j = (i+1) % sides
+            faces.extend([i, j, j+sides, i, j+sides, i+sides])
+        if not index:
+            for i in range(1, sides-1):
+                faces.extend([sides, sides+i, sides+i+1, 0, i+1, i])
+        return kn5.Node(2, name, 1, visible=1, vertices=v, indices=faces, material=index, bs_center=(0, 0, 0))
+
+    wheels = []
+    for c in ("LF", "RF", "LR", "RR"):
+        width = .30 if donor else .18 if c[1] == "F" else .23
+        radius = .28 if donor else .20 if c[1] == "F" else .22
+        children = [ring("rubber", 1, width+.03, radius+.08, 16), ring("disc", 2, .02, .10, 8)]
+        for prefix in ("RIM_", "RIM_BLUR_"):
+            rim = ring("spokes", 0, width, radius, 16 if donor else 8)
+            if cap:
+                # A disconnected centre on the same material and draw as the face.
+                button = ring("cap", 0, .01, .045, 8)
+                button.vertices["pos"][:, 0] += (.5*width+.006) * (1 if c[0] == "L" else -1)
+                rim.indices += [i+len(rim.vertices) for i in button.indices]
+                rim.vertices = np.concatenate([rim.vertices, button.vertices])
+            children.append(group(prefix+c, [rim], (.04 if donor else .01, 0, 0)))
+        wheels.append(group("WHEEL_"+c, children, (1 if c[0] == "L" else -1, .32, 1 if c[1] == "F" else -1)))
+    data = BytesIO()
+    Image.new("RGBA", (4, 4), "tomato" if donor else "silver").save(data, "DDS")
+    for suffix in (("",) if donor else ("", "_LOD_B")):
+        kn5.write(root / (root.name+suffix+".kn5"), [("rim.dds", data.getvalue())], materials, group("car", wheels))

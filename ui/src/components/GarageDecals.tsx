@@ -8,7 +8,7 @@ const endpoint = "/api/garage/decals/";
 type Item = {name: string; category: string; author: string};
 type Library = Record<CatalogueId, Item>;
 type Choice = Pick<Sidewall, "symbol" | "image">;
-const categories = ["All", "Racing", "Speed", "Emblems", "Fantasy", "Shapes", "Flags"];
+const categories = ["All", "Racing", "Speed", "Emblems", "Fantasy", "Shapes", "Flags", "Brands"];
 
 function LibraryDialog({current, close, select}: {
   current: Choice; close: () => void; select: (choice: Choice) => void;
@@ -21,7 +21,16 @@ function LibraryDialog({current, close, select}: {
   const [query, search] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
-  const personal = category === "My symbols";
+  const personal = category === "My symbols", branding = category === "Brands";
+  const [brands, setBrands] = useState<{name: string; image: string}[]>();
+  useEffect(() => {
+    if (!branding || brands) return;
+    const controller = new AbortController();
+    void get<{items: {name: string; image: string}[]}>(endpoint+"brands", controller.signal).then(result => {
+      if (!controller.signal.aborted) setBrands(result?.items ?? []);
+    });
+    return () => controller.abort();
+  }, [branding, brands]);
   useEffect(() => {
     const dialog = ref.current!;
     const controller = new AbortController();
@@ -39,7 +48,8 @@ function LibraryDialog({current, close, select}: {
     (category === "All" || category === item.category) &&
     (item.name.toLowerCase().includes(term) || key === "flag-"+term));
   const uploads = mine.filter(item => item.name.toLowerCase().includes(term));
-  const count = personal ? uploads.length : items.length;
+  const logos = (brands ?? []).filter(item => item.name.toLowerCase().includes(term));
+  const count = branding ? logos.length : personal ? uploads.length : items.length;
   async function upload(file: File) {
     setBusy(true);
     fail("");
@@ -63,7 +73,7 @@ function LibraryDialog({current, close, select}: {
       <button className={styles.close} aria-label="Close library" onClick={close}>×</button>
     </div>
     <div className={styles.search}>
-      <input type="search" aria-label="Search decals" placeholder="Search symbols or countries" value={query}
+      <input type="search" aria-label="Search decals" placeholder="Search this category" value={query}
         onChange={e => search(e.target.value)}/>
       <button aria-pressed={personal} onClick={() => { filter(personal ? "All" : "My symbols"); search(""); }}>
         My symbols
@@ -75,7 +85,11 @@ function LibraryDialog({current, close, select}: {
     </div>
     {error && <div role="alert" className={styles.error}>{error}</div>}
     <div className={styles.grid} key={category+":"+term}>
-      {personal ? uploads.map(item => <div key={item.id} className={styles.cell}>
+      {branding ? logos.map(item =>
+        <button className={styles.tile} key={item.name} title={item.name} aria-pressed={current.image === item.image}
+          onClick={() => select({symbol:"upload", image:item.image})}>
+          <img alt="" src={item.image}/><span>{item.name}</span>
+        </button>) : personal ? uploads.map(item => <div key={item.id} className={styles.cell}>
         <button className={styles.tile} title={item.name} aria-pressed={current.image === item.image}
           onClick={() => select({symbol:"upload", image:item.image})}>
           <img alt="" src={item.image}/><span>{item.name}</span>
@@ -87,12 +101,12 @@ function LibraryDialog({current, close, select}: {
           onClick={() => select({symbol:id})}>
           <img loading="lazy" alt="" src={endpoint+id}/><span>{item.name}</span>
         </button>)}
-      {!count && <p>{!personal && !library ? "Loading library…" : personal && !term ?
+      {!count && <p>{(branding ? !brands : !personal && !library) ? "Loading library…" : personal && !term ?
         "Upload an SVG, PNG or WebP to use it on any car in this browser." : "No matching symbols."}</p>}
     </div>
     <div className={styles.foot}>
       <span>{count} {count === 1 ? "symbol" : "symbols"}</span>
-      <span>{personal ? "Saved in this browser" : "Game-icons.net · CC BY 3.0  /  flag-icons · MIT"}</span>
+      <span>{branding ? "From installed car badges" : personal ? "Saved in this browser" : "Game-icons.net · CC BY 3.0  /  flag-icons · MIT"}</span>
     </div>
   </dialog>;
 }

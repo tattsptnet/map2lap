@@ -50,14 +50,14 @@ clearance and physics separately before turning a candidate into a replacement.
 texture names and material labels. Regions refer to index ranges in the same piece order as Parts.
 Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are
 estimates and the available regions depend on the car. Whole body excludes rims and tyres.
-The showroom manifest gives each batch its first region ID in `paintStart`. Tyre IDs follow all body
-and rim IDs regardless of mesh order, so existing Custom drafts and Parts assignments stay valid.
+The showroom manifest gives each batch its first region ID in `paintStart`. Tyre IDs follow the original body
+and rim IDs. Additional rim labels such as Cerchione follow the tyre IDs to keep existing drafts valid.
 
 The Wheels selector groups rim and tyre regions by the model's wheel or upright corner, independent
 of piece order and count. Switching between Rims, Rubber and Sidewall retains the selected corner
 and camera view. Availability is tracked per surface so a missing sidewall cannot redirect an edit to
 the rubber or to all wheels. Unassigned regions remain selectable under Other when there are also
-known wheels. Picking a rim piece in 3D selects that piece alone. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
+known wheels. Picking a stock rim piece in 3D selects that piece alone. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
 estimates its label from its extent and distance to the hub in side view.
 
 The camera frames the whole tyre from the hub pivot and rolling radius even for a single bolt. A group
@@ -69,6 +69,52 @@ The Garage uses the `ksTyres` shader to identify rubber. Picking a tread or side
 on that wheel. The default matte finish retains texture shading. Export colours both `txDiffuse` and
 `txBlur` where present and keeps the original normal and dirt bindings. Models without a dedicated
 tyre material at a given detail level keep their original rubber there. Tyre physics are unchanged.
+
+### Rim swaps
+
+[garagerims.py](../src/app/garagerims.py) fits a locally installed original car’s rim at the same
+corner. The two outer lips of the stock rim define the opening and width at the tyre. In car space
+the donor gets one radial scale about the hub and an independent axial scale between the lips.
+The front and rear measurements stay separate even with the same donor on all wheels. Tyre meshes,
+sidewall markings, brakes, hub transforms and physics stay with the receiving car.
+
+The detector uses the rotating wheel and rim parents as anchors. It checks the radius, axial span
+and angular coverage of separate sleeves against the tread and rim face. Small fittings near the lip
+can share brake materials. A full brake disc inside the rim group blocks replacement. When a tyre
+and an inner barrel share a shader, the showroom splits the draw at the original mesh boundary,
+preserving paint and piece IDs. Only the rubber receives the sidewall overlay.
+
+The showroom requests the fitted meshes alone and hides the matching stock batches. Parts and
+Compare stock show the original wheels. Each fitted rim initially inherits the first stock rim
+region’s finish. Painting a fitted piece saves the wheel’s own layers in `rimPaint`, keyed by
+corner, donor revision and local piece index. Changing another wheel can reorder the scene
+without moving the paint. Restoring a stock rim restores its original piece assignments.
+The speed-blur mesh takes a uniform finish when all pieces match and otherwise keeps its donor
+material. Export keeps the rotating parents,
+including their blur state, and uses isolated texture names for the donor’s embedded and common maps.
+A lower detail model without safely separable rims keeps its stock representation. A main model with
+a missing barrel or inseparable brakes cannot be fitted. Fit checks cover the tyre seat only.
+Check spoke and caliper clearance visually.
+
+### Centre caps
+
+[garagecaps.py](../src/app/garagecaps.py) seats a round cap on the current wheel axis. A centred
+decal quad supplies the printed diameter. Otherwise, edges at a common radius must cover the
+full circle so groups of fasteners cannot set the cap size. A smooth face gets a size based on
+the rim radius. A manual diameter overrides the estimate for unusual hubs. The depth between
+the centre and the outer seat determines the curvature. The showroom and exported car copy
+share the profile, normals and artwork. The cap rotates with the wheel and covers factory artwork
+wherever it overlaps. Removing it reveals the original surface.
+
+Each cap follows the finish of the smallest paintable region spanning the axle on that wheel.
+Unpainted rims use the material's sampled colour and the showroom's stock metal finish.
+A custom cap colour overrides only the base colour. Selecting Match rim restores colour
+tracking. Logos scale to fit their furthest visible corner inside the circular face.
+
+The decal library reads one `ui/badge.png` per brand from the original cars installed locally.
+Like personal uploads, selected badges are embedded in the draft. Cap colour and symbol tint
+are independent. For original alpha-tested decals with a zero cutoff, the showroom discards
+transparent pixels so the rectangular backing stays invisible.
 
 ### Sidewall graphics
 

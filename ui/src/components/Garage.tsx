@@ -31,7 +31,7 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   const geometry = info.geometry;
   const scene = useRef<ReturnType<typeof garageView> | null>(null);
   const {report: profile, pick, inspection} = parts;
-  const {report: zones, coats, pick: pickZone, focus, keepView, sidewalls, previewIds} = shop;
+  const {car, report: zones, rims, caps, coats, pick: pickZone, focus, keepView, sidewalls, previewIds} = shop;
   useEffect(() => {
     const current = garageView(canvas.current!, geometry, report, profile, pick, zones);
     scene.current = current;
@@ -43,8 +43,13 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
     scene.current?.inspect(inspecting ? inspection : null, diagram.current);
   }, [geometry, inspecting, inspection, diagram, painting]);
   useEffect(() => {
-    scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null, previewIds);
+    scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null, previewIds, compare || inspecting);
   }, [geometry, coats, compare, inspecting, painting, pickZone, previewIds]);
+  const inserts = new URLSearchParams(rims).toString();
+  useEffect(() => { scene.current?.fitRims(inserts); }, [geometry, inserts]);
+  useEffect(() => {
+    scene.current?.fitCaps(car, rims, compare || inspecting ? {} : caps);
+  }, [geometry, car, rims, caps, compare, inspecting]);
   useEffect(() => { scene.current?.mark(compare ? {} : sidewalls); }, [geometry, compare, sidewalls]);
   useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView); }, [geometry, painting, focus, keepView]);
   return <>
@@ -158,8 +163,8 @@ function useFigures(model: string, skin: string, kit: Kit): {baseline?: Figures;
   return data?.key === key ? data : {baseline: data?.baseline, figures: data?.figures, pending: true};
 }
 
-function Workshop({view, details, tracks, busy, onDrive, car, installed, justInstalled, mode, setMode, saving, setSaving}: Props & {
-  car: Car; installed: (copy: Car) => void; justInstalled: boolean; saving: boolean; setSaving: (value: boolean) => void;
+function Workshop({view, details, tracks, busy, onDrive, car, donors, installed, justInstalled, mode, setMode, saving, setSaving}: Props & {
+  car: Car; donors: Car[]; installed: (copy: Car) => void; justInstalled: boolean; saving: boolean; setSaving: (value: boolean) => void;
   mode: string; setMode: (view: string) => void;
 }) {
   const inspecting = mode === "parts";
@@ -269,7 +274,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, installed, justIns
     </div>, view)}
     {details && createPortal(<div className={styles.inspector}>
       <h2>{inspecting ? "Parts inspector" : painting ? "Paint studio" : car.id === E30 ? "Vehicle analysis" : "Vehicle overview"}</h2>
-      {painting && (paintable ? <PaintEditor shop={shop} disabled={saving || !!pending || compare} /> :
+      {painting && (paintable ? <PaintEditor shop={shop} donors={donors} disabled={saving || !!pending || compare} /> :
         <p className={styles.hint}>{error || message || "Choose an original car with editable paint."}</p>)}
       {inspecting && <PartInspector parts={parts} materials={info?.materials ?? []} diagram={diagram} />}
       {car.id === E30 ? <div hidden={inspecting || painting} className={styles.analysis}>
@@ -406,7 +411,7 @@ export default function Garage(props: Props) {
       showInstalled(false);
       setMode("workshop");
     }} />}
-    <Workshop key={car.id} {...props} car={car} installed={installed} justInstalled={justInstalled} mode={mode} setMode={setMode}
-              saving={saving} setSaving={setSaving} />
+    <Workshop key={car.id} {...props} car={car} donors={cars.filter(c => !c.edited && c.id !== car.id)}
+              installed={installed} justInstalled={justInstalled} mode={mode} setMode={setMode} saving={saving} setSaving={setSaving} />
   </div>;
 }

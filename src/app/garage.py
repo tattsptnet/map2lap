@@ -9,7 +9,8 @@ import tempfile
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts, garagephysics as physics, garagesidewall, racecarassets as assets
+from app import (garagecaps, garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts,
+                 garagephysics as physics, garagerims, garagesidewall, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
 PREFIX = "/api/garage/"
@@ -65,8 +66,11 @@ def _finish(root, skin, textures, material):
         source, revision = textures[name]
         return _url(root.name, "image", source=source, skin=skin if source == "skin" else "", file=name, r=revision)
 
+    # Alpha-tested shaders can store a zero reference. Three.js would disable
+    # the test entirely and draw the transparent rectangle behind the emblem.
+    cutoff = params.get("ksAlphaRef", 0) or .5
     finish = dict(name=material.name, shader=material.shader, map=url("txDiffuse"), blend=bool(material.blend),
-                  cutoff=params.get("ksAlphaRef", .5) if material.alpha_tested else 0,
+                  cutoff=cutoff if material.alpha_tested else 0,
                   detail=url("txDetail") if params.get("useDetail") else None, repeat=params.get("detailUVMultiplier", 1))
     if coat := garagecoats.read_coat(material.name):
         finish["coat"] = coat
@@ -86,6 +90,15 @@ def _base_colour(ac, url):
         return None
 
 
+def _paint_finish(ac, root, skin, textures, material):
+    """Include the original swatch for paint controls on both stock and fitted pieces."""
+    desc = _finish(root, skin, textures, material)
+    image = desc["detail"] or desc["map"]
+    if image and garagepaint.material_kind(material):
+        desc["baseColor"] = _base_colour(ac, image)
+    return desc
+
+
 def appearance(ac, model, skin):
     """The selected main car, colour maps and available skins for the garage."""
     root = _child(Path(ac, "content/cars"), model)
@@ -101,13 +114,48 @@ def appearance(ac, model, skin):
     textures = {name: ("main", revision) for name in embedded}
     for source, folder in (("common", root / "texture"), ("skin", _child(root / "skins", skin))):
         textures.update({name: (source, _stamp(path)) for name, path in _images(folder).items()})
-    paints = [_finish(root, skin, textures, m) for m in materials]
-    for desc, material in zip(paints, materials, strict=True):
-        image = desc["detail"] or desc["map"]
-        if image and garagepaint.material_kind(material):
-            desc["baseColor"] = _base_colour(ac, image)
+    paints = [_paint_finish(ac, root, skin, textures, m) for m in materials]
     return dict(geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
                 paintable=not (root / "map2lap_garage.json").exists())
+
+
+def _rim_paths(root, choices):
+    """Resolve named donor cars within this installation only."""
+    if not isinstance(choices, dict) or not choices:
+        raise ValueError("Choose a rim design")
+    paths = {}
+    for corner, name in choices.items():
+        if corner not in garagesidewall.CORNERS or not isinstance(name, str):
+            raise ValueError("Invalid wheel or rim source")
+        donor = _child(root.parent, name)
+        if (donor == root or donor.is_symlink() or donor.is_junction() or not donor.is_dir()
+                or (donor/"map2lap_garage.json").exists()):
+            raise ValueError("Select another original car for its rims")
+        paths[corner] = _main(donor)
+    return paths
+
+
+def _rim_revision(path):
+    """Include shared texture overrides in the identity of the fitted car."""
+    return dict(model=_stamp(path), textures={k: _stamp(v) for k, v in _images(path.parent/"texture").items()
+                                              if not v.is_symlink()})
+
+
+def _rim_finish(ac, path, material):
+    """Use the embedded and shared maps without importing a donor livery."""
+    revision = _stamp(path)
+    textures = {name: ("main", revision) for name in _header(path, revision)[0]}
+    textures.update({name: ("common", stamp) for name, stamp in _rim_revision(path)["textures"].items()})
+    return _paint_finish(ac, path.parent, "", textures, material)
+
+
+def cap_preview(ac, request):
+    """Render cap previews for the same selected rims as the paint draft."""
+    root = _child(Path(ac, "content/cars"), request["model"])
+    paint = request["paint"]
+    caps = garagecaps.validate(paint["caps"])
+    paths = _rim_paths(root, paint["rims"]) if paint.get("rims") else {}
+    return garagecaps.preview(_main(root), paths, caps)
 
 
 def serve(ac, url):
@@ -115,6 +163,8 @@ def serve(ac, url):
     path = urlsplit(url)
     model, action = map(unquote, path.path[len(PREFIX):].split("/", 1))
     params = {k: v[0] for k, v in parse_qs(path.query).items()}
+    if model == "decals" and action == "brands":
+        return garagecaps.brands(ac), "application/json"
     if model == "decals":
         return garagedecals.serve(action)
     if model == "parts" and action in physics.PARTS:
@@ -123,6 +173,9 @@ def serve(ac, url):
     if action == "appearance":
         return appearance(ac, model, skin), "application/json"
     root = _child(Path(ac, "content/cars"), model)
+    if action == "rims":
+        paths = _rim_paths(root, params)
+        return garagerims.preview(_main(root), paths, functools.partial(_rim_finish, ac)), "application/octet-stream"
     if action == "geometry":
         main = _main(root)
         if _stamp(main) != params["r"]:
@@ -222,7 +275,9 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     shutil.copytree(root, stage, ignore=skip)
     layers = info.get("paint", [])
     sidewalls = info.get("sidewalls")
-    if keys or layers or sidewalls:
+    caps = info.get("caps")
+    rims = _rim_paths(root, info["rims"]) if info.get("rims") else {}
+    if keys or layers or sidewalls or rims or caps:
         lods = physics.ini(data, "lods")
         models = [_main(root)]
         for section in lods.sections():
@@ -234,14 +289,14 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             source = _child(root, name)
             if source not in models:
                 models.append(source)
-        if layers or sidewalls:
-            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls)
-            if sidewalls and any(garagedecals.contains(d["symbol"]) for d in sidewalls.values()):
+        if layers or sidewalls or rims or caps:
+            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps)
+            if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps) if group for d in group.values()):
                 shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
             for source in models:
                 target = _child(stage, source.name)
-                if layers or sidewalls:
+                if layers or sidewalls or rims or caps:
                     painted = target.with_suffix(".painted.kn5")
                     garageparts.append(target, painted, keys)
                     painted.replace(target)
@@ -287,6 +342,15 @@ def install(ac, request):
                 recipe["paint"] = layers
             if "sidewalls" in request["paint"]:
                 recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
+            if "rims" in request["paint"]:
+                recipe["rims"] = request["paint"]["rims"]
+                paths = _rim_paths(root, recipe["rims"])
+                recipe["rimSources"] = {p.parent.name: _rim_revision(p) for p in set(paths.values())}
+            if "caps" in request["paint"]:
+                recipe["caps"] = garagecaps.validate(request["paint"]["caps"])
+            if "rimPaint" in request["paint"]:
+                recipe["rimPaint"] = garagerims.validate_paint(request["paint"]["rimPaint"], recipe.get("rimSources", {}),
+                                                             recipe.get("rims", {}))
         digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
         for file in sorted(data):
             digest.update(data[file])
@@ -299,6 +363,10 @@ def install(ac, request):
         if "paint" in recipe:
             first = recipe["paint"][0]["coat"]
             labels.append(first["finish"].title()+" "+first["color"])
+        if recipe.get("caps"):
+            labels.append("Caps")
+        if recipe.get("rims"):
+            labels.append("Rims")
         if recipe.get("sidewalls"):
             labels.append("Sidewalls")
         car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)

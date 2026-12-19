@@ -4,6 +4,8 @@ import * as THREE from "three";
 import {paintValues, rgb, type Coats, type Finish, type PaintRange, type PaintRegion} from "./garagePaint";
 
 type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+type Insert = {mesh: Surface; corner: Wheel["corner"]; counts: number[]; start: number; revision: string;
+  color?: string | null; masked: boolean};
 type Zone = {id: number; runs: number[]};
 
 /** The same metal grain as garagecoats._swatch. Original livery alpha masks only the base colour. */
@@ -78,15 +80,18 @@ function rimArea(box: THREE.Box3, {pivot, radius}: Wheel) {
 
 /** One alternate draw per painted material, sharing the stock attributes and exact face IDs. */
 export class Spray {
+  private readonly inserts = new Map<THREE.Object3D, Insert>();
+  private stockCount = 0;
+  private readonly hidden = new Set<THREE.Object3D>();
   private readonly wheels = new Map<Wheel["corner"], Wheel>();
   private readonly boxes: THREE.Box3[] = [];
   readonly regions: PaintRegion[] = [];
   readonly group = new THREE.Group();
   private readonly batches: {source: Surface; copy: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial[]>;
-    zones: Zone[]; material: number; partition?: string}[] = [];
+    zones: Zone[]; material: number; partition?: string; insert?: Insert}[] = [];
   private readonly finishes = new Map<string, THREE.MeshPhysicalMaterial>();
 
-  add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length) {
+  add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length, insert?: Insert) {
     if (!rows?.length) return;
     if (wheel) this.wheels.set(wheel.corner, wheel);
     const zones = rows.map(([piece, zone, runs], i) => {
@@ -95,6 +100,14 @@ export class Spray {
       this.boxes[id] = box;
       this.regions[id] = {piece: pieces+piece, zone, material, corner: wheel?.corner, area: wheel && rimArea(box, wheel),
         sidewall: zone === "tyres" && !!wheel?.sidewall};
+      if (zone === "rims" && wheel) {
+        const [,y,z] = wheel.pivot;
+        // A central island takes precedence over the whole face. Individual
+        // bolts can be in the hub area but their bounds do not span the axle.
+        if (box.min.y < y && box.max.y > y && box.min.z < z && box.max.z > z)
+          this.regions[id].centre = Math.max(box.max.y-box.min.y, box.max.z-box.min.z);
+      }
+      if (insert) this.regions[id].fitted = {index: insert.start+i, revision: insert.revision, color: insert.color};
       return {id, runs};
     });
     const geometry = new THREE.BufferGeometry();
@@ -102,7 +115,7 @@ export class Spray {
     const copy = new THREE.Mesh(geometry, [] as THREE.MeshStandardMaterial[]);
     copy.visible = false;
     this.group.add(copy);
-    this.batches.push({source, copy, zones, material});
+    this.batches.push({source, copy, zones, material, insert});
   }
 
   bounds(ids: number[]) {
@@ -132,20 +145,65 @@ export class Spray {
     return {box: this.bounds(ids.filter(id => this.regions[id])), corner};
   }
 
-  pick(ray: THREE.Raycaster, stock: THREE.Group) {
+  replaceRims(stock: THREE.Group, originals: Map<Surface, Wheel["corner"]>, inserts: Insert[]) {
+    if (!this.inserts.size) this.stockCount = this.regions.length;
+    this.regions.length = this.boxes.length = this.stockCount;
+    while (this.batches.at(-1)?.insert) {
+      const {copy} = this.batches.pop()!;
+      this.group.remove(copy);
+      copy.geometry.dispose();
+    }
+    for (const {mesh} of this.inserts.values()) {
+      stock.remove(mesh);
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    for (const mesh of this.hidden) mesh.visible = true;
+    this.inserts.clear();
+    this.hidden.clear();
+    for (const insert of inserts) {
+      const {mesh, corner, counts} = insert;
+      this.inserts.set(mesh, insert);
+      stock.add(mesh);
+      let offset = 0;
+      const rows = counts.map((count, i): PaintRange => {
+        const start = offset;
+        offset += count;
+        return [i, "rims", [start, count]];
+      });
+      this.add(mesh, -1, 0, rows, this.wheels.get(corner), this.regions.length, insert);
+      for (const [original, side] of originals) if (side === corner) this.hidden.add(original);
+    }
+  }
+
+  pick(ray: THREE.Raycaster, stock: THREE.Group, rims: Map<Surface, Wheel["corner"]>, caps: THREE.Group) {
     stock.updateWorldMatrix(true, true);
-    const hit = ray.intersectObjects(stock.children, false)[0];
+    caps.updateWorldMatrix(true, true);
+    const objects = stock.children.filter(mesh => !this.hidden.has(mesh));
+    const hit = ray.intersectObjects([...objects, ...caps.children], false)[0];
     if (hit?.faceIndex == null) return;
+    if (hit.object.parent === caps) return hit.object.name as Wheel["corner"];
     const batch = this.batches.find(b => b.source === hit.object);
-    if (!batch) return;
     const index = hit.faceIndex*3;
-    for (const {id, runs} of batch.zones)
-      for (let i=0; i<runs.length; i+=2) if (index >= runs[i] && index < runs[i]+runs[i+1]) return id;
+    const zone = batch?.zones.find(({runs}) => {
+      for (let i=0; i<runs.length; i+=2) if (index >= runs[i] && index < runs[i]+runs[i+1]) return true;
+      return false;
+    });
+    const corner = this.inserts.get(hit.object)?.corner ?? rims.get(hit.object as Surface);
+    const wheel = corner && this.wheels.get(corner);
+    // Keep individual fasteners and isolated caps pickable. On a continuous
+    // face or decal plane the central tenth of the tyre radius opens Caps.
+    if (wheel && (!zone || this.regions[zone.id].area !== "hub")) {
+      const p = stock.worldToLocal(hit.point);
+      if (Math.hypot(p.y-wheel.pivot[1], p.z-wheel.pivot[2]) <= .11*wheel.radius) return corner;
+    }
+    return zone?.id;
   }
 
   preview(ids: number[], hover: GarageHover) {
     const selected = new Set(ids);
     for (const {source, zones} of this.batches) {
+      if (this.hidden.has(source)) continue;
       const index = source.geometry.index!.array;
       for (const {id, runs} of zones) {
         if (!selected.has(id)) continue;
@@ -154,10 +212,16 @@ export class Spray {
     }
   }
 
-  apply(coats: Coats, paints: {detail: string | null; shader: string}[]) {
+  apply(coats: Coats, paints: {detail: string | null; shader: string}[], original = false) {
     const used = new Set<string>();
+    for (const mesh of this.hidden) mesh.visible = original;
+    for (const {mesh} of this.inserts.values()) mesh.visible = !original;
     for (const batch of this.batches) {
-      const {source, zones, copy, material} = batch;
+      const {source, zones, copy, material, insert} = batch;
+      if (original ? !!insert : this.hidden.has(source)) {
+        copy.visible = source.visible = false;
+        continue;
+      }
       const active = zones.filter(({id}) => coats[id]);
       copy.visible = active.length > 0;
       source.visible = !copy.visible;
@@ -169,7 +233,7 @@ export class Spray {
         const key = source.material.uuid + JSON.stringify(coat);
         used.add(key);
         if (!this.finishes.has(key))
-          this.finishes.set(key, lacquer(coat, source.material.map, !!paints[material].detail, paints[material].shader === "ksTyres"));
+          this.finishes.set(key, lacquer(coat, source.material.map, insert?.masked ?? !!paints[material]?.detail, paints[material]?.shader === "ksTyres"));
         if (!slots.has(key)) slots.set(key, materials.push(this.finishes.get(key)!)-1);
         return slots.get(key)!;
       });

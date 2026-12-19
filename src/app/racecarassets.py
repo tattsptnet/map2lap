@@ -116,15 +116,17 @@ def _geometry(path, revision):
 def geometry(path, *, showroom, hints=True):
     """Read a local KN5 into preview batches. Keep the model origin for fitted Garage parts."""
     model = kn5.read(path, bind_pose=True)
-    groups, pivots = {}, {}
-    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots, showroom=showroom)
+    groups, pivots, nodes = {}, {}, {}
+    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots, showroom=showroom,
+           mesh_nodes=nodes if showroom else None)
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagepaint, garagesidewall
+        from app import garageassemblies, garagepaint, garagerims, garagesidewall
+        rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
-        paint = garagepaint.regions(groups, layout, model["materials"])
-        sidewalls = garagesidewall.profiles(groups, pivots, model["materials"])
+        paint = garagepaint.regions(groups, layout, model["materials"], rims)
+        sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
         starts, cursor = {}, 0
         for key, entries in paint.items():
             starts[key] = cursor
@@ -157,8 +159,16 @@ def geometry(path, *, showroom, hints=True):
                 part["paintStart"] = starts[corner, upright, material]
         if corner in wheels and (not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
-        description.append(part)
-        body.extend([vertices.tobytes(), indices.astype("<u4").tobytes()])
+        draws = (garagerims.draws(part, vertices, indices, group, rims)
+                 if showroom and "wheel" in part else [(part, vertices, indices)])
+        for desc, v, f in draws:
+            description.append(desc)
+            body.extend([v.tobytes(), f.astype("<u4").tobytes()])
+    return pack_batches(description, body)
+
+
+def pack_batches(description, body):
+    """Length-prefixed manifest followed by aligned vertex and index arrays. Pure."""
     header = json.dumps(description, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
     return b"".join([struct.pack("<I", len(header)), header, *body])

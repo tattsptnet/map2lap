@@ -49,13 +49,15 @@ def selections(value):
     return {corner: validate(design) for corner, design in value.items()}
 
 
-def profiles(groups, pivots, materials):
+def profiles(groups, pivots, materials, rims=()):
     """Measure rubber from bead to shoulder across all tyre meshes of each rotating hub. Pure."""
     radii, widths = {}, {}
     for (corner, upright, index), group in groups.items():
         if corner not in pivots or upright or garagepaint.material_kind(materials[index]) != "tyres":
             continue
         for vertices, _, _ in group:
+            if id(vertices) in rims:
+                continue
             yz = vertices[:, 1:3] - pivots[corner][1:]
             radii.setdefault(corner, []).append(np.hypot(*yz.T))
             widths.setdefault(corner, []).append(vertices[:, 0])
@@ -244,9 +246,9 @@ def _overlay(node, vertices, pivot, side, size, material):
                    vertices=v, indices=indices, children=[], bs_radius=node.bs_radius+.0006)
 
 
-def append(groups, nodes, pivots, materials, images, splits, designs, main):
+def append(groups, nodes, pivots, materials, images, splits, designs, main, rims=()):
     """Append print siblings in a staged model. Simpler LODs can omit wheels entirely."""
-    sizes = profiles(groups, pivots, materials)
+    sizes = profiles(groups, pivots, materials, rims)
     cache, fitted = {}, set()
     for key, group in groups.items():
         corner, upright, index = key
@@ -255,7 +257,7 @@ def append(groups, nodes, pivots, materials, images, splits, designs, main):
         design, size = designs[corner], sizes[corner]
         stamp = (size["inner"], tuple(sorted(design.items())))
         for (vertices, _, _), node in zip(group, nodes[key], strict=True):
-            if node.cls != 2:
+            if node.cls != 2 or id(vertices) in rims:
                 continue
             overlay = _overlay(node, vertices, pivots[corner], -1 if corner[0] == "L" else 1,
                                size, cache.get(stamp, len(materials)))

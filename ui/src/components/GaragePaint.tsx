@@ -2,10 +2,10 @@ import {useCallback, useMemo, useState} from "react";
 import {useStored} from "../hooks/useStored";
 import type {Appearance} from "../editor/scene/garage";
 import {names, type Assignments} from "../editor/scene/garageLayout";
-import {changeCoats, layersOf, presets, readPaint, savedCoats,
-  type Coats, type Sidewall, type Sidewalls, type Finish, type PaintRegion, type PaintZone} from "../editor/scene/garagePaint";
+import {changeCoats, fittedCoats, matchedCaps, separateCoats, layersOf, presets, readPaint, savedCoats,
+  type Coats, type Corner, type Cap, type Caps, type RimPaint, type Rims, type Sidewall, type Sidewalls, type Finish, type PaintRegion, type PaintZone} from "../editor/scene/garagePaint";
 import {GarageColour} from "./GarageColour";
-import {GarageSidewall} from "./GarageSidewall";
+import {GarageCap, GarageSidewall} from "./GarageSidewall";
 import styles from "./GaragePaint.module.css";
 
 const labels = {...names, body: "Bodywork", trunk: "Boot lid", roof: "Roof", mirrors: "Mirror caps", all: "Whole body"};
@@ -16,7 +16,7 @@ const knobs = {gloss: "Gloss", metal: "Metallic amount", flakes: "Flake size", c
 const wheels = {all: "All wheels", LF: "Front left", RF: "Front right", LR: "Rear left", RR: "Rear right", other: "Other"};
 const areas = {main: "Rim", hub: "Hub", outer: "Outer rim"};
 type Wheel = keyof typeof wheels;
-type Choice = PaintZone | "all" | number | {zone: "rims" | "tyres"; wheel: Wheel; printing?: boolean};
+type Choice = PaintZone | "all" | number | {zone: "rims" | "tyres"; wheel: Wheel; printing?: boolean; capping?: boolean};
 
 /** Count each wheel once, even when a model supports only some surfaces on that wheel. Pure. */
 function wheelGroups(rims: number[], tyres: number[], regions: PaintRegion[]) {
@@ -43,6 +43,7 @@ function selection(choice: Choice, zones: PaintZone[], groups: Map<PaintZone | "
   const corner = typeof choice === "object" ? choice.wheel : picked != null ? cornerOf(picked) : "all";
   const wheel = wheelZone && byWheel && surfaces[wheelZone].has(corner) ? corner : "all";
   const members = wheel === "all" ? group : group.filter(id => cornerOf(id) === wheel);
+  const capping = zone === "rims" && typeof choice === "object" && !!choice.capping;
   const printing = zone === "tyres" && surfaces.sidewall.has(wheel) && typeof choice === "object" && !!choice.printing;
   // A tyre can have separate tread and sidewall meshes. Pick the entire rubber on that wheel.
   const single = zone === "tyres" && wheel !== "other" && byWheel ? undefined : picked;
@@ -54,12 +55,15 @@ function selection(choice: Choice, zones: PaintZone[], groups: Map<PaintZone | "
   const title = wheelZone && byWheel ? label+" · "+wheels[wheel] : label;
   const focus = choice !== "all" && (wheelZone || ids.length === 1) ? ids : null;
   return {zone, single, members, wheelIds, wheelLabel, byWheel: wheelZone ? byWheel : undefined, wheelZone, wheel,
-    ids, focus, surfaces, printing,
+    ids, focus, surfaces, printing, capping,
     title: detail ? title+" · "+detail : title};
 }
 
 const originalPaint: Coats = {};
 const originalWalls: Sidewalls = {};
+const originalRims: Rims = {};
+const originalCaps: Caps = {};
+const originalRimPaint: RimPaint = {};
 
 export function useGaragePaint(car: string, info: Appearance | undefined, assignments: Assignments, edited: () => void) {
   const geometry = info?.geometry ?? "";
@@ -68,28 +72,38 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   // Picking the same piece again recentres the camera after a manual orbit or Reset.
   const [request, setChoice] = useState<{choice: Choice; keepView?: boolean}>({choice: "all"});
   const [miss, showMiss] = useState(false);
-  const draft = useMemo(() => info && readPaint(raw, info.geometry, regions.length, info.skin, info.skins),
-    [raw, info, regions.length]);
+  const stockCount = useMemo(() => regions.filter(r => !r.fitted).length, [regions]);
+  const draft = useMemo(() => info && readPaint(raw, info.geometry, stockCount, info.skin, info.skins),
+    [raw, info, stockCount]);
   const active = draft?.active && draft.skin === info?.skin && regions.length ? draft : null;
-  const coats = active?.coats ?? originalPaint;
+  const stock = active?.coats ?? originalPaint;
+  const caps = active?.caps ?? originalCaps;
+  const rimPaint = active?.rimPaint ?? originalRimPaint;
+  const coats = useMemo(() => fittedCoats(regions, stock, rimPaint), [regions, stock, rimPaint]);
   const sidewalls = active?.sidewalls ?? originalWalls;
-  const zones = useMemo(() => regions.map(({piece, zone}) => {
+  const rims = active?.rims ?? originalRims;
+  const zones = useMemo(() => regions.map(({piece, zone, fitted}) => {
+    if (fitted) return zone;
     const override = assignments[piece];
     return override && order.includes(override) ? override : zone;
   }), [regions, assignments]);
   const groups = useMemo(() => {
     const table = new Map<PaintZone | "all", number[]>();
+    const fitted = new Set(regions.filter(r => r.fitted).map(r => r.corner));
     const body = zones.flatMap((zone,i) => zone === "rims" || zone === "tyres" ? [] : [i]);
     if (body.length) table.set("all", body);
     for (const zone of order) {
-      const ids = zones.flatMap((z,i) => z === zone ? [i] : []);
+      const ids = zones.flatMap((z,i) => z === zone && !(z === "rims" && !regions[i].fitted && fitted.has(regions[i].corner)) ? [i] : []);
       if (ids.length) table.set(zone, ids);
     }
     return table;
-  }, [zones]);
-  const pick = useCallback((id?: number) => {
+  }, [zones, regions]);
+  const displayedCaps = useMemo(() => matchedCaps(caps, groups.get("rims") ?? [], regions, coats, info?.materials ?? []),
+    [caps, groups, regions, coats, info]);
+  const pick = useCallback((id?: number | Corner) => {
     showMiss(id == null);
-    if (id != null) setChoice({choice: id});
+    if (typeof id === "string") setChoice({choice:{zone:"rims", wheel:id, capping:true}, keepView:true});
+    else if (id != null) setChoice({choice:id});
   }, []);
   const target = useMemo(() => selection(request.choice, zones, groups, regions), [request, zones, groups, regions]);
   const previewIds = useCallback((id: number) => selection(id, zones, groups, regions).ids, [zones, groups, regions]);
@@ -97,7 +111,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   const current = coats[ids[0]];
   const mixed = ids.some(id => JSON.stringify(coats[id]) !== JSON.stringify(current));
   function original(id: number): Finish {
-    const color = info?.materials[regions[id]?.material]?.baseColor ?? "#929E9D";
+    const color = regions[id]?.fitted?.color ?? info?.materials[regions[id]?.material]?.baseColor ?? "#929E9D";
     if (zones[id] === "tyres") return {...presets.matte, color};
     if (zones[id] === "rims") return {...presets.gloss, color, cover: true};
     return {...presets.gloss, color};
@@ -107,22 +121,27 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     const {corner, sidewall} = regions[id];
     return target.zone === "tyres" && corner && sidewall ? [corner] : [];
   }))];
-  const changed = Object.keys(coats).length > 0 || Object.keys(sidewalls).length > 0;
+  const rimCorners = [...new Set(target.members.flatMap(id => regions[id].zone === "rims" && regions[id].corner
+    ? [regions[id].corner] : []))];
+  const selectedDesigns = new Set(rimCorners.map(c => rims[c] ?? ""));
+  const rimDesign = selectedDesigns.size > 1 ? "*" : rims[rimCorners[0]] ?? "";
+  const changed = !!(Object.keys(coats).length || Object.keys(sidewalls).length || Object.keys(rims).length || Object.keys(caps).length);
   function choose(value: Choice) {
     showMiss(false);
     setChoice({choice: value});
   }
-  function switchSurface(zone: "rims" | "tyres", printing = false) {
+  function switchSurface(zone: "rims" | "tyres", printing = false, capping = false) {
     showMiss(false);
-    setChoice({choice: {zone, wheel: target.wheel, printing}, keepView: true});
+    setChoice({choice: {zone, wheel: target.wheel, printing, capping}, keepView: true});
   }
-  function store(next: Coats, skin: string, active: boolean, walls = sidewalls) {
+  function store(next: Coats, skin: string, active: boolean, walls = sidewalls, designs = rims,
+                 pieces = rimPaint, centres = caps) {
     const layers = layersOf(next);
-    save(layers.length || Object.keys(walls).length
-      ? JSON.stringify({version: 1, geometry, skin, active, layers, sidewalls: walls}) : "");
+    save(layers.length || Object.keys(walls).length || Object.keys(designs).length || Object.keys(centres).length
+      ? JSON.stringify({version: 1, geometry, skin, active, layers, sidewalls: walls, rims: designs, rimPaint: pieces, caps: centres}) : "");
   }
   function selectSkin(value: string) {
-    if (draft) store(draft.coats, draft.skin, !value, draft.sidewalls);
+    if (draft) store(draft.coats, draft.skin, !value, draft.sidewalls, draft.rims, draft.rimPaint, draft.caps);
     showMiss(false);
     return value || draft?.skin || "";
   }
@@ -130,7 +149,20 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     if (!info || !ids.length) return;
     showMiss(false);
     const updated = changeCoats(coats, ids, original, next);
-    store(updated, info.skin, true);
+    const separate = separateCoats(regions, ids, updated, rimPaint);
+    store(separate.stock, info.skin, true, sidewalls, rims, separate.rimPaint);
+    edited();
+  }
+  function fitRims(model: string) {
+    if (!info) return;
+    const updated = {...rims}, pieces = {...rimPaint};
+    for (const corner of rimCorners) {
+      if (rims[corner] !== model) delete pieces[corner];
+      if (model) updated[corner] = model;
+      else delete updated[corner];
+    }
+    store(stock, info.skin, true, sidewalls, updated, pieces);
+    switchSurface("rims");
     edited();
   }
   function mark(value?: Sidewall) {
@@ -140,7 +172,19 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
       if (value) updated[corner] = value;
       else delete updated[corner];
     }
-    store(coats, info.skin, true, updated);
+    store(stock, info.skin, true, updated);
+    edited();
+  }
+  function setCap(value?: Partial<Cap>) {
+    if (!info) return;
+    const updated = {...caps};
+    for (const corner of rimCorners) {
+      if (value) {
+        const cap = caps[corner] ?? {color:coat.color, matchRim:true, symbol:"none", diameter:0};
+        updated[corner] = {...cap, ...value};
+      } else delete updated[corner];
+    }
+    store(stock, info.skin, true, sidewalls, rims, rimPaint, updated);
     edited();
   }
   function reset() {
@@ -148,10 +192,13 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     choose("all");
     edited();
   }
-  return {report, groups, ...target, coats, coat, mixed, corners, sidewalls, mark, pick, choose, apply, reset, miss,
-    switchSurface, keepView: request.keepView, previewIds,
-    changed, custom: !!draft, selectSkin, layers: changed ? {geometry, layers: layersOf(coats),
-      sidewalls: Object.keys(sidewalls).length ? sidewalls : undefined} : undefined};
+  return {car, report, groups, ...target, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
+    caps: displayedCaps, setCap, switchSurface, keepView: request.keepView, previewIds,
+    changed, custom: !!draft, selectSkin, layers: changed ? {geometry, layers: layersOf(stock),
+      rimPaint: Object.keys(rimPaint).length ? rimPaint : undefined,
+      caps: Object.keys(displayedCaps).length ? displayedCaps : undefined,
+      sidewalls: Object.keys(sidewalls).length ? sidewalls : undefined,
+      rims: Object.keys(rims).length ? rims : undefined} : undefined};
 }
 
 type Shop = ReturnType<typeof useGaragePaint>;
@@ -211,28 +258,45 @@ function Saved({coat, use}: {coat: Finish; use: (c: Finish) => void}) {
   </div>;
 }
 
-export function PaintEditor({shop, disabled}: {shop: Shop; disabled: boolean}) {
+export function PaintEditor({shop, disabled, donors}: {
+  shop: Shop; disabled: boolean; donors: {id: string; name: string}[];
+}) {
   const {coat, coats, ids, mixed, title, apply, corners, sidewalls, mark} = shop;
-  const {byWheel, wheel, wheelZone, printing, surfaces} = shop;
+  const {byWheel, wheel, wheelZone, printing, capping, surfaces} = shop;
   const design = sidewalls[corners[0]];
   const varied = corners.some(corner => JSON.stringify(sidewalls[corner]) !== JSON.stringify(design));
   const set = (color: string) => apply({color});
   return <fieldset className={styles.editor} disabled={disabled} aria-label="Paint editor">
     {wheelZone && <div className={styles.surface} role="group" aria-label="Wheel surface">
-      {surfaces.rims.size > 0 && <button aria-pressed={wheelZone === "rims"} disabled={!surfaces.rims.has(wheel)}
+      {surfaces.rims.size > 0 && <button aria-pressed={wheelZone === "rims" && !capping} disabled={!surfaces.rims.has(wheel)}
         onClick={() => shop.switchSurface("rims")}>Rims</button>}
+      {surfaces.rims.size > 0 && byWheel && <button aria-pressed={capping} disabled={!surfaces.rims.has(wheel) || wheel === "other"}
+        onClick={() => shop.switchSurface("rims", false, true)}>Caps</button>}
       {surfaces.tyres.size > 0 && <button aria-pressed={wheelZone === "tyres" && !printing} disabled={!surfaces.tyres.has(wheel)}
         onClick={() => shop.switchSurface("tyres")}>Rubber</button>}
       {surfaces.sidewall.size > 0 && <button aria-pressed={printing} disabled={!surfaces.sidewall.has(wheel)}
         onClick={() => shop.switchSurface("tyres", true)}>Sidewall</button>}
     </div>}
-    {byWheel && wheelZone && <div className={styles.wheels} role="group" aria-label="Wheel">
-      {(Object.keys(wheels) as Wheel[]).map(key => (key === "all" || byWheel.has(key)) &&
-        <button key={key} data-wheel={key} aria-pressed={wheel === key}
-          disabled={!surfaces[printing ? "sidewall" : wheelZone].has(key)}
-          onClick={() => shop.choose({zone: wheelZone, wheel: key, printing})}>{wheels[key]}</button>)}
+    {byWheel && wheelZone && <div className={styles.wheels}>
+      <label>Wheel
+        <select value={wheel} onChange={e => shop.choose({zone: wheelZone, wheel: e.target.value as Wheel, printing, capping})}>
+          {(Object.keys(wheels) as Wheel[]).map(key => (key === "all" || byWheel.has(key)) &&
+            <option key={key} value={key} disabled={capping && key === "other" || !surfaces[printing ? "sidewall" : wheelZone].has(key)}>{wheels[key]}</option>)}
+        </select>
+      </label>
+      {wheelZone === "rims" && !capping && shop.rimCorners.length > 0 && <label>Rim design
+        <select value={shop.rimDesign} onChange={e => shop.fitRims(e.target.value)}>
+          {shop.rimDesign === "*" && <option value="*" disabled>Mixed designs</option>}
+          <option value="">Original rims</option>
+          {shop.rimDesign && shop.rimDesign !== "*" && !donors.some(c => c.id === shop.rimDesign) &&
+            <option value={shop.rimDesign} disabled>Unavailable</option>}
+          {donors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      </label>}
     </div>}
-    {printing && corners.length > 0 ? <GarageSidewall design={design} title={title} mixed={varied} set={mark}/> : <>
+    {capping && shop.rimCorners.length ? <GarageCap design={shop.caps[shop.rimCorners[0]]} set={shop.setCap}
+      mixed={shop.rimCorners.some(c => JSON.stringify(shop.caps[c]) !== JSON.stringify(shop.caps[shop.rimCorners[0]]))}/>
+      : printing && corners.length > 0 ? <GarageSidewall design={design} title={title} mixed={varied} set={mark}/> : <>
     <div className={styles.head}>
       <div className={styles.current}><i style={{background: coat.color}}/>
         <strong>{title}</strong>

@@ -32,10 +32,14 @@ export class GarageHover {
 
   clear() { this.group.clear(); }
 
-  dispose() {
+  reset() {
     this.clear();
     for (const mesh of this.copies.values()) mesh.geometry.dispose();
     this.copies.clear();
+  }
+
+  dispose() {
+    this.reset();
     this.tint.dispose();
   }
 }

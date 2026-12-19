@@ -2232,11 +2232,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
-        if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall"):
+        if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall", "/api/garage/caps"):
             if not self._own_page():
                 return self._send(403, {"error": "Open Garage in Map2Lap"})
             try:
                 body = self._body()
+                if self.path.endswith("/caps"):
+                    return self._send(200, garage.cap_preview(settings.ac_path(), body))
                 if self.path.endswith("/sidewall"):
                     return self._send(200, garagesidewall.preview(body), "image/png")
                 if self.path.endswith("/preview"):

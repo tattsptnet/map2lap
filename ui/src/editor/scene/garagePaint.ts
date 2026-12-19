@@ -4,7 +4,8 @@ import type {Role} from "./garageLayout";
 export type PaintZone = Role | "roof";
 export type PaintRange = [piece: number, zone: PaintZone, runs: number[]];
 export type RimArea = "main" | "hub" | "outer";
-export type PaintRegion = {piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; sidewall?: boolean};
+export type FittedPiece = {index: number; revision: string; color?: string | null};
+export type PaintRegion = {fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
 export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twin:"Twin stripe", letters:"Letters", race:"Race"};
 export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
 export type CatalogueId = `game-${string}` | `flag-${string}`;
@@ -12,6 +13,10 @@ export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink:
   text: string; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
 export type Corner = Wheel["corner"];
+export type Rims = Partial<Record<Corner, string>>;
+export type Cap = Pick<Sidewall, "symbol" | "image" | "symbolInk"> & {color: string; diameter: number; matchRim?: boolean; coat?: Finish};
+export type Caps = Partial<Record<Corner, Cap>>;
+export type RimPaint = Partial<Record<Corner, {revision: string; layers: ReturnType<typeof layersOf>}>>;
 export type Sidewalls = Partial<Record<Corner, Sidewall>>;
 
 function validSidewall(value: Sidewall) {
@@ -104,10 +109,33 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
       if (design?.style === "redline" || design?.style === "goldline") design.style = "pinstripe";
       if (!["LF","RF","LR","RR"].includes(corner) || !validSidewall(design)) return null;
     }
+    const rims = data.rims ?? {};
+    if (typeof rims !== "object" || Array.isArray(rims) || Object.entries(rims).some(([corner, model]) =>
+      !["LF","RF","LR","RR"].includes(corner) || typeof model !== "string" || !model)) return null;
+    const caps: Caps = data.caps ?? {}, rimPaint: RimPaint = data.rimPaint ?? {};
+    if ([caps, rimPaint].some(map => typeof map !== "object" || Array.isArray(map) ||
+      Object.keys(map).some(k => !["LF","RF","LR","RR"].includes(k)))) return null;
+    for (const cap of Object.values(caps)) {
+      // Earlier drafts used a fixed dark backing. Keep any other chosen colour.
+      if (cap.matchRim === undefined && cap.color === "#20252C") cap.matchRim = true;
+      if ((cap.matchRim !== undefined && typeof cap.matchRim !== "boolean") || !Number.isInteger(cap.diameter) || (cap.diameter !== 0 && (cap.diameter < 20 || cap.diameter > 120))
+        || !validSidewall({...cap, style:"letters", stripe:cap.color, ink:cap.color, width:1, text:"", repeat:1})) return null;
+    }
+    for (const [corner, paint] of Object.entries(rimPaint)) {
+      if (!rims[corner] || typeof paint.revision !== "string" || !Array.isArray(paint.layers)) return null;
+      const seen = new Set<number>();
+      for (const {ids, coat} of paint.layers) {
+        if (!validCoat(coat) || !Array.isArray(ids) || !ids.length) return null;
+        for (const id of ids) {
+          if (!Number.isInteger(id) || id < 0 || seen.has(id)) return null;
+          seen.add(id);
+        }
+      }
+    }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if ((!Object.keys(coats).length && !Object.keys(sidewalls).length) || !skins.includes(base)) return null;
-    return {coats, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
+    if ((!Object.keys(coats).length && !Object.keys(sidewalls).length && !Object.keys(rims).length && !Object.keys(caps).length) || !skins.includes(base)) return null;
+    return {coats, caps, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 
@@ -129,4 +157,67 @@ export function changeCoats(coats: Coats, ids: number[], original: (id: number) 
     else delete updated[id];
   }
   return updated;
+}
+
+
+/** Fitted pieces have transient scene IDs. Each wheel stores only its local donor indices. Pure. */
+export function fittedCoats(regions: PaintRegion[], stock: Coats, edits: RimPaint) {
+  const result = {...stock};
+  const inherited = new Map<Corner, Finish | undefined>();
+  const layers = new Map<Corner, Coats>();
+  regions.forEach(({zone, fitted, corner}, id) => {
+    if (zone !== "rims" || !corner) return;
+    if (!fitted) {
+      if (!inherited.has(corner)) inherited.set(corner, stock[id]);
+      return;
+    }
+    const edit = edits[corner];
+    if (edit?.revision === fitted.revision && !layers.has(corner)) {
+      const byIndex: Coats = {};
+      for (const {coat, ids} of edit.layers) for (const i of ids) byIndex[i] = coat;
+      layers.set(corner, byIndex);
+    }
+    const coat = layers.has(corner) ? layers.get(corner)![fitted.index] : inherited.get(corner);
+    if (coat) result[id] = coat;
+  });
+  return result;
+}
+
+/** Use each visible hub's own finish, keeping custom cap colours through later repaints. Pure. */
+export function matchedCaps(caps: Caps, ids: number[], regions: PaintRegion[], coats: Coats,
+                            materials: {baseColor?: string | null}[]): Caps {
+  const resolved: Caps = {};
+  for (const corner of Object.keys(caps) as Corner[]) {
+    const cap = caps[corner]!;
+    const wheel = ids.filter(id => regions[id].corner === corner);
+    if (!wheel.length) continue;
+    const rank = (id: number) => regions[id].centre ?? Infinity;
+    const hub = wheel.reduce((a,b) => rank(a) <= rank(b) ? a : b);
+    const {fitted, material} = regions[hub];
+    // Match finish()'s stock metal response until the user applies a paint recipe.
+    const source = coats[hub] ?? {...presets.metallic, gloss:76, metal:61, clear:0, flakes:0,
+      color:fitted?.color ?? materials[material]?.baseColor ?? "#929E9D"};
+    const color = cap.matchRim ? source.color : cap.color;
+    resolved[corner] = {...cap, color, coat:{...source, color}};
+  }
+  return resolved;
+}
+
+export function separateCoats(regions: PaintRegion[], changed: number[], coats: Coats, edits: RimPaint) {
+  const stock: Coats = {}, rimPaint = {...edits};
+  const selected = new Set(changed.filter(id => regions[id].fitted).map(id => regions[id].corner));
+  const local = new Map<Corner, Coats>();
+  regions.forEach(({corner, fitted}, id) => {
+    if (!corner || !fitted) {
+      if (coats[id]) stock[id] = coats[id];
+    } else if (selected.has(corner)) {
+      if (!local.has(corner)) {
+        local.set(corner, {});
+        rimPaint[corner] = {revision: fitted.revision, layers: []};
+      }
+      if (coats[id]) local.get(corner)![fitted.index] = coats[id];
+    }
+  });
+  for (const [corner, values] of local) rimPaint[corner]!.layers = layersOf(values);
+  return {stock, rimPaint};
 }
