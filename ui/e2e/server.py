@@ -965,7 +965,7 @@ class Handler(server.Handler):
             root = make_e30(AC)
             brake_car(root)
             brake_car(root.parent/"car_b", True)
-        elif self.path in ("/__test/garage-rims","/__test/garage-suspension"):
+        elif self.path in ("/__test/garage-rims","/__test/garage-suspension","/__test/garage-engine"):
             sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
             from garage_fixture import make_e30, rim_car
             root = make_e30(AC)
@@ -1015,6 +1015,9 @@ class Handler(server.Handler):
                     setup.write("[SPRING_RATE_HF]\nMIN=60\nMAX=100\nSTEP=10\n")
             Image.new("RGBA", (16, 16), "silver").save(root / "ui/badge.png")
             (root / "ui/ui_car.json").write_text(json.dumps({"name": "BMW M3 E30", "brand": "Test motors"}))
+            if self.path == "/__test/garage-engine":
+                from garage_fixture import engine_cars
+                engine_cars(root)
         elif self.path == "/__test/garage-edit":
             copy = next(Path(AC, "content/cars").glob("m2l_e30_*"))
             (copy / "data/car.ini").write_bytes(b"edited")

@@ -23,7 +23,7 @@ interface Paint {name: string; shader: string; map: string | null; detail: strin
 export type Compound = {name: string; widthLimits?: Record<Axle,number>;
   sizes: Partial<Record<Axle, Pick<Dimensions,"width" | "diameter" | "rim">>>};
 export type SuspensionAxle = {type:string; controls:(keyof Adjustment)[]; values:Record<string,number>; setup:Record<string,"left" | "right" | "both">};
-export interface Appearance {suspension?: {front:SuspensionAxle; rear:SuspensionAxle};
+export interface Appearance {engine?:boolean; suspension?: {front:SuspensionAxle; rear:SuspensionAxle};
   compound?: number; compounds?: Compound[]; geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
 export type Angle = "Front" | "Rear" | "Side" | "Reset";
 

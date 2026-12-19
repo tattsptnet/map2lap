@@ -10,7 +10,7 @@ import tempfile
 import threading
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import (garagebrakes, garagecaps, garagecoats, garagedecals, garagepaint, garagepaintwrite, garageparts,
+from app import (garagebrakes, garagecaps, garagecoats, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
                  garagephysics as physics, garagerims, garagesidewall, garagesize, garagerates, garagesuspension, garagetread, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
@@ -120,7 +120,7 @@ def appearance(ac, model, skin):
         data = read_data(root)
     except (OSError, ValueError):
         data = {}
-    return dict(**garagesize.compounds(data), **garagesuspension.describe(data),
+    return dict(**garagesize.compounds(data), **garagesuspension.describe(data), engine=garageengine.available(data),
                 geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
                 paintable=not (root / "map2lap_garage.json").exists())
 
@@ -134,6 +134,28 @@ def _original(folder, name):
             or any(p.is_symlink() or p.is_junction() for p in (root/"data.acd", root/"data"))):
         raise ValueError("Select an original source car")
     return root
+
+
+@functools.lru_cache(maxsize=256)
+def _engine(root, revision):
+    """Cache only curve data, invalidated on local car or display card changes."""
+    return garageengine.catalogue_entry(root, read_data(root))
+
+
+def _engines(ac):
+    """Collect original motors, skipping cars with missing or unsupported maps."""
+    folder = Path(ac, "content/cars")
+    result = {}
+    for entry in folder.iterdir():
+        try:
+            root = _original(folder, entry.name)
+            archive = root/"data.acd"
+            files = [archive] if archive.is_file() else sorted((root/"data").glob("*"))
+            files.append(root/"ui/ui_car.json")
+            result[root.name] = _engine(root,tuple((f.name,_stamp(f)) for f in files if f.is_file()))
+        except (OSError,ValueError,KeyError,OverflowError,configparser.Error):
+            continue
+    return result
 
 
 @functools.lru_cache(maxsize=512)
@@ -267,6 +289,8 @@ def serve(ac, url):
     path = urlsplit(url)
     model, action = map(unquote, path.path[len(PREFIX):].split("/", 1))
     params = {k: v[0] for k, v in parse_qs(path.query).items()}
+    if model == "engines" and action == "sets":
+        return _engines(ac), "application/json"
     if model == "brakes" and action == "sets":
         return _brakes(ac), "application/json"
     if model == "tyres" and action == "compounds":
@@ -326,7 +350,7 @@ def _selection(ac, request, *, visual_only=False):
     if not isinstance(request, dict) or not isinstance(request.get("model"), str):
         raise ValueError("Choose an installed car")
     model = request["model"]
-    if model != E30 and not any(request.get(k) for k in ("paint","stance",*garagerates.KINDS)):
+    if model != E30 and not any(request.get(k) for k in ("paint","stance","engine",*garagerates.KINDS)):
         raise ValueError("Choose the original BMW M3 E30")
     root = _child(Path(ac, "content/cars"), model)
     if root.is_symlink() or root.is_junction() or (root / "map2lap_garage.json").exists():
@@ -344,6 +368,8 @@ def _selection(ac, request, *, visual_only=False):
         if isinstance(paint, dict) and "sizes" in paint:
             garagesize.validate(paint["sizes"])
         return root, skin, data, None
+    if "engine" in request and request.get("exportMode") == "physics":
+        garageengine.apply(data, request["engine"], model, lambda name: read_data(_original(root.parent,name)))
     donor_data = None
     if isinstance(paint, dict) and "compound" in paint:
         choice = paint["compound"]
@@ -469,7 +495,13 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
         # UI weight excludes the driver. Add only the kit mass, as in the AC physics.
         weight = int(specs["weight"][:-2]) + sum(physics.PARTS[key].mass for key in keys)
         specs["weight"] = f"{weight:g}kg"
-    if not info.get("visualOnly") and (keys or info["final"] != "stock"):
+    if "engine" in info:
+        # The recipient's factory figures cannot describe a different engine map.
+        for field in ("bhp", "torque"):
+            specs.pop(field, None)
+        for field in ("powerCurve","torqueCurve"):
+            card.pop(field, None)
+    if not info.get("visualOnly") and (keys or info["final"] != "stock" or "engine" in info):
         for field in ("topspeed", "acceleration", "pwratio"):
             specs.pop(field, None)
     ui.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -491,6 +523,9 @@ def install(ac, request):
         if visual_only:
             recipe["visualOnly"] = True
         if request.get("exportMode") == "physics":
+            if "engine" in request:
+                recipe["engine"] = request["engine"]
+
             def donor_data(name):
                 return read_data(_original(root.parent,name))
 
@@ -563,6 +598,8 @@ def install(ac, request):
             labels.append("Caps")
         if recipe.get("rims"):
             labels.append("Rims")
+        if "engine" in recipe:
+            labels.append("Engine swap" if recipe["engine"]["source"] != root.name else "Engine tune")
         if recipe.get("springs"):
             labels.append("Springs")
         if recipe.get("dampers"):

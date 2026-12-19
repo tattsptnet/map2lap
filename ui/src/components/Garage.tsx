@@ -10,13 +10,15 @@ import {PaintEditor, useGaragePaint} from "./GaragePaint";
 import {PartInspector, PartList, VehicleOverview, useGarageParts} from "./GarageParts";
 import {emptyRates, parts as rateParts, readRates} from "./GarageRates";
 import {useHardware} from "./GarageHardware";
+import {GarageEngine} from "./GarageEngine";
+import {readEngine, type EngineEdit} from "./engineCurves";
 import {GarageSuspension, type SuspensionTab} from "./GarageSuspension";
 import {Seg} from "./Seg";
 import type {Track} from "../types";
 import styles from "./Garage.module.css";
 
 type Car = {id: string; name: string; edited: boolean};
-type Mode = "assembled" | "exploded" | "customize" | "suspension" | "tuning";
+type Mode = "assembled" | "exploded" | "customize" | "suspension" | "engine" | "tuning";
 type ExportMode = "visual" | "physics";
 type Kit = {front: string; rear: string; final: string};
 type Figures = {mass: number; frontPercent: number; downforce: number; drag: number; reference: number;
@@ -165,23 +167,23 @@ function useAppearance(model: string, skin: string): {info?: Appearance; error?:
   return state?.url === url ? state : {info: state?.info, pending: true};
 }
 
-function useFigures(model: string, skin: string, kit: Kit, sizes: Sizes, compound?: CompoundChoice): {baseline?: Figures; figures?: Figures; error?: string; pending?: boolean} {
+function useFigures(model: string, skin: string, kit: Kit, sizes: Sizes, compound?: CompoundChoice, engine?:EngineEdit): {baseline?: Figures; figures?: Figures; error?: string; pending?: boolean} {
   const [data, set] = useState<{key: string; baseline?: Figures; figures?: Figures; error?: string}>();
   const diameter = sizes.R?.diameter ?? 0;
-  const key = JSON.stringify({model, skin, ...kit, diameter, compound});
+  const key = JSON.stringify({model, skin, ...kit, diameter, compound, engine});
   useEffect(() => {
     if (!skin) return;
     let alive = true;
-    const run = (parts: Kit, change = 0, tyre?: CompoundChoice) => post<Figures>("/api/garage/preview", {model, skin, ...parts,
+    const run = (parts: Kit, change = 0, tyre?: CompoundChoice, motor?:EngineEdit) => post<Figures>("/api/garage/preview", {model, skin, ...parts, engine:motor, exportMode:motor ? "physics" : undefined,
       paint: change || tyre != null ? {compound:tyre, sizes:change ? {R:{diameter:change, rim:0, width:0, offset:0}} : undefined} : undefined});
     const base = run(STOCK);
-    void Promise.all([base, compound == null && !diameter && sections.every(([k]) => kit[k] === "stock") ? base : run(kit, diameter, compound)]).then(([stock, result]) => {
+    void Promise.all([base, !engine && compound == null && !diameter && sections.every(([k]) => kit[k] === "stock") ? base : run(kit, diameter, compound, engine)]).then(([stock, result]) => {
       if (alive) set(stock.speeds && result.speeds
         ? {key, baseline: stock as Figures, figures: result as Figures}
         : {key, error: stock.error || result.error || "Physics unavailable"});
     });
     return () => { alive = false; };
-  }, [key, kit, model, skin, diameter, compound]);
+  }, [key, kit, model, skin, diameter, compound, engine]);
   return data?.key === key ? data : {baseline: data?.baseline, figures: data?.figures, pending: true};
 }
 
@@ -189,13 +191,14 @@ const sectionIcons = {
   Body: "M3 16H2v-5l4-1 4-5h7l4 5 1 1v5h-2M9 16h6M6 10h15M14 5v5M9 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M20 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
   Wheels: "M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M18 12a6 6 0 1 1-12 0 6 6 0 1 1 12 0M12 6v6l5.7-1.9M12 12l3.5 4.9M12 12l-3.5 4.9M12 12l-5.7-1.9",
   Suspension: "M12 2v3M6 5h12M7 8l10 2-10 2 10 2-10 2M6 19h12M12 19v3",
+  Engine: "M8 4h8M12 4v3M5 9h2l2-2h7v3h2v3h2v-3h2v8h-2v-2h-2v3H9l-3-3H5zM2 9v8M2 13h3",
   Tuning: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M11 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
 };
 
 function Customization({shop, info, active, disabled, open}: {
   shop: ReturnType<typeof useGaragePaint>; info: Appearance; active: Mode; disabled: boolean; open: (mode: Mode) => void;
 }) {
-  const section = active === "suspension" ? "Suspension" : active === "tuning" ? "Tuning" : shop.wheelZone ? "Wheels" : "Body";
+  const section = active === "engine" ? "Engine" : active === "suspension" ? "Suspension" : active === "tuning" ? "Tuning" : shop.wheelZone ? "Wheels" : "Body";
   function item(name: keyof typeof sectionIcons, detail: string, mode: Mode) {
     return <button aria-label={name} aria-pressed={section === name} disabled={disabled} onClick={() => {
       if (mode === "customize" && section !== name) {
@@ -213,6 +216,7 @@ function Customization({shop, info, active, disabled, open}: {
     {shop.groups.has("all") && item("Body", "Paint & finish", "customize")}
     {!!shop.wheelIds.length && item("Wheels", shop.wheelLabel ?? "Rims & tyres", "customize")}
     {info.suspension && item("Suspension", "Stance & setup", "suspension")}
+    {info.engine && item("Engine", "Power & torque", "engine")}
     {info.tuning && item("Tuning", "Aero & gearing", "tuning")}
   </div>;
 }
@@ -222,13 +226,17 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   mode: Mode; setMode: (view: Mode) => void;
 }) {
   const inspecting = mode === "exploded";
-  const customizing = (mode === "customize" || mode === "tuning" || mode === "suspension") && !car.edited;
+  const customizing = (mode === "customize" || mode === "tuning" || mode === "engine" || mode === "suspension") && !car.edited;
   const assembled = !inspecting && !customizing;
   const [skin, setSkin] = useStored<string>("map2lap.garageSkin."+car.id, "");
   const {info, error, pending} = useAppearance(car.id, skin);
   const tuning = mode === "tuning" && info?.tuning;
   const suspension = mode === "suspension" && customizing ? info?.suspension : undefined;
-  const painting = customizing && !tuning && !suspension;
+  const engineOpen = mode === "engine" && customizing && info?.engine;
+  const painting = customizing && !tuning && !suspension && !engineOpen;
+  const [storedEngine, saveEngine] = useStored<string>("map2lap.engine."+car.id, "");
+  const engine = useMemo(()=>info?.engine && !car.edited ? readEngine(storedEngine) : undefined,
+    [storedEngine,info?.engine,car.edited]);
   // Keep the original kit's stored choices when opening an existing draft.
   const key = car.id === "bmw_m3_e30" ? "map2lap.e30." : "map2lap.garageKit."+car.id+".";
   const [front, setFront] = useStored<string>(key+"front", "stock", ["stock", "club", "race"]);
@@ -251,7 +259,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   });
   const [tab,show] = useState<SuspensionTab>("stance");
   const hardware = useHardware(shop.regions,parts.profile,!!suspension && tab==="colour");
-  const numbers = useFigures(car.id, info?.tuning ? info.skin : "", kit, shop.sizes, shop.compound);
+  const numbers = useFigures(car.id, info?.tuning ? info.skin : "", kit, shop.sizes, shop.compound, engine);
   const kitChanged = sections.some(([key]) => kit[key] !== "stock");
   const [storedStance, saveStance] = useStored<string>("map2lap.stance."+car.id, "");
   const stance = useMemo(() => info?.suspension && !car.edited ? readStance(storedStance) : {},
@@ -269,9 +277,9 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   } : emptyRates, [storedSprings,storedDampers,storedBars,storedTravel,storedHeave,info?.suspension,car.edited]);
   const rateChanges = Object.fromEntries(rateParts.filter(k=>Object.keys(rates[k]).length).map(k=>[k,rates[k]]));
   const hasRates = !!Object.keys(rateChanges).length;
-  const changed = shop.changed || kitChanged || hasStance || hasRates;
+  const changed = shop.changed || kitChanged || hasStance || hasRates || !!engine;
   const shownParts = changed && !compare ? {...parts, modelLabel:"Custom build"} : parts;
-  const affectsPhysics = hasRates || hasStance || kitChanged || !!shop.brakes?.source || shop.compound != null || !!shop.layers?.sizes;
+  const affectsPhysics = !!engine || hasRates || hasStance || kitChanged || !!shop.brakes?.source || shop.compound != null || !!shop.layers?.sizes;
   const physicsUnavailable = !!info?.tuning && (numbers.pending || !numbers.figures);
   const paintable = info?.paintable !== false && !!shop.groups.size;
   const switchMode = (next: Mode) => { shop.setPlaying(false); setCompare(false); setMode(next); };
@@ -280,7 +288,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     setSaving(true);
     setFailure("");
     const result = await post<Car>("/api/garage/export", {model: car.id, skin: info?.skin, ...kit, paint: shop.layers,
-      ...(exportMode === "physics" ? rateChanges : {}), stance:hasStance ? stance : undefined, exportMode});
+      ...(exportMode === "physics" ? {...rateChanges,engine} : {}), stance:hasStance ? stance : undefined, exportMode});
     if (result.id && result.name) {
       const copy = {id: result.id, name: result.name, edited: true};
       installed(copy);
@@ -312,7 +320,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
             <label htmlFor="garage-skin">Paint &amp; livery</label>
             {changed && <button className={styles.reset} disabled={saving || pending}
               title="Restore the selected livery, original wheels and stock tuning"
-              onClick={() => { shop.reset(); for (const save of Object.values(saveRates)) save(""); saveStance(""); update(STOCK); }}>Reset car</button>}
+              onClick={() => { shop.reset(); for (const save of Object.values(saveRates)) save(""); saveStance(""); saveEngine(""); update(STOCK); }}>Reset car</button>}
           </div>
           <select id="garage-skin" disabled={saving || !info || pending} value={shop.changed ? "" : info?.skin ?? ""}
             onChange={e => { setSkin(shop.selectSkin(e.target.value)); update(kit); }}>
@@ -321,7 +329,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
           </select>
         </div>
         {customizing && info && <Customization shop={shop} info={info}
-          active={suspension ? "suspension" : tuning ? "tuning" : "customize"} disabled={saving} open={switchMode}/>}
+          active={engineOpen ? "engine" : suspension ? "suspension" : tuning ? "tuning" : "customize"} disabled={saving} open={switchMode}/>}
         {painting && shop.painted && <button className={styles.reset} disabled={saving} onClick={shop.resetPaint}>Reset paint</button>}
         {painting && !paintable ?
           <p className={styles.hint}>{error || message || (info?.paintable === false ?
@@ -349,7 +357,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         </>}
     </div>}
     {choosingExport && <ExportCar car={car} rates={rateChanges}
-      ratesOnly={hasRates && !shop.changed && !hasStance && !kitChanged} stance={hasStance} kit={kit} sizes={shop.sizes} compound={shop.compound != null} brakes={!!shop.brakes?.source}
+      engine={engine} physicsOnly={(hasRates || !!engine) && !shop.changed && !hasStance && !kitChanged} stance={hasStance} kit={kit} sizes={shop.sizes} compound={shop.compound != null} brakes={!!shop.brakes?.source}
       busy={busy || saving || !!pending || !!message} physicsUnavailable={physicsUnavailable}
       cancel={() => setChoosingExport(false)} confirm={exportCar}/>}
     {view && createPortal(<div className={styles.stage}>
@@ -376,7 +384,12 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
           saveStance(JSON.stringify(next));
           setFailure("");
         }}/>}
-      {!painting && !suspension && <h2>{inspecting ? "Parts inspector" : tuning ? "Vehicle analysis" : "Vehicle overview"}</h2>}
+      {engineOpen && <GarageEngine car={car.id} donors={donors} edit={compare ? undefined : engine}
+        disabled={saving || !!pending || compare} save={next=>{
+          saveEngine(next ? JSON.stringify(next) : "");
+          setFailure("");
+        }}/>}
+      {!painting && !suspension && !engineOpen && <h2>{inspecting ? "Parts inspector" : tuning ? "Vehicle analysis" : "Vehicle overview"}</h2>}
       {painting && (paintable ? <PaintEditor shop={shop} donors={donors} disabled={saving || !!pending || compare} /> :
         <p className={styles.hint}>{error || message || "Choose an original car with editable paint."}</p>)}
       {inspecting && <PartInspector parts={shownParts} materials={info?.materials ?? []} diagram={diagram} />}
@@ -441,8 +454,8 @@ function useCarDialog() {
   return ref;
 }
 
-function ExportCar({car, kit, sizes, compound, brakes, stance, rates, ratesOnly, busy, physicsUnavailable, cancel, confirm}: {
-  car: Car; kit: Kit; sizes: Sizes; compound: boolean; brakes:boolean; stance:boolean; rates:Record<string,unknown>; ratesOnly:boolean; busy: boolean; physicsUnavailable: boolean;
+function ExportCar({car, kit, sizes, compound, brakes, stance, rates, engine, physicsOnly, busy, physicsUnavailable, cancel, confirm}: {
+  car: Car; kit: Kit; sizes: Sizes; compound: boolean; brakes:boolean; stance:boolean; rates:Record<string,unknown>; engine?:EngineEdit; physicsOnly:boolean; busy: boolean; physicsUnavailable: boolean;
   cancel: () => void; confirm: (mode: ExportMode) => void;
 }) {
   const ref = useCarDialog();
@@ -458,6 +471,8 @@ function ExportCar({car, kit, sizes, compound, brakes, stance, rates, ratesOnly,
     !!rates.bars && "anti-roll bars",
     !!rates.travel && "bump stops and packers",
     !!rates.heave && "central springs and dampers",
+    engine && "engine map and rev limit",
+    engine?.clutch && "clutch torque capacity",
     brakes && "brake torque, balance and available heat curves",
     (kit.front !== "stock" || kit.rear !== "stock") && "aerodynamics and mass",
     kit.final !== "stock" && "final drive",
@@ -469,7 +484,7 @@ function ExportCar({car, kit, sizes, compound, brakes, stance, rates, ratesOnly,
     <label className={styles.exportOption}>
       <input type="radio" name="export-mode" checked={mode === "visual"} onChange={() => setMode("visual")}/>
       <strong>Visuals only</strong>
-      <span>Keep the original handling and physics.{!!Object.keys(rates).length && " Suspension settings require physics."}{stance && " Stance is visible in the Garage. AC uses stock suspension while driving."}{!!edits.length && " Wheel contact points may differ from the visible tyres."}</span>
+      <span>Keep the original handling and physics.{engine && " Engine changes require physics."}{!!Object.keys(rates).length && " Suspension settings require physics."}{stance && " Stance is visible in the Garage. AC uses stock suspension while driving."}{!!edits.length && " Wheel contact points may differ from the visible tyres."}</span>
     </label>
     <label className={styles.exportOption}>
       <input type="radio" name="export-mode" checked={mode === "physics"} onChange={() => setMode("physics")}/>
@@ -479,7 +494,7 @@ function ExportCar({car, kit, sizes, compound, brakes, stance, rates, ratesOnly,
     {mode === "physics" && physicsUnavailable && <p role="status">Physics preview unavailable. Wait for the preview or export visuals only.</p>}
     <div className={styles.footer}>
       <button onClick={cancel}>Cancel</button>
-      <button className={styles.primary} disabled={busy || (mode === "physics" ? physicsUnavailable : ratesOnly)}
+      <button className={styles.primary} disabled={busy || (mode === "physics" ? physicsUnavailable : physicsOnly)}
         onClick={() => confirm(mode)}>Export</button>
     </div>
   </dialog>;

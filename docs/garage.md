@@ -429,11 +429,41 @@ The stock E30 reports 1,275 kg in AC and the fitted car reports 1,284 kg.
 The ideal gear limit in km/h is `rpm × 2π × rear radius × 0.06 / (gear × final drive)`.
 The displayed AC estimate scales it by 0.991, calibrated against CSP's `ac.getCarMaxSpeedWithGear`
 on the original E30 tyres with the 3.15 and 3.73 ratios and checked separately with the 2.93 ratio.
-Power, drag and tyre slip affect achievable speed. The engine and gear set are unchanged.
+Power, drag and tyre slip affect achievable speed. A final drive change keeps the engine and
+gear set intact. The gearing preview uses the selected engine's rev limit.
+
+## Engines
+
+[garageengine.py](../src/app/garageengine.py) reads local combustion engine maps on demand.
+The physics plot uses the positive-speed portion of `power.lut`. At the plotted samples,
+metric horsepower equals torque in Nm times angular velocity in radians per second divided
+by 735.49875. The line ends at the rev limiter or the end of the data, whichever comes first.
+These are base values. Turbo controllers, hybrid assistance and drivetrain losses affect
+the car on track. The separate Factory plot reads the original display curves in
+`ui/ui_car.json` where available. Neither plot is a dynamometer measurement.
+
+An engine selection stores a local source ID and optional torque percentages, RPM limit,
+wastegate percentage and clutch choice. Percentages apply to the source. A point override
+replaces the global scale at that RPM. The zero and negative RPM rows keep their original
+values. The editor allows 50–150% torque and bounds the rev limit by the original curve and
+damage threshold, always retaining the manufacturer's limiter as an option. A single
+wastegate scale preserves the relative settings of multiple turbo sections and respects
+their individual maximum boost values. The controller files remain active.
+
+A swap transfers the selected `engine.ini`, base map, throttle and coast tables and turbo
+controllers. Sound, meshes, mass, gear ratios and hybrid hardware stay with the recipient.
+The recipient's clutch capacity stays unless the donor capacity is explicitly selected.
+The clutch warning compares the peak base map value to `CLUTCH.MAX_TORQUE`, so additional
+boost or electrical torque can cause slip even in the absence of a warning.
+
+Changing the rev limit scales the recipient's automatic shift thresholds by the ratio of
+rev limits. This is an experimental adaptation. A swap or a changed limit removes the
+recipient's engine limiter setup override from the copy. Engine edits also clear stale
+factory performance claims and display curves in the exported car's UI card.
 
 ## Local export
 
-Wheel sizing, compound selection, brake swaps, suspension changes and tuning offer a choice at export. Each dialog starts with
+Wheel sizing, compound selection, brake swaps, suspension changes, engine changes and tuning offer a choice at export. Each dialog starts with
 **Visuals only**. The server validates the visual edits and writes the same KN5 meshes and textures
 with the original car's complete physics data and specification card values. Visual tyre dimensions
 and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`

@@ -140,3 +140,31 @@ def suspension_colour(root, *, add_body=False):
             model["root"].children.append(kn5.Node(2, "body", 1, visible=1, vertices=v.copy(),
                 indices=[0, 1, 2], material=len(mats)-1, bs_center=(0, 0, 0)))
         kn5.write(path,[(k,v) for k,_,v in model["textures"]],mats,model["root"])
+
+
+def engine_cars(root):
+    """Add different stock and turbo engines to two local originals."""
+    for folder, turbo in ((root, False), (root.parent/"car_b", True)):
+        folder.mkdir(exist_ok=True)
+        data = folder/"data"
+        data.mkdir(exist_ok=True)
+        (folder/"ui").mkdir(exist_ok=True)
+        card = {"name": "Turbo B" if turbo else "BMW M3 E30",
+                "powerCurve": [["0","0"],["5000","200"]], "torqueCurve": [["0","0"],["5000","300"]],
+                "specs": {"weight":"1200kg","bhp":"200bhp","torque":"300Nm","topspeed":"200"}}
+        (folder/"ui/ui_car.json").write_text(json.dumps(card))
+        (data/"engine.ini").write_text("[HEADER]\nPOWER_CURVE=power.lut\nCOAST_CURVE=FROM_COAST_REF\n"
+            f"[ENGINE_DATA]\nMINIMUM=1000\nLIMITER={6000 if turbo else 7250}\nINERTIA=0.15\n"
+            "[DAMAGE]\nRPM_THRESHOLD=7500\n" + (
+            "[TURBO_0]\nMAX_BOOST=1.5\nWASTEGATE=1\n[THROTTLE_RESPONSE]\nLUT=throttle_max.lut\n" if turbo else ""))
+        (data/"power.lut").write_text("-250|40\n0|50\n2500|100\n5000|"+("200" if turbo else "150")+"\n8000|80\n")
+        (data/"throttle.lut").write_text("0|0\n1|1\n")
+        with (data/"drivetrain.ini").open("a") as out:
+            out.write(f"[CLUTCH]\nMAX_TORQUE={400 if turbo else 180}\n")
+        if turbo:
+            (data/"ctrl_turbo0.ini").write_text("[CONTROLLER_0]\nINPUT=GAS\nLUT=(|0=0|1=1|)\n")
+            (data/"throttle_max.lut").write_text("0|0\n1|1\n")
+        else:
+            (data/"setup.ini").write_text("[ENGINE_LIMITER]\nMIN=80\nMAX=100\nSTEP=1\n[CAMBER_LF]\nMIN=-4\n")
+            with (data/"drivetrain.ini").open("a") as out:
+                out.write("[AUTO_SHIFTER]\nUP=7000\nDOWN=3500\n")
