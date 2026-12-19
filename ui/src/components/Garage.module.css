@@ -115,6 +115,14 @@
 .dialog h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .dialog p { font-size: 14px; line-height: 1.5; }
 .dialog small { color: var(--muted); }
+.exportOption { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; padding: 13px;
+  margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.exportOption:has(input:checked) { border-color: var(--accent); background: var(--raised); }
+.exportOption input { margin: 2px 0; align-self: start; accent-color: var(--accent); cursor: pointer; }
+.exportOption strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.exportOption small { color: var(--warn); background: var(--warn-soft); border-radius: 5px; padding: 2px 6px; font-size: 11px; }
+.exportOption span { grid-column: 2; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--muted); }
 .footer { display: flex; justify-content: end; gap: 8px; margin-top: 20px; }
 .footer button { min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .footer .delete { border-color: var(--error); }
+.footer .primary { background: var(--accent); border-color: var(--accent); }

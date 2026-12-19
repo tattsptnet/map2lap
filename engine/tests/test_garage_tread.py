@@ -194,6 +194,28 @@ class GarageTreadTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.install()
 
+    def test_visual_export_keeps_original_physics_with_resized_wheels_and_donor_tread(self):
+        donor = self.make_donor()
+        self.paint.update(treads={"LF":"donor"}, compound={"model":"donor","index":1},
+                          sizes={"F":dict(rim=1, width=20, diameter=10, offset=-5)})
+        original = garage.read_data(self.root)
+        self.request["exportMode"] = "physics"
+        full = self.install()
+        self.assertNotEqual(garage.read_data(full)["tyres.ini"], original["tyres.ini"])
+        self.request["exportMode"] = "visual"
+        (donor/"wear.lut").unlink()
+        visual = self.install()
+        self.assertNotEqual(full, visual)
+        self.assertEqual(garage.read_data(visual), original)
+        self.assertEqual(garage._main(visual).read_bytes(), garage._main(full).read_bytes())
+        recipe = json.loads((visual/"map2lap_garage.json").read_text())["recipe"]
+        self.assertNotIn("compound", recipe)
+        self.assertEqual(recipe["sizes"], self.paint["sizes"])
+        self.assertEqual(visual, self.install())
+        self.paint["sizes"]["F"]["offset"] = 1000
+        with self.assertRaises(ValueError):
+            self.install()
+
     def test_width_estimates_load_response_only_for_supported_edited_tyres(self):
         source = self.root/"data/tyres.ini"
         curve = "FZ0=2492\nLS_EXPX=0.9001\nLS_EXPY=0.8351\nDX_REF=1.26\nDY_REF=1.23"

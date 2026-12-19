@@ -91,6 +91,21 @@ class GarageTest(unittest.TestCase):
         self.assertEqual(out["name"], json.loads((copy/"ui/ui_car.json").read_text(encoding="utf-8"))["name"])
         self.assertEqual(out, garage.install(self.ac, self.choice))
 
+    def test_visual_kit_keeps_stock_data_specs_and_gear_ratio(self):
+        request = self.choice | {"exportMode":"visual"}
+        out = garage.install(self.ac, request)
+        copy = self.root.parent / out["id"]
+        self.assertEqual(garage.read_data(copy), self.data)
+        self.assertIn("Visuals only", out["name"])
+        self.assertEqual(json.loads((copy/"ui/ui_car.json").read_text())["specs"],
+                         json.loads((self.root/"ui/ui_car.json").read_text())["specs"])
+        full = garage.install(self.ac, self.choice | {"exportMode":"physics"})
+        self.assertEqual(full, garage.install(self.ac, self.choice))
+        self.assertNotEqual(full["id"], out["id"])
+        self.assertEqual(garage.install(self.ac, request | {"final":"long"}), out)
+        for path in copy.glob("*.kn5"):
+            self.assertEqual(path.read_bytes(), (self.root.parent/full["id"]/path.name).read_bytes())
+
     def test_delete_owns_only_the_selected_export(self):
         before = garage._contents(self.root, self.choice["skin"])
         first = garage.install(self.ac, self.choice)
@@ -176,7 +191,8 @@ class GarageTest(unittest.TestCase):
                          physics.tune(self.data, "club", "gt", "short")[0])
 
     def test_invalid_or_incompatible_selections_create_nothing(self):
-        for edit in (dict(model="other"), dict(front="gt"), dict(rear="../test"), dict(skin=".."), dict(final=3.99)):
+        for edit in (dict(model="other"), dict(front="gt"), dict(rear="../test"), dict(skin=".."), dict(final=3.99),
+                     dict(exportMode="unknown"), dict(exportMode="visual", rear="../test")):
             with self.assertRaises(ValueError):
                 garage.install(self.ac, self.choice | edit)
         self.assertEqual(list(self.root.parent.iterdir()), [self.root])

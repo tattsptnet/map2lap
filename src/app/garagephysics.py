@@ -123,10 +123,15 @@ def _aero(data, keys, origin):
         data["aero.ini"] += ("\r\n\r\n" + "\r\n".join(block) + "\r\n").encode()
 
 
-def tune(source, front, rear, final):
-    """Return AC file bytes and a dry, driver-included reference calculation for one kit. Pure."""
+def validate_kit(front, rear, final):
+    """Check the requested parts before building meshes or tuning physics. Pure."""
     if front not in FRONT or rear not in REAR or not isinstance(final, str) or final not in RATIOS:
         raise ValueError("Choose compatible E30 parts")
+
+
+def tune(source, front, rear, final):
+    """Return AC file bytes and a dry, driver-included reference calculation for one kit. Pure."""
+    validate_kit(front, rear, final)
     data = source.copy()
     keys = [key for key in (front, rear) if key != "stock"]
     parts = [PARTS[key] for key in keys]

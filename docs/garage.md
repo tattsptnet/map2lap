@@ -312,6 +312,16 @@ Power, drag and tyre slip affect achievable speed. The engine and gear set are u
 
 ## Local export
 
+Wheel sizing, compound selection and tuning offer a choice at export. Each dialog starts with
+**Visuals only**. The server validates the visual edits and writes the same KN5 meshes and textures
+with the original car's complete physics data and specification card values. Visual tyre dimensions
+and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`
+and omits the compound and any change to the final drive. The draft keeps all selections.
+
+**Visuals and physics** also applies the experimental adjustments described above. Requests from
+older clients without `exportMode` retain the existing physics behavior and variant IDs. Changes
+with no effect on physics, such as a new paint colour or rim design, export directly.
+
 Export requires AC to be closed. The server validates the selections, copies the original car and one
 skin into a temporary directory, remaps FMOD events, writes and re-reads the physics, then publishes
 the car by renaming the completed directory. Packed cars use [acd.py](https://github.com/philippkosarev/acd.py).

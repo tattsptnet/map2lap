@@ -234,15 +234,21 @@ def _offset(data, axle, offset):
                 garagephysics._set(data, "suspensions", graphics, key, f"{adjusted:.8f}")
 
 
-def adjust(data, sizes):
-    """Apply axle geometry and supported width responses to each staged compound."""
+def validate(sizes):
+    """Check the wheel edits shared by visual and physics exports. Pure."""
     if not isinstance(sizes, dict) or not sizes:
         raise ValueError("Invalid wheel sizes")
-    tyres = garagephysics.ini(data, "tyres")
     for axle, change in sizes.items():
         if (axle not in AXLES or not isinstance(change, dict) or change.keys() != LIMITS.keys()
                 or any(type(n) is not int or abs(n) > LIMITS[k] for k, n in change.items())):
             raise ValueError("Invalid wheel size")
+
+
+def adjust(data, sizes):
+    """Apply axle geometry and supported width responses to each staged compound."""
+    validate(sizes)
+    tyres = garagephysics.ini(data, "tyres")
+    for axle, change in sizes.items():
         sections = [s for s in tyres if re.fullmatch(AXLES[axle]+r"(_\d+)?", s)]
         if not sections:
             raise ValueError("No matching tyre data")

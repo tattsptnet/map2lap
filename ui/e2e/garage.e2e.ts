@@ -1,5 +1,48 @@
 import {expect, startDriving, test} from "./fixtures";
 
+
+async function confirmPhysics(page: import("@playwright/test").Page) {
+  const dialog = page.getByRole("dialog", {name:"Export to Assetto Corsa"});
+  await dialog.getByRole("radio", {name:/Visuals and physics/}).check();
+  await dialog.getByRole("button", {name:"Export", exact:true}).click();
+}
+
+test("export asks before changing physics and defaults to visuals on every opening", async ({page, backend}) => {
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string) => page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+  await page.getByRole("group",{name:"Front axle"}).getByRole("slider",{name:"Tyre width"}).press("ArrowRight");
+  const exports: string[] = [];
+  page.on("request", req => {
+    if (req.url().endsWith("/api/garage/export")) exports.push(req.postDataJSON().exportMode);
+  });
+  const dialog = page.getByRole("dialog",{name:"Export to Assetto Corsa"});
+  const visual = dialog.getByRole("radio",{name:/Visuals only/});
+  await action("Export to AC").click();
+  await expect(visual).toBeChecked({timeout:3000});
+  await expect(dialog).toContainText("Experimental");
+  await dialog.getByRole("radio",{name:/Visuals and physics/}).check();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await action("Export to AC").click();
+  await expect(visual).toBeChecked();
+  await action("Cancel").click();
+  expect(exports).toEqual([]);
+  await action("Export to AC").click();
+  await dialog.getByRole("button",{name:"Export",exact:true}).click();
+  await expect(page.getByText(/^Installed ·/)).toContainText("Visuals only");
+  expect(exports).toEqual(["visual"]);
+  const car = page.getByLabel("Garage car");
+  const copy = await car.inputValue();
+  await page.getByRole("tab",{name:"Original"}).click();
+  await action("Export to AC").click();
+  await confirmPhysics(page);
+  await expect(page.getByRole("tab",{name:"Edited"})).toHaveAttribute("aria-selected","true");
+  await expect(car).not.toHaveValue(copy);
+  expect(exports).toEqual(["visual","physics"]);
+});
 async function openTuning(page: import("@playwright/test").Page) {
   await page.getByRole("button", {name: "Customize", exact: true}).click();
   await page.getByRole("button", {name: "Tuning", exact: true}).click();
@@ -33,6 +76,7 @@ test("the Garage previews parts and drives a separate car, keeping the stock car
   await expect(page.getByTestId("garage-mass")).toContainText("1275");
   await page.getByRole("button", {name: "Show build"}).click();
   await page.getByRole("button", {name: "Export to AC"}).click();
+  await confirmPhysics(page);
   await expect(page.getByRole("tab", {name: "Edited"})).toBeEnabled();
   await expect(page.getByRole("tab", {name: "Edited"})).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
@@ -83,6 +127,7 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await openTuning(page);
   await button("GT").click();
   await button("Export to AC").click();
+  await confirmPhysics(page);
   await expect(page.getByText(/^Installed ·/)).toBeVisible();
   await expect(edited).toHaveAttribute("aria-selected", "true");
   await expect(car.locator("option")).toHaveCount(2);
@@ -119,14 +164,17 @@ test("export waits for AC to close and protects later edits to the copy", async 
   const save = page.getByRole("button", {name: "Export to AC"});
   await backend.post("/__test/ac-running", {running: true});
   await save.click();
+  await confirmPhysics(page);
   await expect(page.getByRole("alert")).toContainText("Close Assetto Corsa");
   await backend.post("/__test/ac-running", {running: false});
   await save.click();
+  await confirmPhysics(page);
   await expect(page.getByRole("button", {name: "Test drive"})).toBeVisible();
   await backend.post("/__test/garage-edit");
   await page.reload();
   await page.getByRole("tab", {name: "Original"}).click();
   await save.click();
+  await confirmPhysics(page);
   await expect(page.getByRole("alert")).toContainText("edited outside");
 });
 
@@ -480,6 +528,7 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await action("Show build").click();
   const payload = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
+  await confirmPhysics(page);
   expect((await payload).postDataJSON()).toMatchObject({front: "club", paint: {layers: [
     {ids: [0], coat: {color: "#2D7BE1", gloss: 71, finish: "metallic"}},
   ]}});
@@ -597,12 +646,14 @@ test("Delete confirms one edited car and returns to the original after the last 
   await openTuning(page);
   await button("Club").click();
   await button("Export to AC").click();
+  await confirmPhysics(page);
   await expect(car).toHaveValue(/^m2l_e30_/);
   const first = await car.inputValue();
   await page.getByRole("tab", {name: "Original"}).click();
   await openTuning(page);
   await button("Race").click();
   await button("Export to AC").click();
+  await confirmPhysics(page);
   await expect(car).toHaveValue(/^m2l_e30_/);
   const second = await car.inputValue();
   expect(second).not.toEqual(first);
@@ -1211,6 +1262,7 @@ test("Size edits each axle separately, keeps the rolling diameter and follows a 
   await expect(action("Reset paint")).toHaveCount(0);
   const request = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
+  await confirmPhysics(page);
   const paint = (await request).postDataJSON().paint;
   expect(paint.sizes).toEqual({F:{rim:1,width:0,diameter:0,offset:0}});
   expect(paint.rims.LF).toBe("car_b");
@@ -1350,6 +1402,7 @@ test("Tread follows one wheel while Compound changes the AC default for the whol
   await expect(compound).toHaveValue("0");
   const request = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
+  await confirmPhysics(page);
   const paint = (await request).postDataJSON().paint;
   expect(paint.treads).toEqual({LF:"car_b"});
   expect(paint.compound).toEqual({model:"car_b",index:0});
@@ -1379,6 +1432,7 @@ test("a single-compound car can use another car's real tread and any of its comp
   await expect(compound).toHaveValue("0");
   const request = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
+  await confirmPhysics(page);
   const paint = (await request).postDataJSON().paint;
   expect(paint.compound).toEqual({model:"bmw_m3_e30",index:0});
   expect(paint.layers[0].coat.color).toBe("#CA1325");

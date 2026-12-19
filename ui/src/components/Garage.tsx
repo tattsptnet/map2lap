@@ -13,6 +13,7 @@ import styles from "./Garage.module.css";
 
 type Car = {id: string; name: string; edited: boolean};
 type Mode = "assembled" | "exploded" | "customize" | "tuning";
+type ExportMode = "visual" | "physics";
 type Kit = {front: string; rear: string; final: string};
 type Figures = {mass: number; frontPercent: number; downforce: number; drag: number; reference: number;
   final: number; rpm: number; speeds: number[]; acSpeeds: number[]};
@@ -191,6 +192,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   const [gears, setGears] = useState(false);
   const [compare, setCompare] = useState(false);
   const [failure, setFailure] = useState("");
+  const [choosingExport, setChoosingExport] = useState(false);
   const [message, report] = useState("Preparing showroom…");
   const [trackName, setTrack] = useStored<string>("map2lap.garageTrack", "");
   const available = tracks.filter(t => t.kn5_bytes);
@@ -202,13 +204,17 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     setFailure("");
   });
   const numbers = useFigures(car.id, info?.tuning ? info.skin : "", kit, shop.sizes, shop.compound);
-  const changed = shop.changed || sections.some(([key]) => kit[key] !== "stock");
+  const kitChanged = sections.some(([key]) => kit[key] !== "stock");
+  const changed = shop.changed || kitChanged;
+  const affectsPhysics = kitChanged || shop.compound != null || !!shop.layers?.sizes;
+  const physicsUnavailable = !!info?.tuning && (numbers.pending || !numbers.figures);
   const paintable = info?.paintable !== false && !!shop.groups.size;
   const switchMode = (next: Mode) => { setCompare(false); setMode(next); };
-  const exportCar = async () => {
+  const exportCar = async (exportMode?: ExportMode) => {
+    setChoosingExport(false);
     setSaving(true);
     setFailure("");
-    const result = await post<Car>("/api/garage/export", {model: car.id, skin: info?.skin, ...kit, paint: shop.layers});
+    const result = await post<Car>("/api/garage/export", {model: car.id, skin: info?.skin, ...kit, paint: shop.layers, exportMode});
     if (result.id && result.name) {
       const copy = {id: result.id, name: result.name, edited: true};
       installed(copy);
@@ -263,7 +269,8 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
       {failure && <div role="alert" className={styles.error}>{failure}</div>}
       {justInstalled && <div role="status" className={styles.success}>Installed · {car.name}</div>}
       {changed ? <button className={styles.primary}
-        disabled={saving || pending || !!message || compare || (info?.tuning && (numbers.pending || !numbers.figures)) || busy} onClick={() => void exportCar()}>
+        disabled={saving || pending || !!message || compare || busy}
+        onClick={() => affectsPhysics ? setChoosingExport(true) : void exportCar()}>
         {saving ? "Exporting…" : "Export to AC"}</button> :
         assembled && info && <>
           <select aria-label="Test track" value={track?.name ?? ""} onChange={e => setTrack(e.target.value)}>
@@ -274,6 +281,9 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
             onClick={() => onDrive(track, car.id, info.skin)}>Test drive</button>
         </>}
     </div>}
+    {choosingExport && <ExportCar car={car} kit={kit} sizes={shop.sizes} compound={shop.compound != null}
+      busy={busy || saving || !!pending || !!message} physicsUnavailable={physicsUnavailable}
+      cancel={() => setChoosingExport(false)} confirm={exportCar}/>}
     {view && createPortal(<div className={styles.stage}>
       {info ? <Showroom info={info} name={car.name} kit={compare || inspecting ? STOCK : kit} report={report}
                          message={message} parts={parts} inspecting={inspecting} diagram={customizing ? null : diagram}
@@ -344,15 +354,57 @@ function CarPicker({cars, car, other, select, disabled}: {
   </div>;
 }
 
-function DeleteCar({car, close}: {car: Car; close: (removed: boolean) => void}) {
+function useCarDialog() {
   const ref = useRef<HTMLDialogElement>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
     return () => dialog.close();
   }, []);
+  return ref;
+}
+
+function ExportCar({car, kit, sizes, compound, busy, physicsUnavailable, cancel, confirm}: {
+  car: Car; kit: Kit; sizes: Sizes; compound: boolean; busy: boolean; physicsUnavailable: boolean;
+  cancel: () => void; confirm: (mode: ExportMode) => void;
+}) {
+  const ref = useCarDialog();
+  const [mode, setMode] = useState<ExportMode>("visual");
+  const edits = Object.values(sizes);
+  const changes = [
+    edits.some(s => s.width || s.rim || s.diameter) && "wheel dimensions",
+    edits.some(s => s.offset) && "track width",
+    compound && "tyre compound",
+    (kit.front !== "stock" || kit.rear !== "stock") && "aerodynamics and mass",
+    kit.final !== "stock" && "final drive",
+  ].filter(Boolean);
+  return <dialog ref={ref} className={styles.dialog} aria-labelledby="export-car-title"
+    onCancel={e => { e.preventDefault(); cancel(); }}>
+    <h2 id="export-car-title">Export to Assetto Corsa</h2>
+    <p>Save a separate copy of <strong>{car.name}</strong>. The original stays unchanged.</p>
+    <label className={styles.exportOption}>
+      <input type="radio" name="export-mode" checked={mode === "visual"} onChange={() => setMode("visual")}/>
+      <strong>Visuals only</strong>
+      <span>Keep the original handling and physics.{!!edits.length && " Wheel contact points may differ from the visible tyres."}</span>
+    </label>
+    <label className={styles.exportOption}>
+      <input type="radio" name="export-mode" checked={mode === "physics"} onChange={() => setMode("physics")}/>
+      <strong>Visuals and physics <small>Experimental</small></strong>
+      <span>Also apply changes to {changes.join(", ")}. Handling may change.</span>
+    </label>
+    {mode === "physics" && physicsUnavailable && <p role="status">Physics preview unavailable. Wait for the preview or export visuals only.</p>}
+    <div className={styles.footer}>
+      <button onClick={cancel}>Cancel</button>
+      <button className={styles.primary} disabled={busy || (mode === "physics" && physicsUnavailable)}
+        onClick={() => confirm(mode)}>Export</button>
+    </div>
+  </dialog>;
+}
+
+function DeleteCar({car, close}: {car: Car; close: (removed: boolean) => void}) {
+  const ref = useCarDialog();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   async function remove() {
     setBusy(true);
     const result = await post<{deleted: boolean}>("/api/garage/delete", {model: car.id});

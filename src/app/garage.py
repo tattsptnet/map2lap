@@ -261,7 +261,7 @@ def serve(ac, url):
     return raw, "application/octet-stream"
 
 
-def _selection(ac, request):
+def _selection(ac, request, *, visual_only=False):
     """Check the vehicle and recalculate every value from local source files."""
     if not isinstance(request, dict) or not isinstance(request.get("model"), str):
         raise ValueError("Choose an installed car")
@@ -275,8 +275,15 @@ def _selection(ac, request):
     if skin not in _skins(root):
         raise ValueError("Select an installed skin")
     front, rear, final = (request.get(key) for key in ("front", "rear", "final"))
+    if model != E30 and (front, rear, final) != ("stock", "stock", "stock"):
+        raise ValueError("This car supports paint only")
     data = read_data(root)
     paint = request.get("paint")
+    if visual_only:
+        physics.validate_kit(front, rear, final)
+        if isinstance(paint, dict) and "sizes" in paint:
+            garagesize.validate(paint["sizes"])
+        return root, skin, data, None
     donor_data = None
     if isinstance(paint, dict) and "compound" in paint:
         choice = paint["compound"]
@@ -290,11 +297,8 @@ def _selection(ac, request):
             garagesize.choose_compound(data, choice)
     if isinstance(paint, dict) and "sizes" in paint:
         garagesize.adjust(data, paint["sizes"])
-    if model != E30:
-        if (front, rear, final) != ("stock", "stock", "stock"):
-            raise ValueError("This car supports paint only")
-        info = None
-    else:
+    info = None
+    if model == E30:
         data, info = physics.tune(data, front, rear, final)
     if donor_data is not None:
         garagesize.match_load(data, donor_data)
@@ -397,11 +401,11 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     card = json.loads(ui.read_text(encoding="utf-8-sig"), strict=False)
     card.update(name=title, parent=root.name)
     specs = card.get("specs", {})
-    if keys and re.fullmatch(r"[0-9]+kg", specs.get("weight", "")):
+    if keys and not info.get("visualOnly") and re.fullmatch(r"[0-9]+kg", specs.get("weight", "")):
         # UI weight excludes the driver. Add only the kit mass, as in the AC physics.
         weight = int(specs["weight"][:-2]) + sum(physics.PARTS[key].mass for key in keys)
         specs["weight"] = f"{weight:g}kg"
-    if keys or info["final"] != "stock":
+    if not info.get("visualOnly") and (keys or info["final"] != "stock"):
         for field in ("topspeed", "acceleration", "pwratio"):
             specs.pop(field, None)
     ui.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -412,16 +416,22 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
 def install(ac, request):
     """Atomically publish a local variant. Repeat exports reuse only the same verified recipe."""
     with _install_lock:
-        root, skin, data, info = _selection(ac, request)
+        if not isinstance(request, dict) or request.get("exportMode", "physics") not in ("visual", "physics"):
+            raise ValueError("Choose an export mode")
+        visual_only = request.get("exportMode") == "visual"
+        root, skin, data, info = _selection(ac, request, visual_only=visual_only)
         keys = [k for k in (request["front"], request["rear"]) if k != "stock"]
         # A digest keeps variant IDs short even for long skin names. A foreign directory always wins.
-        recipe = dict(source=root.name, sourceHash=_contents(root, skin), skin=skin, parts=keys, final=request["final"], physics=info, version=1)
+        recipe = dict(source=root.name, sourceHash=_contents(root, skin), skin=skin, parts=keys,
+                      final="stock" if visual_only else request["final"], physics=info, version=1)
+        if visual_only:
+            recipe["visualOnly"] = True
         if "paint" in request:
             geometry = _url(root.name, "geometry", r=_stamp(_main(root)))
             layers = garagepaint.validate(request["paint"], geometry)
             if layers:
                 recipe["paint"] = layers
-            if "compound" in request["paint"]:
+            if not visual_only and "compound" in request["paint"]:
                 recipe["compound"] = request["paint"]["compound"]
             if "treads" in request["paint"]:
                 paths = _tread_paths(root, request["paint"]["treads"])
@@ -450,6 +460,8 @@ def install(ac, request):
             digest.update((garageparts.ASSETS / (key + ".glb")).read_bytes())
         name = ("m2l_e30_" if root.name == E30 else "m2l_paint_") + digest.hexdigest()[:10]
         labels = [key.upper() if key == "gt" else key.title() for key in keys]
+        if visual_only:
+            labels.insert(0, "Visuals only")
         if info:
             labels.append(f"{info['final']:.2f}")
         if "paint" in recipe:
