@@ -3,10 +3,10 @@ import type {Wheel} from "./raceCarAssets";
 import type {Role} from "./garageLayout";
 
 export type PaintZone = Role | "roof";
-export type PaintRange = [piece: number, zone: PaintZone, runs: number[]];
+export type PaintRange = [piece: number, zone: PaintZone, runs: number[], hardware?:string, axle?:string];
 export type RimArea = "main" | "hub" | "outer";
 export type FittedPiece = {index: number; revision: string; color?: string | null};
-export type PaintRegion = {tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
+export type PaintRegion = {hardware?:string; axle?:string; tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
 export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twin:"Twin stripe", letters:"Letters", race:"Race"};
 export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
 export type CatalogueId = `game-${string}` | `flag-${string}`;

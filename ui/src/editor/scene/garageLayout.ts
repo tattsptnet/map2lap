@@ -99,6 +99,7 @@ export class PartLayout {
     if (!geometry.index) geometry.setIndex(Array.from({length:geometry.attributes.position.count}, (_,i) => i));
     this.mounted.push(geometry);
     const copy = new THREE.Mesh(geometry,mesh.material);
+    copy.userData.corner = mesh.userData.corner;
     copy.castShadow = mesh.castShadow;
     copy.receiveShadow = mesh.receiveShadow;
     this.add(copy, [[geometry.index!.count, role, "name"]], -1, label);
@@ -200,6 +201,8 @@ export class PartLayout {
         for (const p of slice.pieces) { indices.set(p.indices, offset); offset += p.indices.length; }
         geometry.setIndex(new THREE.BufferAttribute(indices, 1));
         const mesh = new THREE.Mesh(geometry, surface.material);
+        mesh.userData.corner = surface.userData.corner;
+        mesh.pivot = surface.pivot;
         this.group.add(mesh);
         this.slices.set(mesh, slice);
       }

@@ -1,4 +1,5 @@
 import type * as THREE from "three";
+import type {Adjustment, Stance} from "./garageStance";
 import type {Piece} from "./garageLayout";
 import type {Wheel} from "./raceCarAssets";
 
@@ -6,7 +7,7 @@ export type Axle = "F" | "R";
 export type SizeChange = {rim: number; width: number; diameter: number; offset: number};
 export type Sizes = Partial<Record<Axle, SizeChange>>;
 export type Dimensions = {rim: number; width: number; diameter: number; lip: number; span: number;
-  radius: number; centre: number; track?: number; guard?: number; samples?: number[]; brake?: number};
+  radius: number; centre: number; track?: number; guard?: number; samples?: number[]; arch?:number[]; centreOffset?:number; brake?: number};
 export const originalSize: SizeChange = {rim:0, width:0, diameter:0, offset:0};
 export const limits = {rim:4, width:100, diameter:100, offset:60};
 
@@ -23,7 +24,7 @@ export function tyreLabel(size: Dimensions, change: SizeChange) {
 }
 
 /** Sample static body and upright vertices within reach of the largest allowed edit, in wheel coordinates. */
-export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wheel; pieces?: Piece[]; rim?: boolean}[]) {
+export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wheel; upright?:Wheel; pieces?: Piece[]; rim?: boolean}[]) {
   const measured = new Map<Wheel["corner"], Dimensions>();
   for (const {wheel} of parts) {
     if (!wheel?.size) continue;
@@ -32,7 +33,8 @@ export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wh
     const size = wheel.size;
     measured.set(wheel.corner, size);
     const [,y,z] = wheel.pivot;
-    const samples: number[] = [];
+    const samples: number[] = [], arch:number[] = [];
+    size.centreOffset = (size.centre-wheel.pivot[0])*Math.sign(size.centre);
     // Include a hand's breadth beyond full travel for reporting free space.
     const reach = size.span/2+(limits.width/2+limits.offset+100)/1000;
     const outer = size.radius+(limits.diameter/2+100)/1000;
@@ -46,24 +48,39 @@ export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wh
         if (Math.abs(x)>reach) continue;
         const r = Math.hypot(p.getY(i)-y,p.getZ(i)-z);
         if (brake) size.brake = Math.max(size.brake ?? 0,r);
-        else if (r <= outer && r >= size.lip-limits.rim*.0127) samples.push(x,r);
+        else if (r <= outer) {
+          if (r >= size.lip-limits.rim*.0127) samples.push(x,r);
+          if (!part.upright) arch.push(x,p.getY(i)-y,p.getZ(i)-z);
+        }
       }
     }
     size.samples = samples;
+    size.arch = arch;
   }
 }
 
 /** Signed clearance to a tyre's enclosing annulus, in mm. Pure. */
-export function clearance(size: Dimensions, change: SizeChange) {
-  const {samples} = size;
+export function clearance(size: Dimensions, change: SizeChange, stance?: Adjustment) {
+  const samples = stance ? size.arch : size.samples;
   if (!samples?.length) return;
   const half = (size.span+change.width/1000)/2;
   const outer = size.radius+change.diameter/2000, inner = size.lip+change.rim*.0127;
   // Disc radius is a lower bound on the space required inside a smaller rim.
   let gap = size.brake ? inner-size.brake : Infinity;
-  for (let i=0; i<samples.length; i+=2) {
-    const axial = Math.abs(samples[i]+change.offset/1000)-half;
-    const radial = Math.max(samples[i+1]-outer,inner-samples[i+1]);
+  // Move fixed body samples into the tilted tyre frame. X points outwards on either side.
+  const roll = (stance?.camber ?? 0)*Math.PI/180, yaw = (stance?.toe ?? 0)*Math.PI/180;
+  const c = Math.cos(roll), s = Math.sin(roll), t = Math.cos(yaw), u = Math.sin(yaw);
+  const centre = size.centreOffset ?? 0;
+  for (let i=0; i<samples.length; i+=stance ? 3 : 2) {
+    let x = samples[i], r = samples[i+1];
+    if (stance) {
+      const y = r+stance.height/1000, z = samples[i+2];
+      const local = (x+centre)*t+z*u;
+      r = Math.hypot(local*s+y*c,z*t-(x+centre)*u);
+      x = local*c-y*s-centre;
+    }
+    const axial = Math.abs(x+change.offset/1000)-half;
+    const radial = Math.max(r-outer,inner-r);
     gap = Math.min(gap, axial>0 && radial>0 ? Math.hypot(axial,radial) : Math.max(axial,radial));
   }
   return gap*1000;
@@ -133,10 +150,12 @@ export class WheelSizing {
   private stock: ReturnType<typeof resizer>[] = [];
   private fitted: ReturnType<typeof resizer>[] = [];
   private sizes: Sizes = {};
+  private tyres: {wheel:Wheel; geometry:THREE.BufferGeometry}[] = [];
 
   add(geometry: THREE.BufferGeometry, wheel: Wheel, rubber: boolean) {
-    if (!wheel.size) return;
     this.wheels.set(wheel.corner,wheel);
+    if (rubber) this.tyres.push({wheel,geometry});
+    if (!wheel.size) return;
     this.stock.push(resizer(geometry,wheel,rubber));
   }
 
@@ -164,12 +183,27 @@ export class WheelSizing {
     }
   }
 
-  /** Pitch the car about the two contact patches when only one axle grows. */
-  ground(car: THREE.Group, height: number) {
+  /** Measure the lowest tyre shoulder after resizing and camber, including baked copies. */
+  private lift(axle:Axle, stance:Stance, height:number, installed:boolean) {
+    const edit = stance[axle];
+    const travel = (edit?.height ?? 0)/1000;
+    let low = Infinity;
+    if (installed || edit) for (const {wheel,geometry} of this.tyres) {
+      if (wheel.corner[1] !== axle) continue;
+      const [x,y] = wheel.pivot;
+      const angle = (edit?.camber ?? 0)*Math.PI/180*(wheel.corner[0] === "L" ? 1 : -1);
+      const c = Math.cos(angle), s = Math.sin(angle), p = geometry.attributes.position;
+      for (let i=0; i<p.count; i++) low = Math.min(low,y+(p.getY(i)-y)*c+(p.getX(i)-x)*s);
+    }
+    return travel+(Number.isFinite(low) ? -low : height+(this.sizes[axle]?.diameter ?? 0)/2000);
+  }
+
+  /** Pitch the car about the contact patches when the two axle lifts differ. */
+  ground(car: THREE.Group, height: number, stance:Stance = {}, installed = false) {
     const front = this.wheels.get("LF")?.pivot[2], rear = this.wheels.get("LR")?.pivot[2];
-    const f = (this.sizes.F?.diameter ?? 0)/2000, r = (this.sizes.R?.diameter ?? 0)/2000;
+    const f = this.lift("F",stance,height,installed), r = this.lift("R",stance,height,installed);
     const pitch = front != null && rear != null && rear>front ? (f-r)/(rear-front) : 0;
     car.rotation.x = Math.atan(pitch);
-    car.position.y = height+(pitch ? f+pitch*front! : Math.max(f,r));
+    car.position.y = pitch ? (f+pitch*front!)*Math.cos(car.rotation.x) : Math.max(f,r);
   }
 }

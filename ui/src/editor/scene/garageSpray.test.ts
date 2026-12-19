@@ -78,3 +78,19 @@ test("the brake view hides both a painted wheel and its unpainted hardware, then
   spray.apply(coats,[],false,rims,false);
   expect([rim.visible,bolt.visible,spray.group.children[0].visible]).toEqual([false,true,true]);
 });
+
+test("a spring painted over its livery keeps the winding cutouts", () => {
+  const spray = new Spray();
+  const map = new THREE.Texture();
+  const spring = new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial({map,alphaTest:.4}));
+  spray.add(spring,0,0,[[0,"suspension",[0,36],"Springs","F"]]);
+  const coats = {0:{color:"#F00000", finish:"satin" as const, gloss:20,metal:0,clear:30,flakes:0,cover:true}};
+  spray.apply(coats,[],false,new Map(),false);
+  const painted = spray.painted.get(spring)!.materials[1];
+  expect(painted.alphaTest).toBe(.4);
+  const shader = {uniforms:{},fragmentShader:"#include <map_fragment>"};
+  painted.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  expect(shader.fragmentShader).toContain("sampledDiffuseColor.rgb");
+  expect(painted.map).toBe(map);
+  spray.dispose();
+});

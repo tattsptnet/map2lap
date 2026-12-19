@@ -111,14 +111,14 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   const sidewalls = active?.sidewalls ?? originalWalls;
   const rims = active?.rims ?? originalRims;
   const zones = useMemo(() => regions.map(({piece, zone, fitted}) => {
-    if (fitted) return zone;
+    if (fitted || zone === "suspension") return zone;
     const override = assignments[piece];
     return override && order.includes(override) ? override : zone;
   }), [regions, assignments]);
   const groups = useMemo(() => {
     const table = new Map<PaintZone | "all", number[]>();
     const fitted = new Set(regions.filter(r => r.fitted).map(r => r.corner));
-    const body = zones.flatMap((zone,i) => zone === "rims" || zone === "tyres" ? [] : [i]);
+    const body = zones.flatMap((zone,i) => zone === "rims" || zone === "tyres" || zone === "suspension" ? [] : [i]);
     if (body.length) table.set("all", body);
     for (const zone of order) {
       const ids = zones.flatMap((z,i) => z === zone && !(z === "rims" && !regions[i].fitted && fitted.has(regions[i].corner)) ? [i] : []);
@@ -196,6 +196,12 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     const updated = changeCoats(coats, ids, original, next);
     const separate = separateCoats(regions, ids, updated, rimPaint);
     store(separate.stock, info.skin, true, {rimPaint:separate.rimPaint});
+    edited();
+  }
+  function paintHardware(selected:number[], color?:string) {
+    if (!info || !selected.length || selected.some(i=>!regions[i]?.hardware)) return;
+    const updated = changeCoats(stock,selected,original,color ? {...presets.satin,cover:true,color} : undefined);
+    store(updated,info.skin,true,{});
     edited();
   }
   function previewSource(model?: string) {
@@ -279,7 +285,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     choose("all");
     edited();
   }
-  return {car, report, groups, ...target, preview, previewSource, playing, setPlaying, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
+  return {car, report, groups, paintHardware, ...target, preview, previewSource, playing, setPlaying, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
     brakes, setBrakes, brakePreview, previewBrakes, hideRims, setHideRims,
     treads, treadCorners, setTread, compound, compounds:info?.compounds, defaultCompound:info?.compound, setCompound,
     regions, sizes, resize, showSize, caps: displayedCaps, setCap, switchSurface, keepView: request.keepView, previewIds,
@@ -294,40 +300,22 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
 
 type Shop = ReturnType<typeof useGaragePaint>;
 
-function sample(coats: Coats, ids: number[]) {
-  const colors = [...new Set(ids.map(id => coats[id]?.color))];
-  if (colors.length === 1) return colors[0];
-  return "linear-gradient(125deg,"+colors.map(c => c ?? "var(--raised)").join(",")+")";
-}
-
-export function PaintList({shop, disabled}: {shop: Shop; disabled: boolean}) {
-  const {coats, groups, members, single, zone, wheelZone} = shop;
-  return <div className={styles.list}>
-    <div className={styles.head}><b>Paint surfaces</b>
-      {shop.painted && <button onClick={shop.resetPaint} disabled={disabled}>Reset paint</button>}
-    </div>
-    <div className={styles.targets} role="group" aria-label="Paint surfaces">
-      {[...groups].map(([key, ids]) => {
-        if (key === "tyres" && groups.has("rims")) return null;
-        const isWheel = key === "rims" || key === "tyres";
-        const label = isWheel ? "Wheels" : labels[key];
-        return <button key={key} aria-pressed={isWheel ? !!wheelZone : zone === key} aria-label={label}
-          disabled={disabled} onClick={() => shop.choose(key)}>
-          <i style={{background: sample(coats, isWheel ? shop.wheelIds : ids)}} />{label}
-          {key !== "all" && <span>{isWheel ? shop.wheelLabel : ids.length}</span>}
-        </button>;
-      })}
-    </div>
-    {!wheelZone && zone !== "all" && members.length > 1 && <label className="field">Part
-      <select value={single ?? "all"} disabled={disabled}
+function BodyPanels({shop}: {shop: Shop}) {
+  const {groups, members, single, zone} = shop;
+  return <div className={styles.panels}>
+    <label>Body panels
+      <select value={zone} onChange={e => shop.choose(e.target.value as PaintZone | "all")}>
+        {[...groups].map(([key, ids]) => key !== "tyres" && key !== "rims" &&
+          <option value={key} key={key}>{labels[key]}{key !== "all" && ids.length > 1 ? " · "+ids.length : ""}</option>)}
+      </select>
+    </label>
+    {zone !== "all" && members.length > 1 && <label>Part
+      <select value={single ?? "all"}
         onChange={e => shop.choose(e.target.value === "all" ? zone : Number(e.target.value))}>
         <option value="all">All {members.length} pieces</option>
         {members.map((id,i) => <option value={id} key={id}>Piece {i+1}</option>)}
       </select>
     </label>}
-    {(shop.miss || !wheelZone) && <p className={styles.note}>{shop.miss
-      ? "This surface has no editable paint. Pick a painted panel, rim or tyre."
-      : "Pick one piece on the car, or select a group above. Whole body leaves the wheels as they are."}</p>}
   </div>;
 }
 
@@ -364,6 +352,8 @@ export function PaintEditor({shop, disabled, donors}: {
   const rubber = wheelZone === "tyres";
   const set = (color: string) => apply(rubber ? {...presets.matte, color, cover: undefined} : {color});
   return <fieldset className={styles.editor} disabled={disabled} aria-label="Paint editor">
+    {!wheelZone && <BodyPanels shop={shop}/>}
+    {shop.miss && <p className={styles.note}>This surface has no editable paint. Pick a painted panel, rim or tyre.</p>}
     {wheelZone && <div className={styles.surface} role="group" aria-label="Wheel surface">
       {byWheel && <button aria-pressed={sizing} onClick={() => shop.showSize()}>Size</button>}
       {surfaces.rims.size > 0 && <button aria-pressed={wheelZone === "rims" && !sizing && !braking} disabled={!surfaces.rims.has(wheel)}
@@ -413,7 +403,7 @@ export function PaintEditor({shop, disabled, donors}: {
       : printing && corners.length > 0 ? <GarageSidewall design={design} title={title} mixed={varied} set={mark}/> : <>
     <div className={styles.head}>
       <div className={styles.current}><i style={{background: coat.color}}/>
-        <strong>{title}</strong>
+        <strong>{wheelZone ? title : "Paint"}</strong>
       </div>
       {ids.some(id => coats[id]) ? <button onClick={() => apply()}>Restore</button> : <span>Original</span>}
     </div>

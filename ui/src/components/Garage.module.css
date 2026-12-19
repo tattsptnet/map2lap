@@ -126,3 +126,15 @@
 .footer button { min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .footer .delete { border-color: var(--error); }
 .footer .primary { background: var(--accent); border-color: var(--accent); }
+
+.sections { display: grid; gap: 3px; border-block: 1px solid var(--line); padding-block: 7px; }
+.sections button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0;
+  background: transparent; padding: 10px; color: var(--text); font-size: 14px; font-weight: 580; border-radius: 7px; }
+.sections svg { flex: none; color: var(--muted); }
+.sections span { margin-left: auto; font-size: 12px; font-weight: 450; color: var(--muted); text-align: right; }
+.sections button:hover { background: var(--raised); }
+.sections button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.sections button[aria-pressed=true] svg { color: inherit; }
+@media (max-height: 790px) {
+  .sections button { padding: 6px 8px; }
+}

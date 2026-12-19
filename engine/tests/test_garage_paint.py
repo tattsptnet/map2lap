@@ -53,6 +53,40 @@ class GaragePaintTest(unittest.TestCase):
         self.root = make_e30(self.ac)
         panels(self.root)
 
+    def test_paint_keeps_alpha_tested_spring_windings(self):
+        from app import garagecoats
+        spring = kn5.Material("Spring", "ksPerPixelAT_NM", 0, 1, 0, [], [("txDiffuse", 0, "coil.dds")])
+        raw = BytesIO()
+        winding = Image.new("RGBA", (4, 4), "black")
+        winding.putpixel((1, 0), (90, 90, 90, 255))
+        winding.putpixel((0, 1), (255, 255, 255, 0))
+        winding.save(raw, "DDS")
+        painted, images = garagecoats.material(spring, 0, RED | dict(cover=True), lambda _: raw.getvalue())
+        self.assertTrue(painted.alpha_tested)
+        with Image.open(BytesIO(images[0][1])) as image:
+            self.assertEqual(image.getpixel((0, 1))[3], 0)
+            # Shading can represent the windings even on opaque areas of the atlas.
+            self.assertEqual(image.getpixel((1, 0)), (193, 36, 54, 255))
+            self.assertLess(image.getpixel((0, 0))[0], image.getpixel((1, 0))[0])
+            self.assertGreaterEqual(image.getpixel((0, 0))[0], 193//2)
+
+    def test_suspension_colour_isolates_selected_rigid_mesh_on_shared_atlas(self):
+        from garage_fixture import suspension_colour
+        suspension_colour(self.root)
+        request = paint_request(self.ac,self.root.name)
+        raw,_ = garage.serve(self.ac,request["paint"]["geometry"])
+        size, = struct.unpack_from("<I",raw)
+        batches = json.loads(raw[4:4+size])
+        zones = [(b["paintStart"]+i,row[3]) for b in batches for i,row in enumerate(b.get("paint",[]))
+                 if row[1]=="suspension"]
+        self.assertEqual([name for _,name in zones],["Springs","Springs","Dampers"])
+        request["paint"]["layers"] = [dict(coat=BLUE | dict(cover=True),ids=[zones[0][0]])]
+        out = garage.install(self.ac,request | dict(exportMode="visual"))
+        for path in (self.root.parent/out["id"]).glob("*.kn5"):
+            model = kn5.read(path,bind_pose=True)
+            painted = [m.name for m in kn5.walk_meshes(model["root"]) if model["materials"][m.material].name.startswith("M2LP_")]
+            self.assertEqual(painted,["GEO_SPRING_LF"])
+
     def test_selectable_surfaces_skip_glass_and_use_the_existing_piece_order(self):
         raw, _ = garage.serve(self.ac, garage.appearance(self.ac, self.root.name, "red")["geometry"])
         size, = struct.unpack_from("<I", raw)

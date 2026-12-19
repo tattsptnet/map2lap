@@ -2,9 +2,9 @@ import {useId, useLayoutEffect, useRef, useState} from "react";
 import styles from "./GarageSource.module.css";
 
 /** Keep native selection and type-ahead, but show an in-page list so arrows can preview before Enter. */
-export function GarageSource({label, value, original, mixed, cars, loading, preview, choose}: {
+export function GarageSource({label, value, original, mixed, cars, loading, preview, choose, keepStats}: {
   label: string; value: string; original: string; mixed: string; cars: {id:string; name:string}[];
-  loading?: boolean; preview: (model?:string) => void; choose: (model:string) => void;
+  loading?: boolean; keepStats?:boolean; preview: (model?:string) => void; choose: (model:string) => void;
 }) {
   const id = useId();
   const field = useRef<HTMLSelectElement>(null);
@@ -21,12 +21,26 @@ export function GarageSource({label, value, original, mixed, cars, loading, prev
   useLayoutEffect(() => {
     const menu = list.current;
     if (!menu) return;
+    if (keepStats) field.current!.scrollIntoView({block:"nearest"});
     const rect = field.current!.getBoundingClientRect();
+    menu.style.top = menu.style.bottom = menu.style.maxWidth = "";
     const below = window.innerHeight-rect.bottom;
     const above = below < rect.top && below < window.innerHeight*.36;
-    menu.style[above ? "bottom" : "top"] = (above ? window.innerHeight-rect.top : rect.bottom)+4+"px";
-    menu.style.right = window.innerWidth-rect.right+"px";
+    // Keep changing measurements readable when a long list would open over them.
+    const beside = keepStats && above && rect.left > rect.width + 12;
+    if (beside) {
+      menu.style.bottom = Math.max(4,window.innerHeight-rect.bottom)+"px";
+      menu.style.right = window.innerWidth-rect.left+6+"px";
+      menu.style.maxWidth = Math.min(390,rect.left-10)+"px";
+    } else {
+      menu.style[above ? "bottom" : "top"] = (above ? window.innerHeight-rect.top : rect.bottom)+4+"px";
+      menu.style.right = window.innerWidth-rect.right+"px";
+    }
     menu.style.minWidth = rect.width+"px";
+  }, [open,keepStats,cursor]);
+  useLayoutEffect(() => {
+    const menu = list.current;
+    if (!menu) return;
     menu.showPopover();
     menu.focus({preventScroll:true});
     menu.selectedOptions[0]?.scrollIntoView({block:"nearest"});

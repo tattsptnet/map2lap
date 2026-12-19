@@ -22,6 +22,42 @@ class GarageTest(unittest.TestCase):
         self.data = garage.read_data(self.root)
         self.choice = dict(model="bmw_m3_e30", skin="red", front="club", rear="gt", final="short")
 
+    def test_suspension_separates_stock_values_from_setup_availability(self):
+        path = self.root/"data"
+        original = (path/"suspensions.ini").read_text()
+        (path/"suspensions.ini").write_text(original.replace("[REAR]",
+            "STATIC_CAMBER=-1.65\nTOE_OUT=-0.00015\nROD_LENGTH=0.15\n[REAR]")+
+            "STATIC_CAMBER=-2\nSPRING_RATE=nan\n[ARB]\nFRONT=12000\nREAR=0\n")
+        adjustable = "MIN=-2\nMAX=0\nSTEP=1\n"
+        (path/"setup.ini").write_text("//// alignment\n[CAMBER_LF]\n"+adjustable+"[CAMBER_RF]\n"+adjustable+
+            "[TOE_OUT_LF]\n"+adjustable+"[CAMBER_LR]\nMIN=2\nMAX=2\nSTEP=1\n[ARB_REAR]\n"+adjustable)
+        data = garage.read_data(self.root)
+        values = garage.appearance(self.ac, self.root.name, "red")["suspension"]
+        front, rear = values["front"], values["rear"]
+        self.assertEqual(front["type"], "STRUT")
+        self.assertEqual(front["values"]["STATIC_CAMBER"], -1.65)
+        self.assertEqual(front["values"]["TOE_OUT"], -.00015)
+        self.assertEqual(front["values"]["ROD_LENGTH"], .15)
+        self.assertEqual(front["setup"], {"STATIC_CAMBER":"both", "TOE_OUT":"left"})
+        self.assertEqual(rear["setup"], {"ARB":"both"})
+        self.assertEqual(rear["values"]["ARB"], 0)
+        self.assertNotIn("SPRING_RATE", rear["values"])
+        self.assertEqual(garage.read_data(self.root), data)
+        (path/"setup.ini").write_text("broken")
+        self.assertEqual(garage.appearance(self.ac, self.root.name, "red")["suspension"]["front"]["setup"], {})
+        (path/"suspensions.ini").unlink()
+        self.assertNotIn("suspension", garage.appearance(self.ac, self.root.name, "red"))
+
+    def test_central_heave_controls_are_separate_from_wheel_settings(self):
+        path = self.root/"data"
+        with (path/"suspensions.ini").open("a") as f:
+            f.write("[HEAVE_FRONT]\nROD_LENGTH=0\nSPRING_RATE=80000\n")
+        (path/"setup.ini").write_text("[ROD_LENGTH_HF]\nMIN=-200\nMAX=200\nSTEP=10\n")
+        values = garage.appearance(self.ac, self.root.name, "red")["suspension"]
+        self.assertEqual(values["front"]["values"]["HEAVE_SPRING_RATE"], 80000)
+        self.assertEqual(values["front"]["setup"], {"HEAVE_ROD_LENGTH":"both"})
+        self.assertNotIn("HEAVE_ROD_LENGTH", values["rear"]["values"])
+
     def test_stock_is_identity_and_changes_are_relative_to_stock(self):
         stock, info = physics.tune(self.data, "stock", "stock", "stock")
         self.assertEqual(self.data, stock)

@@ -120,3 +120,23 @@ def brake_car(root, donor=False):
             caliper = kn5.Node(2, "caliper", 1, visible=1, vertices=v, indices=[0,1,2], material=3, bs_center=(0,0,0))
             root_node.children.append(kn5.Node(1, "SUSP_"+wheel.name[-2:], 1, matrix=wheel.matrix, children=[caliper]))
         kn5.write(path, [(k,v) for k,_,v in model["textures"]], model["materials"], root_node)
+
+
+def suspension_colour(root, *, add_body=False):
+    """Add rigid suspension parts and a door strut sharing a single texture atlas."""
+    for path in root.glob("*.kn5"):
+        model = kn5.read(path,bind_pose=True)
+        mats = model["materials"]
+        index = len(mats)
+        mats.append(kn5.Material("mechanics","ksPerPixel",0,0,0,[],[]))
+        for i,name in enumerate(("GEO_SPRING_LF","GEO_SPRING_RR","G_SUSP_LF_AMORT","door_shock_R_up","BRAKE_CALIPER_LF")):
+            v = np.zeros(3, kn5.VERTEX)
+            z = -1 if i==1 else 1
+            v["pos"] = [(x+.12*i,y,z) for x,y in ((.1,.2),(.2,.2),(.2,.5))]
+            v["normal"][:,2]=1
+            model["root"].children.append(kn5.Node(2,name,1,visible=1,vertices=v,indices=[0,1,2],material=index,bs_center=(0,0,0)))
+        if add_body:
+            mats.append(kn5.Material("BodyPaint", "ksPerPixel", 0, 0, 0, [], []))
+            model["root"].children.append(kn5.Node(2, "body", 1, visible=1, vertices=v.copy(),
+                indices=[0, 1, 2], material=len(mats)-1, bs_center=(0, 0, 0)))
+        kn5.write(path,[(k,v) for k,_,v in model["textures"]],mats,model["root"])

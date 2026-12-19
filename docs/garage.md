@@ -5,7 +5,96 @@ of tuning support. Only the original `bmw_m3_e30` has mounting points and a tuni
 Each new kit needs its own measurements, supported data layout and in-game check.
 Map2Lap ships the four original add-ons below. The base car, textures, sounds and physics stay local.
 The Showroom uses the same assembled overview and exploded inspector for every car.
-Customize offers the tuning controls and vehicle analysis when the model declares a tuning profile.
+Customize groups painted panels under Body and the wheel assemblies under Wheels. The Body panels
+and Part selectors share their selection with the 3D picker. Suspension groups setup controls by axle.
+Each component can expose donor choices and fixed values. An entire suspension kit sets both
+axles. Colour appears only for models with recognised paintable hardware. Tuning and vehicle
+analysis require a tuning profile.
+
+## Stock suspension
+
+[garagesuspension.py](../src/app/garagesuspension.py) reads each axle from `suspensions.ini`.
+The expandable table under Stance describes the original car, including when a draft changes the wheel offset.
+It reports nominal suspension geometry. Rod length affects ride height and the toe offset is a
+steering linkage length. Neither determines the corresponding loaded measurement by itself.
+The optional central heave spring and damper have independent values and controls.
+
+Setup indicators require a matching section in `setup.ini` with increasing limits and a positive
+step. Camber, toe, springs and dampers can have separate left and right controls. Anti-roll bars
+and central heave controls apply per axle. A missing indicator means no matching numeric setup
+range was found. The table shows a dash for missing or ambiguous values.
+
+### Stance
+
+The per-car draft stores front and rear deltas independently of the livery. Positive height raises the
+body, negative camber moves the top of the wheel inwards and positive toe moves the leading edge
+outwards. The angles are per wheel. A solid axle offers height only. The limits of 80 mm, 6° of
+camber and 1.5° of toe bound the static preview. Actual suspension travel and setup ranges depend
+on the car.
+
+[garageStance.ts](../ui/src/editor/scene/garageStance.ts) applies a rigid transform about each hub
+after the spin transform. The caliper follows alignment without spinning. The showroom rests each
+axle on the lowest tyre shoulder and samples body vertices in the transformed tyre frame to warn
+about possible overlaps. This check can miss broad triangles, steering lock and suspension movement.
+
+Both export modes set the static KN5 wheel and upright frames. AC animates the wheels from the
+suspension during a session, so Visuals only retains stock alignment and ride height while driving.
+Visuals and physics also writes the changes to the copy's `suspensions.ini`. Height changes
+`ROD_LENGTH` for the load-bearing springs, including the central spring when fitted. Camber changes
+`STATIC_CAMBER`. Toe changes `TOE_OUT` by the difference in steering link lengths after rotating
+the outer joint about the projected steering axis at its height. This is a geometric approximation.
+The adjustment leaves `setup.ini` intact. Loads, travel and steering geometry affect the resulting angles.
+
+### Suspension kits and individual components
+
+[garagerates.py](../src/app/garagerates.py) reads the installed suspension rates and symmetric
+setup steps on demand. A saved axle choice identifies a local source and an optional zero-based
+step. Omitting the step retains the source’s factory rate, including rates between setup clicks.
+The server recalculates both the preview and the physics export from the local data.
+
+Wheel rate and progressive rate scale by the ratio of recipient to donor sprung axle mass.
+This approximates the same stiffness per kg at equal deflection. The dry calculation uses
+`TOTALMASS` less the unsprung masses, then splits that result by `CG_LOCATION`.
+The [AC physics reference](https://www.scribd.com/document/840676582/Assetto-Corsa-Physics-Pipeline-0-1)
+describes the hub mass conventions. DWB uses each hub, STRUT assigns 80% of each hub to
+unsprung mass and AXLE specifies the complete beam. A central spring replaces the wheel
+spring only on an axle with zero wheel rate. Where the axle has both, Heave controls the parallel central spring and
+damper independently. The recipient retains its suspension layout and attachment points.
+
+Dampers and anti-roll bars each have their own source per axle. Their rates use the same
+sprung mass ratio as the springs. This preserves force per sprung kg at equal suspension speed
+or bar deflection. It does not match damping ratios for mixed spring and damper sources or
+compensate for differences in roll geometry. Normal and fast bump and rebound retain their
+individual setup steps. The damper switch speeds transfer in m/s without scaling. A zero bar
+rate disables the bar, including where a donor setup explicitly allows zero as a step.
+
+Travel takes the packer range in millimetres and the bump stop rate in N/mm. The packer
+range transfers as a length, while the rate follows the sprung mass ratio. Mechanical travel
+limits stay with the recipient. Ambiguous source values are omitted individually.
+
+A kit sets both axles from the same donor, using the components that both cars support.
+It replaces earlier component choices and leaves unmatched components at stock. Individual
+choices can then override the kit. Stance and colours remain independent of the kit.
+Only the settings transfer. The recipient keeps its own meshes.
+
+The physics copy uses the selected rates in `suspensions.ini`. It omits only the corresponding
+controls in `setup.ini` so the original car’s range cannot override the fitted rates.
+The user selects steps in the Garage. Weight, spring progression and available travel affect
+the resulting loaded height in AC. The static showroom does not simulate spring compression.
+
+### Suspension colours
+
+[garagepaint.py](../src/app/garagepaint.py) identifies rigid spring, damper, anti-roll bar,
+arm and hub meshes from the KN5 hierarchy and materials. The selection follows connected
+pieces of the original model. A single spring assembly can include a separate damper rod.
+An upright supplies the axle directly. Other pieces use their position along the car.
+The inspector can isolate the selected pieces even when they are hidden behind a wheel.
+Skinned meshes, brakes and surfaces without a matching hardware label stay outside this selection.
+
+Suspension regions follow the existing paint IDs to preserve saved liveries. Both export modes
+apply the colours. Lower detail models receive colour only on matching component categories.
+For springs represented by an alpha-tested shell, the diffuse alpha preserves the gaps between
+windings in the preview and in the exported DDS.
 
 ## Finding assemblies
 
@@ -344,7 +433,7 @@ Power, drag and tyre slip affect achievable speed. The engine and gear set are u
 
 ## Local export
 
-Wheel sizing, compound selection, brake swaps and tuning offer a choice at export. Each dialog starts with
+Wheel sizing, compound selection, brake swaps, suspension changes and tuning offer a choice at export. Each dialog starts with
 **Visuals only**. The server validates the visual edits and writes the same KN5 meshes and textures
 with the original car's complete physics data and specification card values. Visual tyre dimensions
 and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`

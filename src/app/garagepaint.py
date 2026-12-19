@@ -129,15 +129,68 @@ def _panel(role, coords, base, size):
     return role
 
 
-def regions(groups, layout, materials, rims=()):
+def hardware(key, group, material, nodes):
+    """Match rigid suspension meshes individually, even when they share an atlas. Pure."""
+    from app import garagebrakes
+    corner,upright,_ = key
+    if (not nodes or corner and not upright or material.blend or material.name.startswith("M2LP_")
+            or garagebrakes.kind(key,group,material)):
+        return []
+    def label(path, node):
+        if node.cls != 2:
+            return None
+        name = path[-1].upper()
+        text = name+"_"+material.name.upper()
+        if re.search(r"DOOR|HOOD|BONNET|TRUNK|BOOT|BRAKE|CAL+IP|PINZ[AE]|BREMBO|DIS[CK]_|TYRE|TIRE|STEER_HR|WIPER|GLASS|DECAL|LOGO",text):
+            return None
+        if re.search(r"SPRING|MOLLA|MOLLE|FEDER",text):
+            return "Springs"
+        if re.search(r"DAMPER|AMM?ORT|SHOCK|COILOVER|STRUT|SUSP.*DUMP",text):
+            return "Dampers"
+        if re.search(r"ANTI_?ROLL|SWAY_?BAR|STABILIZ|(?:^|_)ARB(?:_|$)",text):
+            return "Anti-roll bars"
+        if re.search(r"WISHBONE|LEVER|CONTROL_?ARM|SUSP.*ARM",text):
+            return "Arms"
+        if upright or re.search(r"(?:^|_)SUSP(?:ENSION)?(?:_|$)",name):
+            return "Hubs & links"
+        return None
+
+    return [label(path,node) for (_,_,path),node in zip(group,nodes[key],strict=True)]
+
+
+def _suspension_regions(key,group,parts,layout):
+    """Map named hardware to the inspector islands and their axle. Pure."""
+    if not any(parts):
+        return []
+    ends = np.cumsum([faces.size for _,faces,_ in group])
+    indices,pieces = layout[key]
+    vertices = np.vstack([v for v,_,_ in group])
+    rows = []
+    offset = 0
+    for i,(count,_,_) in enumerate(pieces):
+        name = parts[np.searchsorted(ends,offset,side="right")]
+        if name:
+            # Showroom coordinates point backwards along Z. Split combined spring
+            # meshes by connected island, retaining single spanning components.
+            z = vertices[indices[offset//3:(offset+count)//3],2]
+            axle = key[0][1] if key[0] else "F" if z.max()<0 else "R" if z.min()>0 else "both"
+            rows.append([i,"suspension",[offset,count],name,axle])
+        offset += count
+    return rows
+
+
+def regions(groups, layout, materials, rims=(), nodes=None):
     """Paintable parts and subregions as [local piece, role, index runs] for each visible batch. Pure."""
     xyz = np.vstack([v[:, :3] for group in groups.values() for v, _, _ in group])
     base, top = np.quantile(xyz, [.002, .998], axis=0, method="nearest")
     size = np.maximum(top-base, .001)
-    result, tyres, extra = {}, {}, {}
+    result, tyres, extra, suspension = {}, {}, {}, {}
     for key, group in groups.items():
         kind = material_kind(materials[key[2]])
         if not kind:
+            parts = hardware(key,group,materials[key[2]],nodes)
+            if entries := _suspension_regions(key,group,parts,layout):
+                suspension[key] = entries
             continue
         if kind == "tyres":
             # Keep each piece addressable in the same partition as the Parts inspector.
@@ -174,7 +227,7 @@ def regions(groups, layout, materials, rims=()):
                 result[key] = entries
     # Preserve the previous paint IDs. Rubber follows the original body and rim
     # regions. Newly recognised rim materials follow rubber even if drawn first.
-    return result | tyres | extra
+    return result | tyres | extra | suspension
 
 
 def split(node, labels, material):

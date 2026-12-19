@@ -126,7 +126,7 @@ def geometry(path, *, showroom, hints=True, sizes=None):
         from app import garageassemblies, garagebrakes, garagepaint, garagerims, garagesidewall, garagesize, garagetread
         rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
-        paint = garagepaint.regions(groups, layout, model["materials"], rims)
+        paint = garagepaint.regions(groups, layout, model["materials"], rims, nodes)
         sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
         seats = garagesize.profiles(groups, pivots, model["materials"], rims, sidewalls) if sizes else {}
         starts, cursor = {}, 0
@@ -165,7 +165,7 @@ def geometry(path, *, showroom, hints=True, sizes=None):
             if zones := paint.get((corner, upright, material)):
                 part["paint"] = zones
                 part["paintStart"] = starts[corner, upright, material]
-        if corner in wheels and (not upright or corner.endswith("F") or "brake" in part):
+        if corner in wheels and (showroom or not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
         if "brake" in part:
             draws = garagebrakes.draws(part, vertices, indices, pivots[corner], hints)

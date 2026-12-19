@@ -29,19 +29,21 @@ function swatch(coat: Finish) {
   return map;
 }
 
-export function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean, tyre: boolean) {
+export function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean, tyre: boolean, alphaTest = 0) {
   const detail = swatch(coat);
   const repeat = 80-.68*coat.flakes;
-  const source = !coat.cover && map;
-  const mat = new THREE.MeshPhysicalMaterial({...paintValues(coat), map: source || detail});
+  // Alpha-tested coils use the diffuse alpha for the gaps between windings.
+  const source = (!coat.cover || alphaTest > 0) && map;
+  const mat = new THREE.MeshPhysicalMaterial({...paintValues(coat), alphaTest, map: source || detail});
   if (!source) detail.repeat.setScalar(repeat);
   else {
-    mat.customProgramCacheKey = () => masked ? "garage-masked" : tyre ? "garage-tyre" : "garage-solid";
+    // Match garagecoats.tint on tyres and dark spring shells with painted windings.
+    const lift = tyre || coat.cover;
+    mat.customProgramCacheKey = () => masked ? "garage-masked" : lift ? "garage-lift" : "garage-solid";
     mat.onBeforeCompile = shader => {
       shader.uniforms.paintDetail = {value: detail};
       shader.uniforms.paintRepeat = {value: repeat};
-      // Match garagecoats._diffuse, lifting dark rubber while keeping tread contrast.
-      const shade = tyre ? ".5 + 2." : ".12 + 1.12";
+      const shade = lift ? ".5 + 2." : ".12 + 1.12";
       const formula = masked
         ? "diffuseColor.rgb *= mix(basePaint, vec3(1.), sampledDiffuseColor.a);"
         : `vec3 encoded = sRGBTransferOETF(vec4(sampledDiffuseColor.rgb, 1.)).rgb;
@@ -96,11 +98,11 @@ export class Spray {
   add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length, insert?: Insert) {
     if (!rows?.length) return;
     if (wheel) this.wheels.set(wheel.corner, wheel);
-    const zones = rows.map(([piece, zone, runs], i) => {
+    const zones = rows.map(([piece, zone, runs, hardware, axle], i) => {
       const id = start+i;
       const box = regionBounds(source.geometry, runs);
       this.boxes[id] = box;
-      this.regions[id] = {piece: pieces+piece, zone, material, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
+      this.regions[id] = {piece: pieces+piece, zone, hardware, axle, material, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
         sidewall: zone === "tyres" && !!wheel?.sidewall};
       if (zone === "rims" && wheel) {
         const [,y,z] = wheel.pivot;
@@ -115,6 +117,7 @@ export class Spray {
     const geometry = new THREE.BufferGeometry();
     for (const [k,v] of Object.entries(source.geometry.attributes)) geometry.setAttribute(k, v);
     const copy = new THREE.Mesh(geometry, [] as THREE.MeshStandardMaterial[]);
+    copy.userData.corner = source.userData.corner;
     copy.pivot = source.pivot;
     copy.visible = false;
     this.group.add(copy);
@@ -197,10 +200,10 @@ export class Spray {
     // Keep individual fasteners and isolated caps pickable. On a continuous
     // face or decal plane the central tenth of the tyre radius opens Caps.
     if (wheel && (!zone || this.regions[zone.id].area !== "hub")) {
-      const p = stock.worldToLocal(hit.point);
+      const p = hit.object.worldToLocal(hit.point);
       if (Math.hypot(p.y-wheel.pivot[1], p.z-wheel.pivot[2]) <= .11*wheel.radius) return corner;
     }
-    return zone?.id;
+    return zone && !this.regions[zone.id].hardware ? zone.id : undefined;
   }
 
   preview(ids: number[], hover: GarageHover) {
@@ -239,7 +242,8 @@ export class Spray {
         const key = source.material.uuid + JSON.stringify(coat);
         used.add(key);
         if (!this.finishes.has(key))
-          this.finishes.set(key, lacquer(coat, source.material.map, insert?.masked ?? !!paints[material]?.detail, paints[material]?.shader === "ksTyres"));
+          this.finishes.set(key, lacquer(coat, source.material.map, insert?.masked ?? !!paints[material]?.detail,
+            paints[material]?.shader === "ksTyres", source.material.alphaTest));
         if (!slots.has(key)) slots.set(key, materials.push(this.finishes.get(key)!)-1);
         return slots.get(key)!;
       });

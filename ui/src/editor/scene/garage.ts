@@ -12,6 +12,7 @@ import {SidewallPrints} from "./garageSidewall";
 import {lacquer, Spray} from "./garageSpray";
 import {CentreCaps} from "./garageCaps";
 import {WheelSizing, measureWheels, type Axle, type Dimensions, type Sizes} from "./garageSize";
+import {StancePreview, type Stance, type Adjustment} from "./garageStance";
 import {WheelSpin} from "./garageSpin";
 import {GarageHover} from "./garageHover";
 import {paintValues, type BrakePart, type Brakes, type Coats, type Caps, type Rims, type Finish, type PaintRegion, type Sidewalls, type Treads} from "./garagePaint";
@@ -21,7 +22,9 @@ interface Paint {name: string; shader: string; map: string | null; detail: strin
   blend: boolean; cutoff: number; baseColor?: string | null; coat?: Finish; kit?: {metalness: number; roughness: number}}
 export type Compound = {name: string; widthLimits?: Record<Axle,number>;
   sizes: Partial<Record<Axle, Pick<Dimensions,"width" | "diameter" | "rim">>>};
-export interface Appearance {compound?: number; compounds?: Compound[]; geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
+export type SuspensionAxle = {type:string; controls:(keyof Adjustment)[]; values:Record<string,number>; setup:Record<string,"left" | "right" | "both">};
+export interface Appearance {suspension?: {front:SuspensionAxle; rear:SuspensionAxle};
+  compound?: number; compounds?: Compound[]; geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
 export type Angle = "Front" | "Rear" | "Side" | "Reset";
 
 /** Same studio response on the GLB and the re-opened KN5. Keep graphite matte under the overhead strips. */
@@ -83,7 +86,7 @@ function disposeTree(group: THREE.Object3D) {
 /** A single car and skin. Part swaps keep the camera, textures and model alive. */
 export function garageView(canvas: HTMLCanvasElement, url: string, report: (message: string) => void,
                            profile: (pieces: PieceInfo[], stockCount: number) => void, pick: (id?: number) => void,
-                           reportZones: (regions: PaintRegion[]) => void) {
+                           reportZones: (regions: PaintRegion[]) => void, installed = false) {
   const abort = new AbortController(), signal = abort.signal;
   const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -109,7 +112,8 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   const caps = new CentreCaps(), sizing = new WheelSizing();
   let ground = 0;
   spray.group.add(prints.group, caps.group, treads.group);
-  const spin = new WheelSpin();
+  const spin = new WheelSpin(), stance = new StancePreview();
+  let alignment: Stance = {};
   const rotating = [stock, spray.group, prints.group, treads.group, hover.group];
   let showStock = false;
   let palette: Coats = {}, pickZone: ((id?: number | Wheel["corner"]) => void) | null = null;
@@ -130,6 +134,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         present(inspection, diagram, true);
       }
       motion?.(time);
+      stance.apply(caps.group,[...rotating,layout.group]);
       renderer.render(scene, camera);
       frame = 0;
       if (motion || spin.playing) render();
@@ -181,7 +186,9 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     const {box, corner} = spray.focus(ids, camera.position.clone().sub(car.position));
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
-    car.localToWorld(box.getCenter(controls.target));
+    box.getCenter(controls.target);
+    if (corner) stance.focus(controls.target,corner);
+    car.localToWorld(controls.target);
     const direction = controls.target.clone().sub(target);
     if (corner) {
       direction.set(corner[0] === "L" ? -1 : 1, 0, 0);
@@ -280,7 +287,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     if (point.set(event.clientX, event.clientY).distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
     const hit = hitAt(event.clientX, event.clientY);
     if (pickZone) pickZone(hit);
-    else if (typeof hit !== "string") pick(hit);
+    else if (diagram && typeof hit !== "string") pick(hit);
   }, {signal});
 
   let elevation: ReturnType<typeof garageElevation> | undefined;
@@ -387,6 +394,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     for (const {source,mesh,offsets} of overlays) layout.overlay(source,mesh,offsets);
     for (const mesh of caps.group.children) if (mesh instanceof THREE.Mesh) {
       mesh.updateMatrix();
+      mesh.userData.corner = mesh.name;
       layout.mount(mesh,mesh.matrix,"rims","Centre cap · "+mesh.name);
     }
     car.updateWorldMatrix(true,true);
@@ -463,6 +471,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       const mesh = new THREE.Mesh(geometry, placeholder);
       if (wheel) spin.mount(mesh,wheel);
       const hub = wheel ?? upright;
+      if (hub) stance.mount(mesh,hub);
       if (brake && hub) stockBrakes.set(mesh,{mesh,role:brake,corner:hub.corner});
       if (wheel && rim) stockRims.set(mesh, wheel.corner);
       spray.add(mesh, material, start, paint, wheel ?? upright, paintStart);
@@ -489,7 +498,8 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     }
     for (const {mesh,source} of overlays) mesh.pivot = source.pivot;
     const box = new THREE.Box3().setFromObject(stock);
-    car.position.y = ground = -box.min.y;
+    ground = -box.min.y;
+    sizing.ground(car,ground,alignment,installed);
     length = Math.max(box.max.z-box.min.z, box.max.x-box.min.x);
     patch = contactPatch(box);
     scene.add(patch);
@@ -570,6 +580,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         const mesh = new THREE.Mesh(geometry,mat);
         mesh.castShadow = mesh.receiveShadow = !spec.blend;
         if (wheel) spin.mount(mesh,wheel);
+        stance.mount(mesh,(wheel ?? upright)!);
         stock.add(mesh);
         fittedBrakes.push({mesh,corner:(wheel ?? upright)!.corner,role:brake});
       }
@@ -606,6 +617,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         const original = finish(spec, maps.get(spec.map ?? "") ?? null, maps.get(spec.detail ?? "") ?? null);
         const mesh = new THREE.Mesh(geometry, original);
         spin.mount(mesh,wheel);
+        stance.mount(mesh,wheel);
         mesh.castShadow = mesh.receiveShadow = !spec.blend;
         return {mesh, corner: wheel.corner, counts, start, revision, color: spec.baseColor, masked: !!spec.detail};
       });
@@ -697,10 +709,12 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       render();
     }, text => { capStatus = text; status(); });
   }
-  function resizeWheels(sizes: Sizes) {
+  function resizeWheels(sizes: Sizes, edits: Stance) {
+    alignment = edits;
+    stance.set(edits);
     sizing.apply(sizes);
     sizing.caps(caps.group);
-    sizing.ground(car, ground);
+    sizing.ground(car, ground, alignment, installed);
     layoutDirty = true;
     render();
   }

@@ -64,8 +64,9 @@ def _diffuse(coat, raw, *, tyre=False):
     if not raw:
         return _swatch(coat).convert("RGB").convert("RGBA")
     with Image.open(BytesIO(raw)) as image:
-        # A rim atlas needs its shading, but should not tint the new colour with the old one.
-        image.thumbnail((1024, 1024))
+        # Keep full-resolution cutouts on coils. A reduced atlas suffices for rim shading.
+        if not coat.get("cover"):
+            image.thumbnail((1024, 1024))
         return tint(coat, image, tyre=tyre)
 
 
@@ -74,10 +75,11 @@ def tint(coat, image, *, tyre=False):
     image = image.convert("RGBA")
     grey = np.asarray(image.convert("L"), dtype=np.float32)
     rgb = np.frombuffer(bytes.fromhex(coat["color"][1:]), dtype=np.uint8)
-    # Dark rubber already contains its base colour. Expand the tread contrast
-    # around mid-dark grey while retaining half the chosen colour in black grooves.
-    # Bright lettering can saturate. Match garageSpray.ts in the showroom.
-    shade = np.clip(.5 + 2*grey/255 if tyre else .12 + 1.12*grey/255, 0, 1)
+    # Dark rubber and spring cutouts can store the whole tread or winding
+    # pattern in RGB. Keep half the paint in black grooves and reach full
+    # colour at quarter grey. Match garageSpray.ts in the showroom.
+    lift = tyre or coat.get("cover")
+    shade = np.clip(.5 + 2*grey/255 if lift else .12 + 1.12*grey/255, 0, 1)
     pixels = np.array(image)
     pixels[..., :3] = np.rint(shade[..., None]*rgb).astype(np.uint8)
     return Image.fromarray(pixels)
@@ -109,8 +111,11 @@ def material(source, index, coat, read):
     detail = bool(params.get("useDetail") and "txDetail" in slots)
     tyre = source.shader == "ksTyres"
 
+    # A spring can be a cylinder with gaps cut out by the diffuse alpha.
+    cover = coat.get("cover") and not source.alpha_tested
+
     def diffuse(slot):
-        raw = read(slots[slot]) if slot in slots and not coat.get("cover") else None
+        raw = read(slots[slot]) if slot in slots and not cover else None
         return _diffuse(coat, raw, tyre=tyre)
 
     swatch = _swatch(coat) if detail else diffuse("txDiffuse")
@@ -127,7 +132,7 @@ def material(source, index, coat, read):
         blur = name+"_blur.dds"
         maps = [(k, pos, blur if k == "txBlur" else fn) for k, pos, fn in maps]
         images.append((blur, _dds(diffuse("txBlur"))))
-    if detail and coat.get("cover"):
+    if detail and cover:
         # A white diffuse with zero alpha exposes the entire paint layer.
         blank = name+"_base.dds"
         maps = [(k, pos, blank if k == "txDiffuse" else fn) for k, pos, fn in maps]

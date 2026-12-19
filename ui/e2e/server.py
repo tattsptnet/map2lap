@@ -965,11 +965,16 @@ class Handler(server.Handler):
             root = make_e30(AC)
             brake_car(root)
             brake_car(root.parent/"car_b", True)
-        elif self.path == "/__test/garage-rims":
+        elif self.path in ("/__test/garage-rims","/__test/garage-suspension"):
             sys.path.insert(0, os.path.join(REPO, "engine", "tests"))
             from garage_fixture import make_e30, rim_car
             root = make_e30(AC)
             rim_car(root)
+            path = root/"data/suspensions.ini"
+            path.write_text(path.read_text().replace("BASEY=", "HUB_MASS=40\nSPRING_RATE=23000\nPROGRESSIVE_SPRING_RATE=0\n"
+                "ROD_LENGTH=.1\nSTATIC_CAMBER=-1\nTOE_OUT=0\n"
+                "WBTYRE_BOTTOM=0,0,0\nSTRUT_CAR=0,.4,0\nWBTYRE_TOP=0,.2,0\n"
+                "WBCAR_STEER=.2,0,.1\nWBTYRE_STEER=0,0,.1\nBASEY="))
             curve = "FZ0=2492\nLS_EXPX=.9001\nLS_EXPY=.8351\nDX_REF=1.26\nDY_REF=1.23\n"
             (root / "data/tyres.ini").write_text("[HEADER]\nVERSION=10\n[COMPOUND_DEFAULT]\nINDEX=1\n" + "".join(
                 f"[FRONT{suffix}]\nNAME={name}\nWIDTH=0.210\nRADIUS=0.28\nRIM_RADIUS=0.2032\n{curve}"
@@ -979,8 +984,35 @@ class Handler(server.Handler):
             data = root.parent / "car_b/data"
             data.mkdir()
             (data / "car.ini").write_text("[BASIC]\nTOTALMASS=1200\n")
+            (data / "suspensions.ini").write_text("[BASIC]\nCG_LOCATION=0.48\n" + "".join(
+                f"[{a}]\nTYPE=DWB\nHUB_MASS=35\nSPRING_RATE=20000\nPROGRESSIVE_SPRING_RATE=10000\n" for a in ("FRONT","REAR")))
+            (data / "setup.ini").write_text("".join(
+                f"[SPRING_RATE_{side}F]\nMIN=15\nMAX=30\nSTEP=5\n" for side in "LR"))
             (data / "tyres.ini").write_text("[HEADER]\nVERSION=10\n[COMPOUND_DEFAULT]\nINDEX=0\n" + "".join(
                 f"[{axle}]\nNAME=Vintage\nWIDTH=0.28\nRADIUS=0.36\nRIM_RADIUS=0.28\n" for axle in ("FRONT","REAR")))
+            for folder in (root/"data",data):
+                path = folder/"suspensions.ini"
+                path.write_text(path.read_text().replace("HUB_MASS=", "DAMP_BUMP=2000\nDAMP_REBOUND=2500\n"
+                    "DAMP_FAST_BUMP=1200\nDAMP_FAST_REBOUND=1600\nDAMP_FAST_BUMPTHRESHOLD=.04\n"
+                    "DAMP_FAST_REBOUNDTHRESHOLD=.05\nHUB_MASS=")+"[ARB]\nFRONT=18000\nREAR=10000\n")
+            with (data/"setup.ini").open("a") as setup:
+                for key in ("DAMP_BUMP","DAMP_REBOUND"):
+                    for side in "LR":
+                        setup.write(f"[{key}_{side}F]\nMIN=1000\nMAX=3000\nSTEP=500\n")
+                setup.write("[ARB_REAR]\nMIN=0\nMAX=15000\nSTEP=5000\n")
+            if self.path == "/__test/garage-suspension":
+                from garage_fixture import suspension_colour
+                suspension_colour(root, add_body=True)
+                for folder in (root/"data",data):
+                    path = folder/"suspensions.ini"
+                    path.write_text(path.read_text().replace("HUB_MASS=", "PACKER_RANGE=.045\nBUMP_STOP_RATE=60000\nHUB_MASS=")
+                        +"[HEAVE_FRONT]\nSPRING_RATE=80000\nPROGRESSIVE_SPRING_RATE=0\n"
+                        "DAMP_BUMP=2000\nDAMP_REBOUND=2500\nDAMP_FAST_BUMP=1200\nDAMP_FAST_REBOUND=1600\n"
+                        "DAMP_FAST_BUMPTHRESHOLD=.04\nDAMP_FAST_REBOUNDTHRESHOLD=.05\n")
+                with (data/"setup.ini").open("a") as setup:
+                    for side in "LR":
+                        setup.write(f"[PACKER_RANGE_{side}F]\nMIN=35\nMAX=55\nSTEP=5\n")
+                    setup.write("[SPRING_RATE_HF]\nMIN=60\nMAX=100\nSTEP=10\n")
             Image.new("RGBA", (16, 16), "silver").save(root / "ui/badge.png")
             (root / "ui/ui_car.json").write_text(json.dumps({"name": "BMW M3 E30", "brand": "Test motors"}))
         elif self.path == "/__test/garage-edit":

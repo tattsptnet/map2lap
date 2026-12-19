@@ -40,18 +40,18 @@ export function GarageBrakes({car, donors, wheel, brakes = {}, set, preview, bro
   }
   return <div className={styles.panel}>
     <label className={styles.hide}><input type="checkbox" checked={hideRims} onChange={e => hide(e.target.checked)}/>Hide rims in preview</label>
-    {sets === undefined ? <p role="status">Checking installed brake sets…</p> :
-      !stock ? <p role="alert">Could not read the brakes on this model.</p> :
-      stock.complete || brakes.source ? <>
-        <GarageSource label="Brake set" value={brakes.source ?? ""} original="Original brakes" mixed="" cars={cars}
-          preview={browse} choose={model => set({...brakes,source:model || undefined})}/>
-        <p>One set for all four wheels. Colours follow the wheel selected above.</p>
-      </> : <p>A swap needs separate discs and calipers on all four wheels. Only detected parts can be painted.</p>}
     {kit?.torque != null && kit.frontShare != null && <div className={styles.specs}>
       <div>Max torque<strong>{kit.torque} Nm</strong></div>
       <div>Front bias<strong>{+(100*kit.frontShare).toFixed(2)}%</strong></div>
       <div>Heat curves<strong>{kit.thermal ? "Yes" : "No"}</strong></div>
     </div>}
+    {sets === undefined ? <p role="status">Checking installed brake sets…</p> :
+      !stock ? <p role="alert">Could not read the brakes on this model.</p> :
+      stock.complete || brakes.source ? <>
+        <GarageSource keepStats label="Brake set" value={brakes.source ?? ""} original="Original brakes" mixed="" cars={cars}
+          preview={browse} choose={model => set({...brakes,source:model || undefined})}/>
+        <p>One set for all four wheels. Colours follow the wheel selected above.</p>
+      </> : <p>A swap needs separate discs and calipers on all four wheels. Only detected parts can be painted.</p>}
     {source && <p>Donor values apply only with experimental physics. Check clearance with the rims visible.</p>}
     {kit && (ids.length ? <>
       <div className={styles.parts}>
