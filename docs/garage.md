@@ -4,6 +4,8 @@ The Garage reads the locally installed Assetto Corsa cars. Original cars can be 
 of tuning support. Only the original `bmw_m3_e30` has mounting points and a tuning profile.
 Each new kit needs its own measurements, supported data layout and in-game check.
 Map2Lap ships the four original add-ons below. The base car, textures, sounds and physics stay local.
+The Showroom uses the same assembled overview and exploded inspector for every car.
+Customize offers the tuning controls and vehicle analysis when the model declares a tuning profile.
 
 ## Finding assemblies
 
@@ -24,14 +26,16 @@ spoiler and boot lid share a paint mesh but have separate edges. Node, parent an
 additional clues for ambiguous pieces such as interior door trim. They never define the cuts.
 
 [garageLayout.ts](../ui/src/editor/scene/garageLayout.ts) moves and picks the original index ranges,
-sharing the stock vertices and materials. The inspector measures each selection along the car's
+sharing the stock vertices and materials. Switching views animates the offsets and camera together.
+The spacing slider, isolated parts and reduced-motion preference use immediate positioning.
+The inspector measures each selection along the car's
 original axes in millimetres. [garageElevation.ts](../ui/src/editor/scene/garageElevation.ts) uses
 the same indices in the original position, so the side view locates an isolated part on the car.
 
 [garageHover.ts](../ui/src/editor/scene/garageHover.ts) tints the triangles a click would select in
-Paint or Parts. It shares the original vertex positions and keeps a separate index buffer per hovered
-mesh. The tint follows the exploded offset in Parts and stays out of the paint draft and export.
-Hover meshes and Parts slices detach shared vertex attributes before disposal. Freeing a shared
+Customize or the exploded view. It shares the original vertex positions and keeps a separate index buffer per hovered
+mesh. The tint follows the exploded offset and stays out of the paint draft and export.
+Hover meshes and assembly slices detach shared vertex attributes before disposal. Freeing a shared
 buffer leaves the original tyre drawing an old size after a rim swap.
 
 [GarageParts.tsx](../ui/src/components/GarageParts.tsx)
@@ -49,7 +53,7 @@ clearance and physics separately before turning a candidate into a replacement.
 ## Paint
 
 [garagepaint.py](../src/app/garagepaint.py) identifies candidate paint materials from shader bindings,
-texture names and material labels. Regions refer to index ranges in the same piece order as Parts.
+texture names and material labels. Regions refer to index ranges in the same piece order as the inspector.
 Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are
 estimates and the available regions depend on the car. Whole body excludes rims and tyres.
 The showroom manifest gives each batch its first region ID in `paintStart`. Tyre IDs follow the original body
@@ -95,8 +99,15 @@ the pair index. Index zero selects the unsuffixed front and rear sections.
 [garagesize.py](../src/app/garagesize.py) appends a donor pair and its thermal sections in the exported
 copy's `tyres.ini`. It copies the referenced curves under new local names and preserves the recipient's
 width, radii and rotational inertia for each axle. The original options remain available.
-`COMPOUND_DEFAULT.INDEX` selects the requested pair. Donor handling is uncalibrated for the recipient's
-loads and suspension. The size readout and E30 gearing estimate use the selected nominal dimensions.
+`COMPOUND_DEFAULT.INDEX` selects the requested pair. The size readout and E30 gearing estimate use
+the selected nominal dimensions.
+
+For imported compounds with a reference force, each axle keeps the donor's ratio of `FZ0` to
+vehicle weight. Export multiplies each donor `FZ0` by the finished car's `TOTALMASS` divided by
+the donor's `TOTALMASS`. This includes any installed kit in the exported mass. AC still computes
+instantaneous wheel loads. This mass normalization preserves the donor's grip coefficients, load
+exponents, stiffness and thermal data. It does not calibrate handling for the receiving suspension
+or weight distribution. Width edits apply separately to local and imported compounds.
 
 ### Wheel size
 
@@ -121,8 +132,43 @@ a large triangle, a spoke or a caliper and can overstate contact at a rounded sh
 steering and suspension movement. A warning leaves export available.
 
 Export applies changes to `WIDTH`, `RADIUS` and `RIM_RADIUS` across the selected axle's compounds
-in the copy's `tyres.ini`. The E30 gearing estimate follows the rear radius. Grip curves, inertia
-and suspension geometry stay original. The offset adjustment is visual only.
+in the copy's `tyres.ini`. The E30 gearing estimate follows the rear radius. Size and rim edits
+leave reference grip coefficients, thermal coefficients, hub mass and rotational inertia alone.
+
+### Width and load sensitivity
+
+For V10 Street, Semislick, Semislicks and Hypercar road, the Garage estimates the change in
+load response separately for each edited axle. It uses the receiving car's original width for
+the compound, including when a donor supplies the load curve. The donor mass adjustment then
+scales the resulting reference force once. Zero width change skips the estimate entirely.
+Other compounds retain their load response. In particular the estimate worsened predictions for
+slick tyres compared at the same axle position across cars.
+
+The estimate uses the [AC load formula](https://www.scribd.com/document/697530032/Assetto-Corsa-Modding-Manual-3-0-0-33revd).
+At wheel load Fz the lateral coefficient is `DY_REF × (Fz / FZ0)^(LS_EXPY − 1)`, with X for
+longitudinal grip. At a different load the same width edit can have a different effect.
+
+To reproduce the coefficients, pair narrow and wide axles of the same original car and compound
+with matching names, short names, temperature and wear curves, DX_REF and DY_REF. Count each
+pair of (width, FZ0, LS_EXPX, LS_EXPY) tuples once. For the 62 road pairs, divide the change
+in each of ln(FZ0), LS_EXPX and LS_EXPY by ln(wide width / narrow width) and take the three
+medians. Multiply these slopes by ln(edited width / stock width), limited in magnitude to the
+median log width ratio. For tyres more load sensitive than the sample median, scale the ln(FZ0)
+change by the median of (1 − LS_EXPY) over both axles divided by the tyre's own (1 − LS_EXPY).
+This bounds the contribution of the reference load on unusual tyres. Size shows when the estimate
+reaches its limit. The actual WIDTH field and mesh continue to follow the slider.
+
+These are associations between axles. In every calibration pair the wider tyre was at the rear,
+so the estimate can include differences in axle tuning. It cannot isolate width experimentally.
+
+### Offset
+
+Each millimetre of positive offset reduces the axle's nominal `TRACK` in `suspensions.ini` by
+two millimetres. Actual contact patch spacing can vary with suspension travel and camber.
+On DWB and STRUT suspensions the link coordinates are relative to the moving wheel centre, so
+their inward X coordinates decrease by the offset to preserve the mounts. AXLE links use the axle
+centre and stay unchanged. `GRAPHICS_OFFSETS` compensates for AC moving the wheel and suspension
+parents so the KN5 displacement applies once and the brake and hub stay together.
 
 ### Rim swaps
 
@@ -138,7 +184,7 @@ can share brake materials. A full brake disc inside the rim group blocks replace
 and an inner barrel share a shader, the showroom splits the draw at the original mesh boundary,
 preserving paint and piece IDs. Only the rubber receives the sidewall overlay.
 
-The showroom requests the fitted meshes alone and hides the matching stock batches. Parts and
+The showroom requests the fitted meshes alone and hides the matching stock batches. Exploded view and
 Compare stock show the original wheels. Each fitted rim initially inherits the first stock rim
 region’s finish. Painting a fitted piece saves the wheel’s own layers in `rimPaint`, keyed by
 corner, donor revision and local piece index. Changing another wheel can reorder the scene

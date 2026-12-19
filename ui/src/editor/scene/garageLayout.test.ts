@@ -1,6 +1,6 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
-import {PartLayout, partSize, type Inspection} from "./garageLayout";
+import {PartLayout, partSize, assemblySpread, type Inspection} from "./garageLayout";
 
 function sample() {
   const shape = new THREE.BufferGeometry();
@@ -97,4 +97,15 @@ test("rebuilding Parts slices keeps the live car's shared vertex buffers out of 
   expect(released).toEqual([]);
   expect(source.geometry.attributes.position).toBe(position);
   layout.dispose();
+});
+
+test("showroom parts ease between the current gap and the requested gap in either direction", () => {
+  expect(assemblySpread(0, .8, 0)).toBe(0);
+  expect(assemblySpread(0, .8, .25)).toBeLessThan(.2);
+  const mid = assemblySpread(0, .8, .5);
+  expect(mid).toBeCloseTo(.4);
+  expect(assemblySpread(mid, 0, 0)).toBe(mid);
+  expect(assemblySpread(mid, 0, .5)).toBeCloseTo(.2);
+  expect(assemblySpread(mid, 0, 1)).toBe(0);
+  expect(assemblySpread(0, .8, 1.5)).toBe(.8);
 });

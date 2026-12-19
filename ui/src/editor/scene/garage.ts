@@ -14,11 +14,12 @@ import {CentreCaps} from "./garageCaps";
 import {WheelSizing, measureWheels, type Axle, type Dimensions, type Sizes} from "./garageSize";
 import {GarageHover} from "./garageHover";
 import {paintValues, type Coats, type Caps, type Rims, type Finish, type PaintRegion, type Sidewalls, type Treads} from "./garagePaint";
-import {PartLayout, type PieceInfo, type Inspection} from "./garageLayout";
+import {assemblySpread, PartLayout, type PieceInfo, type Inspection} from "./garageLayout";
 
 interface Paint {name: string; shader: string; map: string | null; detail: string | null; repeat: number;
   blend: boolean; cutoff: number; baseColor?: string | null; coat?: Finish; kit?: {metalness: number; roughness: number}}
-export type Compound = {name: string; sizes: Partial<Record<Axle, Pick<Dimensions,"width" | "diameter" | "rim">>>};
+export type Compound = {name: string; widthLimits?: Record<Axle,number>;
+  sizes: Partial<Record<Axle, Pick<Dimensions,"width" | "diameter" | "rim">>>};
 export interface Appearance {compound?: number; compounds?: Compound[]; geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
 export type Angle = "Front" | "Rear" | "Side" | "Reset";
 
@@ -114,9 +115,16 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   car.add(stock, layout.group, spray.group, hover.group);
   let inspection: Inspection | null = null, patch: THREE.Mesh | undefined;
   let length = 4.5, focusSize = 0;
+  let exploded = false;
+  let motion: ((time: number) => void) | undefined;
   const render = () => {
     if (frame || !ready || signal.aborted) return;
-    frame = requestAnimationFrame(() => { frame = 0; renderer.render(scene, camera); });
+    frame = requestAnimationFrame(time => {
+      motion?.(time);
+      renderer.render(scene, camera);
+      frame = 0;
+      if (motion) render();
+    });
   };
   let closeUp = false;
   function wheelOrbit(active: boolean) {
@@ -232,7 +240,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   }
   // Mouse motion can outpace rendering. Only raycast the latest position per frame.
   canvas.addEventListener("pointermove", event => {
-    if (!ready || (!inspection && !pickZone) || navigating || event.buttons || event.pointerType !== "mouse") return;
+    if (!ready || motion || (!inspection && !pickZone) || navigating || event.buttons || event.pointerType !== "mouse") return;
     cancelAnimationFrame(hoverFrame);
     hoverFrame = requestAnimationFrame(() => {
       hoverFrame = 0;
@@ -264,7 +272,34 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
 
   let elevation: ReturnType<typeof garageElevation> | undefined;
   let diagram: HTMLCanvasElement | null = null;
-  function inspect(next: Inspection | null, elevationCanvas: HTMLCanvasElement | null = null, loaded = false) {
+  function inspect(next: Inspection | null, elevationCanvas: HTMLCanvasElement | null, animate: boolean) {
+    const switching = exploded !== !!next;
+    exploded = !!next;
+    motion = undefined;
+    const from = inspection?.spread ?? 0, to = next?.spread ?? 0;
+    if (!ready || !animate || !switching || from === to || inspection?.solo || next?.solo ||
+        matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      present(next, elevationCanvas);
+      return;
+    }
+    // Bring every piece back, including hidden ones. Retain the inspector's
+    // selection and visibility in React for the next visit.
+    const moving = next ?? {...inspection!, selected: undefined, picked: undefined, hidden: new Set<number>()};
+    let start: number | undefined;
+    motion = time => {
+      start ??= time;
+      // Allow the tyres to travel their full distance in under a second.
+      const progress = (time - start) / 700;
+      if (progress >= 1) {
+        motion = undefined;
+        present(next, elevationCanvas);
+      } else {
+        present({...moving, spread: assemblySpread(from, to, progress)}, elevationCanvas);
+      }
+    };
+    render();
+  }
+  function present(next: Inspection | null, elevationCanvas: HTMLCanvasElement | null, loaded = false) {
     clearHover();
     const last = inspection;
     const redraw = loaded || elevationCanvas !== diagram || !!last !== !!next || last?.selected !== next?.selected ||
@@ -296,7 +331,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         }
       } else if (next) controls.target.y += .33*next.spread;
       controls.minDistance = focusSize ? .12 : 1;
-      if (autoFit || changed || loaded) position(angle);
+      if (autoFit || last?.solo || next?.solo || loaded) position(angle);
       else controls.update();
     }
     render();
@@ -390,7 +425,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     profile(layout.profile);
     reportZones([...spray.regions]);
     target.set((box.max.x+box.min.x)/2, .39*(box.max.y-box.min.y), (box.max.z+box.min.z)/2);
-    inspect(inspection, diagram, true);
+    present(inspection, diagram, true);
     resize();
     position(angle);
   }

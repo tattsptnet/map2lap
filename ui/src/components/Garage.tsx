@@ -12,12 +12,12 @@ import type {Track} from "../types";
 import styles from "./Garage.module.css";
 
 type Car = {id: string; name: string; edited: boolean};
+type Mode = "assembled" | "exploded" | "customize" | "tuning";
 type Kit = {front: string; rear: string; final: string};
 type Figures = {mass: number; frontPercent: number; downforce: number; drag: number; reference: number;
   final: number; rpm: number; speeds: number[]; acSpeeds: number[]};
 type Props = {view: HTMLElement | null; details: HTMLElement | null; tracks: Track[]; busy: boolean; onDrive: (track: Track, model: string, skin: string) => void};
 const STOCK = {front: "stock", rear: "stock", final: "stock"};
-const E30 = "bmw_m3_e30";
 const sections = [
   ["front", "Front splitter", ["Stock", "Club", "Race"]],
   ["rear", "Rear wing", ["Stock", "Sport", "GT"]],
@@ -27,7 +27,7 @@ const sections = [
 function Showroom({info, name, kit, report, message, parts, inspecting, diagram, shop, painting, compare}: {
   shop: ReturnType<typeof useGaragePaint>; painting: boolean; compare: boolean;
   info: Appearance; name: string; kit: Kit; report: (text: string) => void; message: string;
-  parts: ReturnType<typeof useGarageParts>; inspecting: boolean; diagram: React.RefObject<HTMLCanvasElement | null>;
+  parts: ReturnType<typeof useGarageParts>; inspecting: boolean; diagram: React.RefObject<HTMLCanvasElement | null> | null;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const geometry = info.geometry;
@@ -45,8 +45,8 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   useEffect(() => { scene.current?.paint(info); }, [info]);
   useEffect(() => { scene.current?.select(kit.front, kit.rear); }, [info, kit.front, kit.rear]);
   useEffect(() => {
-    scene.current?.inspect(inspecting ? inspection : null, diagram.current);
-  }, [geometry, inspecting, inspection, diagram, painting]);
+    scene.current?.inspect(inspecting ? inspection : null, diagram?.current ?? null, !!diagram);
+  }, [geometry, inspecting, inspection, diagram]);
   useEffect(() => {
     scene.current?.respray(compare || inspecting ? {} : coats, painting && !compare ? pickZone : null, previewIds, compare || inspecting);
   }, [geometry, coats, compare, inspecting, painting, pickZone, previewIds]);
@@ -59,7 +59,7 @@ function Showroom({info, name, kit, report, message, parts, inspecting, diagram,
   useEffect(() => { scene.current?.mark(compare ? {} : sidewalls); }, [geometry, compare, sidewalls]);
   useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView, treading); }, [geometry, painting, focus, keepView, treading]);
   return <>
-    <canvas className={styles.canvas} ref={canvas} aria-label={name+" 3D preview"} data-testid="garage-view" />
+    <canvas className={styles.canvas} ref={canvas} aria-label={name+" 3D preview"} data-testid="garage-view" aria-busy={!!message} />
     {message && <div role="status" className={styles.message}>{message}</div>}
     <div className={styles.views} aria-label="Camera">
       {(["Front", "Side", "Rear", "Reset"] as const).map(angle =>
@@ -156,7 +156,7 @@ function useFigures(model: string, skin: string, kit: Kit, sizes: Sizes, compoun
   const diameter = sizes.R?.diameter ?? 0;
   const key = JSON.stringify({model, skin, ...kit, diameter, compound});
   useEffect(() => {
-    if (model !== E30 || !skin) return;
+    if (!skin) return;
     let alive = true;
     const run = (parts: Kit, change = 0, tyre?: CompoundChoice) => post<Figures>("/api/garage/preview", {model, skin, ...parts,
       paint: change || tyre != null ? {compound:tyre, sizes:change ? {R:{diameter:change, rim:0, width:0, offset:0}} : undefined} : undefined});
@@ -173,16 +173,21 @@ function useFigures(model: string, skin: string, kit: Kit, sizes: Sizes, compoun
 
 function Workshop({view, details, tracks, busy, onDrive, car, donors, installed, justInstalled, mode, setMode, saving, setSaving}: Props & {
   car: Car; donors: Car[]; installed: (copy: Car) => void; justInstalled: boolean; saving: boolean; setSaving: (value: boolean) => void;
-  mode: string; setMode: (view: string) => void;
+  mode: Mode; setMode: (view: Mode) => void;
 }) {
-  const inspecting = mode === "parts";
-  const painting = mode === "paint" && !car.edited;
-  const showroom = !inspecting && !painting;
+  const inspecting = mode === "exploded";
+  const customizing = (mode === "customize" || mode === "tuning") && !car.edited;
+  const assembled = !inspecting && !customizing;
   const [skin, setSkin] = useStored<string>("map2lap.garageSkin."+car.id, "");
-  const [front, setFront] = useStored<string>("map2lap.e30.front", "stock", ["stock", "club", "race"]);
-  const [rear, setRear] = useStored<string>("map2lap.e30.rear", "stock", ["stock", "sport", "gt"]);
-  const [final, setFinal] = useStored<string>("map2lap.e30.final", "stock", ["stock", "short", "long"]);
-  const kit = useMemo(() => car.id === E30 ? {front, rear, final} : STOCK, [car.id, front, rear, final]);
+  const {info, error, pending} = useAppearance(car.id, skin);
+  const tuning = mode === "tuning" && info?.tuning;
+  const painting = customizing && !tuning;
+  // Keep the original kit's stored choices when opening an existing draft.
+  const key = car.id === "bmw_m3_e30" ? "map2lap.e30." : "map2lap.garageKit."+car.id+".";
+  const [front, setFront] = useStored<string>(key+"front", "stock", ["stock", "club", "race"]);
+  const [rear, setRear] = useStored<string>(key+"rear", "stock", ["stock", "sport", "gt"]);
+  const [final, setFinal] = useStored<string>(key+"final", "stock", ["stock", "short", "long"]);
+  const kit = useMemo(() => info?.tuning ? {front, rear, final} : STOCK, [info?.tuning, front, rear, final]);
   const [gears, setGears] = useState(false);
   const [compare, setCompare] = useState(false);
   const [failure, setFailure] = useState("");
@@ -190,17 +195,16 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   const [trackName, setTrack] = useStored<string>("map2lap.garageTrack", "");
   const available = tracks.filter(t => t.kn5_bytes);
   const track = available.find(t => t.name === trackName) ?? available[0];
-  const {info, error, pending} = useAppearance(car.id, skin);
   const parts = useGarageParts(car.id, info?.geometry ?? "", car.edited);
   const diagram = useRef<HTMLCanvasElement>(null);
   const shop = useGaragePaint(car.id, info, parts.inspection.edits, () => {
     setCompare(false);
     setFailure("");
   });
-  const numbers = useFigures(car.id, info?.skin ?? "", kit, shop.sizes, shop.compound);
+  const numbers = useFigures(car.id, info?.tuning ? info.skin : "", kit, shop.sizes, shop.compound);
   const changed = shop.changed || sections.some(([key]) => kit[key] !== "stock");
   const paintable = info?.paintable !== false && !!shop.groups.size;
-  const switchMode = (next: string) => { setCompare(false); setMode(next); };
+  const switchMode = (next: Mode) => { setCompare(false); setMode(next); };
   const exportCar = async () => {
     setSaving(true);
     setFailure("");
@@ -214,7 +218,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   function update(next: Kit) {
     setCompare(false);
     setFailure("");
-    if (car.id === E30) {
+    if (info?.tuning) {
       setGears(next !== STOCK && next.final !== kit.final);
       setFront(next.front);
       setRear(next.rear);
@@ -224,11 +228,14 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
   return <>
     <div className={styles.scroll}>
       <div className={styles.mode} role="group" aria-label="Garage view">
-        <button aria-pressed={showroom} onClick={() => switchMode("workshop")}>{car.id === E30 ? "Workshop" : "Showroom"}</button>
-        <button aria-pressed={painting} disabled={saving || car.edited} title={car.edited ? "Paint the original car" : undefined}
-                onClick={() => switchMode("paint")}>Paint</button>
-        <button aria-pressed={inspecting} disabled={saving} onClick={() => switchMode("parts")}>Parts</button>
+        <button aria-pressed={!customizing} onClick={() => switchMode("assembled")}>Showroom</button>
+        <button aria-pressed={customizing} disabled={saving || car.edited} title={car.edited ? "Customize the original car" : undefined}
+                onClick={() => switchMode("customize")}>Customize</button>
       </div>
+      {!customizing && <Seg choices={[["assembled", "Assembled"], ["exploded", "Exploded"]]}
+        value={inspecting ? "exploded" : "assembled"} disabled={saving} onChoose={switchMode} className={styles.submode} />}
+      {customizing && info?.tuning && <Seg choices={[["customize", "Appearance"], ["tuning", "Tuning"]]}
+        value={mode} disabled={saving} onChoose={switchMode} className={styles.submode} />}
       {inspecting ? <PartList parts={parts} /> : <>
         <div className="field">
           <div className={styles.heading}>
@@ -245,7 +252,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         </div>
         {painting ? paintable ? <PaintList shop={shop} disabled={saving} /> :
           <p className={styles.hint}>{error || message || (info?.paintable === false ?
-            "Select the original car to change its paint." : "No paintable surfaces detected on this car.")}</p> : car.id === E30 ? <>
+            "Select the original car to change its paint." : "No paintable surfaces detected on this car.")}</p> : tuning ? <>
           <Options kit={kit} change={update} disabled={saving} />
           <p className={styles.hint}>Exports a separate car with the selected skin. The original stays in your garage.</p>
         </> : null}
@@ -255,10 +262,10 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     {inspecting ? <p className={styles.hint}>Preview only. Grouping changes stay in this browser. Your build stays intact.</p> : <div className={styles.actions}>
       {failure && <div role="alert" className={styles.error}>{failure}</div>}
       {justInstalled && <div role="status" className={styles.success}>Installed · {car.name}</div>}
-      {info?.tuning || shop.changed ? <button className={styles.primary}
+      {changed ? <button className={styles.primary}
         disabled={saving || pending || !!message || compare || (info?.tuning && (numbers.pending || !numbers.figures)) || busy} onClick={() => void exportCar()}>
         {saving ? "Exporting…" : "Export to AC"}</button> :
-        showroom && info && <>
+        assembled && info && <>
           <select aria-label="Test track" value={track?.name ?? ""} onChange={e => setTrack(e.target.value)}>
             {!track && <option value="">Build a track to test drive</option>}
             {available.map(t => <option value={t.name} key={t.name}>{t.title}</option>)}
@@ -269,11 +276,11 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     </div>}
     {view && createPortal(<div className={styles.stage}>
       {info ? <Showroom info={info} name={car.name} kit={compare || inspecting ? STOCK : kit} report={report}
-                         message={message} parts={parts} inspecting={inspecting} diagram={diagram}
+                         message={message} parts={parts} inspecting={inspecting} diagram={customizing ? null : diagram}
                          shop={shop} painting={painting} compare={compare} />
         : <div className={styles.message} role="status">{error ?? "Reading car…"}</div>}
       <div className={styles.header}>
-        <div><div className={styles.eyebrow}>{inspecting ? "Parts" : compare ? "Original" : painting ? "Paint" : !changed ? "Showroom" : "Custom build"}</div>
+        <div><div className={styles.eyebrow}>{inspecting ? "Exploded view" : compare ? "Original" : customizing ? "Customize" : !changed ? "Showroom" : "Custom build"}</div>
           <h1>{car.name}</h1></div>
         {!inspecting && changed && <button disabled={saving} aria-pressed={compare} onClick={() => setCompare(!compare)}>
           {compare ? "Show build" : "Compare stock"}</button>}
@@ -282,16 +289,17 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         {painting && (shop.wheelZone ? " · Right-drag to pan" : " · Pick a surface")}</div>
     </div>, view)}
     {details && createPortal(<div className={styles.inspector}>
-      <h2>{inspecting ? "Parts inspector" : painting ? "Paint studio" : car.id === E30 ? "Vehicle analysis" : "Vehicle overview"}</h2>
+      <h2>{inspecting ? "Parts inspector" : painting ? "Customize" : tuning ? "Vehicle analysis" : "Vehicle overview"}</h2>
       {painting && (paintable ? <PaintEditor shop={shop} donors={donors} disabled={saving || !!pending || compare} /> :
         <p className={styles.hint}>{error || message || "Choose an original car with editable paint."}</p>)}
       {inspecting && <PartInspector parts={parts} materials={info?.materials ?? []} diagram={diagram} />}
-      {car.id === E30 ? <div hidden={inspecting || painting} className={styles.analysis}>
+      {info?.tuning && <div hidden={!tuning} className={styles.analysis}>
         {numbers.baseline && numbers.figures ? <Readout gears={gears} setGears={setGears}
           baseline={numbers.baseline} figures={compare ? numbers.baseline : numbers.figures} kit={compare ? STOCK : kit} /> :
           <p className={styles.hint}>{numbers.error || error || "Reading vehicle data…"}</p>}
-      </div> : showroom && (parts.profile.length
-        ? <VehicleOverview parts={parts} diagram={diagram} inspect={role => { parts.openGroup(role); switchMode("parts"); }} />
+      </div>}
+      {assembled && (parts.profile.length
+        ? <VehicleOverview parts={parts} diagram={diagram} inspect={role => { parts.openGroup(role); switchMode("exploded"); }} />
         : <p className={styles.hint}>{error || message || "Reading vehicle data…"}</p>)}
     </div>, details)}
   </>;
@@ -324,7 +332,7 @@ function CarPicker({cars, car, other, select, disabled}: {
       onChoose={key => {
         if (key === current) return;
         const group = lists[key];
-        select((group.find(c => c.id === other) ?? group.find(c => c.id === E30) ?? group[0]).id);
+        select((group.find(c => c.id === other) ?? group[0]).id);
       }} />
     {choices.map(([key]) => <div key={key} role="tabpanel" hidden={key !== current}
       id={"garage-cars-"+key} aria-labelledby={"garage-tab-"+key}>
@@ -371,9 +379,9 @@ export default function Garage(props: Props) {
   const [cars, setCars] = useState<Car[]>();
   const [deleting, setDeleting] = useState(false);
   const [justInstalled, showInstalled] = useState(false);
-  const [mode, setMode] = useState("workshop");
+  const [mode, setMode] = useState<Mode>("assembled");
   const [saving, setSaving] = useState(false);
-  const [model, select] = useStored<string>("map2lap.garageCar", E30);
+  const [model, select] = useStored<string>("map2lap.garageCar", "");
   const [other, remember] = useStored<string>("map2lap.garageOtherCar", "");
   useEffect(() => {
     const abort = new AbortController();
@@ -386,7 +394,7 @@ export default function Garage(props: Props) {
     return () => abort.abort();
   }, []);
   const car = cars?.find(c => c.id === model) ?? cars?.find(c => c.id === other) ??
-    cars?.find(c => c.id === E30) ?? cars?.find(c => !c.edited) ?? cars?.[0];
+    cars?.find(c => !c.edited) ?? cars?.[0];
   if (!car || !cars) return <>
     <div role="status">{cars ? "No cars found. Check the Assetto Corsa folder in Settings." : "Reading cars…"}</div>
     {props.details && createPortal(<div className={styles.inspector}>
@@ -398,7 +406,7 @@ export default function Garage(props: Props) {
     remember(car.id);
     select(copy.id);
     showInstalled(true);
-    setMode("workshop");
+    setMode("assembled");
     setCars(current => current && !current.some(c => c.id === copy.id)
       ? [...current, copy].sort((a, b) => a.name.localeCompare(b.name)) : current);
   };
@@ -418,7 +426,7 @@ export default function Garage(props: Props) {
       select(next?.id ?? "");
       if (!next?.edited) remember("");
       showInstalled(false);
-      setMode("workshop");
+      setMode("assembled");
     }} />}
     <Workshop key={car.id} {...props} car={car} donors={cars.filter(c => !c.edited && c.id !== car.id)}
               installed={installed} justInstalled={justInstalled} mode={mode} setMode={setMode} saving={saving} setSaving={setSaving} />

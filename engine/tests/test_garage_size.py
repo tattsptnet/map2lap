@@ -34,6 +34,7 @@ class GarageSizeTest(unittest.TestCase):
         length, = struct.unpack_from("<I", raw)
         wheels = {d["wheel"]["corner"]: d["wheel"] for d in json.loads(raw[4:4+length])}
         self.assertEqual(wheels["LF"]["size"]["rim"], 15)
+        self.assertEqual(wheels["LF"]["size"]["track"], 1416)
         self.assertEqual(wheels["RR"]["size"]["width"], 260)
         self.assertAlmostEqual(wheels["RF"]["size"]["lip"], .2, places=5)
 
@@ -97,6 +98,58 @@ class GarageSizeTest(unittest.TestCase):
             recipe = json.loads(receipt.read_text(encoding="utf-8"))["recipe"]
             self.assertEqual(recipe.get("fixedHub", False), bool(width or offset))
             self.assertEqual(garage.install(self.ac, self.request), installed)
+
+    def test_offset_changes_track_once_and_preserves_anchors_and_graphics(self):
+        path = self.root/"data/suspensions.ini"
+        path.write_text("[BASIC]\nWHEELBASE=2.565\nCG_LOCATION=0.5\n"
+                        "[FRONT]\nTYPE=STRUT\nTRACK=1.416 ; stock\nHUB_MASS=40\nRIM_OFFSET=0.029\n"
+                        "STRUT_CAR=0.2,0.3,0\nSTRUT_TYRE=0.1,-0.1,0\nWBCAR_STEER=0.45,0.1,0\n"
+                        "[REAR]\nTYPE=AXLE\nTRACK=1.430\nWBTYRE_BOTTOM=0.15,0,0\n"
+                        "[GRAPHICS_OFFSETS]\nWHEEL_LF=-0.02\nSUSP_LF=0.001\nWHEEL_RF=0.02\nSUSP_RF=0\n")
+        stock = garage.read_data(self.root)
+        self.paint["sizes"] = {a:dict(width=0, diameter=0, rim=0, offset=o) for a,o in (("F",10),("R",-15))}
+        files = garage.read_data(self.root.parent / garage.install(self.ac, self.request)["id"])
+        susp = garagephysics.ini(files,"suspensions")
+        self.assertAlmostEqual(susp.getfloat("FRONT","TRACK"),1.396)
+        self.assertAlmostEqual(susp.getfloat("REAR","TRACK"),1.460)
+        self.assertEqual(susp.getfloat("FRONT","HUB_MASS"),40)
+        self.assertEqual(susp.getfloat("FRONT","RIM_OFFSET"),.029)
+        for key,x in (("STRUT_CAR",.19),("STRUT_TYRE",.09),("WBCAR_STEER",.44)):
+            self.assertAlmostEqual(garagephysics._xyz(susp["FRONT"][key])[0], x)
+        self.assertEqual(susp["REAR"]["WBTYRE_BOTTOM"],"0.15,0,0")
+        for key,value in (("WHEEL_LF",-.01),("WHEEL_RF",.01),("SUSP_LF",.011),("SUSP_RF",-.01),
+                          ("WHEEL_LR",-.015),("SUSP_RR",.015)):
+            self.assertAlmostEqual(susp.getfloat("GRAPHICS_OFFSETS",key),value)
+        self.assertEqual(stock["tyres.ini"],files["tyres.ini"])
+        self.assertEqual(stock["car.ini"],files["car.ini"])
+        self.assertEqual(garage.read_data(self.root),stock)
+
+    def test_missing_track_disables_offset_and_rejects_an_old_edit(self):
+        path = self.root/"data/suspensions.ini"
+        path.write_text("[FRONT]\nTYPE=DWB\n[REAR]\nTYPE=AXLE\nTRACK=1.43\n")
+        raw, _ = garage.serve(self.ac, self.paint["geometry"])
+        length, = struct.unpack_from("<I", raw)
+        wheels = {d["wheel"]["corner"]: d["wheel"] for d in json.loads(raw[4:4+length])}
+        self.assertNotIn("track", wheels["LF"]["size"])
+        self.assertEqual(wheels["RR"]["size"]["track"], 1430)
+        with self.assertRaises(ValueError):
+            garage.install(self.ac, self.request)
+
+    def test_size_respects_ac_grip_mass_and_thermal_coefficients(self):
+        path = self.root/"data/tyres.ini"
+        path.write_text(path.read_text().replace("DY0=1.2", "DX_REF=1.21\nDY_REF=1.24\nRATE=290000\nANGULAR_INERTIA=1.07")
+                        + "[THERMAL_FRONT]\nFRICTION_K=0.07\n")
+        self.paint["sizes"]["F"]["offset"] = 0
+        self.paint["rims"] = {"LF":"donor"}
+        stock = garage.read_data(self.root)
+        files = garage.read_data(self.root.parent / garage.install(self.ac, self.request)["id"])
+        self.assertEqual(files["suspensions.ini"],stock["suspensions.ini"])
+        self.assertEqual(files["car.ini"],stock["car.ini"])
+        for section in ("FRONT","FRONT_1","THERMAL_FRONT"):
+            before = garagephysics.ini(stock,"tyres")[section]
+            after = garagephysics.ini(files,"tyres")[section]
+            for key in before.keys() - {"width","rim_radius"}:
+                self.assertEqual(before[key],after[key])
 
     def test_rolling_radius_changes_gearing_preview_and_export(self):
         before = garage.preview(self.ac, self.request)

@@ -1,11 +1,29 @@
 import {expect, startDriving, test} from "./fixtures";
 
+async function openTuning(page: import("@playwright/test").Page) {
+  await page.getByRole("button", {name: "Customize", exact: true}).click();
+  await page.getByRole("button", {name: "Tuning", exact: true}).click();
+}
+
+test("the first original is the default even when an E30 kit is available", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/api/cars", route => route.fulfill({json: {cars: [
+    {id: "car_b", name: "A touring car"}, {id: "bmw_m3_e30", name: "BMW M3 E30"},
+  ]}}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  await expect(page.getByLabel("Garage car")).toHaveValue("car_b", {timeout: 5000});
+  await page.getByRole("button", {name: "Customize", exact: true}).click();
+  await expect(page.getByRole("button", {name: "Tuning"})).toHaveCount(0);
+});
+
 test("the Garage previews parts and drives a separate car, keeping the stock car available", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   await expect(page.getByLabel("Garage car")).toHaveValue("bmw_m3_e30");
   await expect(page.getByTestId("garage-view")).toBeVisible();
+  await openTuning(page);
   await expect(page.getByTestId("garage-mass")).toContainText("1275");
   await expect(page.getByLabel("Vehicle analysis")).toContainText("Front CG");
   await page.getByRole("button", {name: "Club", exact: true}).click();
@@ -35,7 +53,7 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(original).toHaveAttribute("aria-selected", "true");
   await expect(edited).toBeDisabled();
   await expect(car.locator("option")).toHaveCount(3);
-  await button("Paint").click();
+  await button("Customize").click();
   await button("Metallic").click();
   await expect(edited).toBeDisabled();
   await button("Export to AC").click();
@@ -51,7 +69,7 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(car).toHaveValue(/^m2l_e30_/);
   await expect(button("Test drive")).toBeEnabled();
   await expect(page.getByRole("heading", {name: "Edited model"})).toBeVisible();
-  await button("Parts").click();
+  await button("Exploded").click();
   await expect(page.getByRole("heading", {name: "Edited model"})).toBeVisible();
   const copy = await car.inputValue();
   await page.reload();
@@ -62,6 +80,7 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(car).toHaveValue("car_b");
   await expect(car.locator("option")).toHaveCount(3);
   await car.selectOption("bmw_m3_e30");
+  await openTuning(page);
   await button("GT").click();
   await button("Export to AC").click();
   await expect(page.getByText(/^Installed ·/)).toBeVisible();
@@ -95,6 +114,7 @@ test("export waits for AC to close and protects later edits to the copy", async 
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
+  await openTuning(page);
   await page.getByRole("button", {name: "Club", exact: true}).click();
   const save = page.getByRole("button", {name: "Export to AC"});
   await backend.post("/__test/ac-running", {running: true});
@@ -115,19 +135,23 @@ test("gearing follows the selected final drive and the Garage remembers the fitt
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   await page.getByLabel("Paint & livery").selectOption("red");
+  await openTuning(page);
   await page.getByRole("button", {name: "Race", exact: true}).click();
   await page.getByRole("button", {name: "Short", exact: true}).click();
   await expect(page.getByRole("button", {name: "Gearing"})).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Vehicle analysis")).toContainText("3.73");
   await page.reload();
+  await openTuning(page);
   await expect(page.getByRole("button", {name: "Race", exact: true})).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Paint & livery")).toHaveValue("red");
+  await page.getByRole("button", {name: "Showroom", exact: true}).click();
   await page.getByLabel("Garage car").selectOption("car_b");
   await expect(page.getByRole("heading", {name: "Vehicle overview"})).toBeVisible();
   await expect(page.getByText(/Change the finish in Paint|Choose the original BMW M3 E30/)).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Export to AC"})).toHaveCount(0);
   await page.getByLabel("Garage car").selectOption("bmw_m3_e30");
   await page.getByRole("button", {name: "Reset car"}).click();
+  await openTuning(page);
   await expect(page.getByTestId("garage-mass")).toContainText("1275");
 });
 
@@ -140,7 +164,7 @@ test("track selection and test drive stay in Showroom and use the selected skin"
   const track = page.getByLabel("Test track");
   await expect(track).toBeVisible();
   const selected = await track.inputValue();
-  for (const mode of ["Paint", "Parts"]) {
+  for (const mode of ["Exploded", "Customize"]) {
     await action(mode).click();
     await expect(track).toHaveCount(0, {timeout: 2000});
     await expect(action("Test drive")).toHaveCount(0);
@@ -159,7 +183,7 @@ test("switching liveries keeps the same camera and geometry", async ({page, back
   page.on("request", r => { if (r.url().includes("/bmw_m3_e30/geometry?")) loads++; });
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
-  const ready = page.getByRole("button", {name: "Export to AC"});
+  const ready = page.getByRole("button", {name: "Test drive"});
   await expect(ready).toBeEnabled();
   await page.getByRole("button", {name: "Rear", exact: true}).click();
   const first = loads;
@@ -173,6 +197,7 @@ test("air speed scales kit forces independently of mass, parts and export", asyn
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
+  await openTuning(page);
   await page.getByRole("button", {name: "Race", exact: true}).click();
   await page.getByRole("button", {name: "GT", exact: true}).click();
   const analysis = page.getByLabel("Vehicle analysis");
@@ -191,13 +216,44 @@ test("air speed scales kit forces independently of mass, parts and export", asyn
   await expect(page.getByRole("button", {name: "Export to AC"})).toBeEnabled();
 });
 
+test("Showroom switches assembly views and keeps the inspector out of Customize", async ({page, backend}) => {
+  await backend.post("/__test/garage");
+  await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name: string) => page.getByRole("button", {name, exact: true});
+  const tabs = page.getByRole("group", {name: "Garage view"});
+  await expect(tabs.getByRole("button")).toHaveText(["Showroom", "Customize"]);
+  await expect(action("Assembled")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Vehicle overview")).toBeVisible();
+  await expect(action("GT")).toHaveCount(0);
+  await expect(action("Test drive")).toBeEnabled();
+  const view = page.getByTestId("garage-view");
+  const assembled = await settledView(view);
+  await action("Exploded").click();
+  await expect(action("Showroom")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Car assemblies")).toBeVisible();
+  await expect.poll(async () => (await view.screenshot()).equals(assembled)).toBe(false);
+  await action("Assembled").click();
+  await expect.poll(async () => (await view.screenshot()).equals(assembled)).toBe(true);
+  await action("Exploded").click();
+  await action("Customize").click();
+  await expect(action("Exploded")).toHaveCount(0);
+  await expect(page.getByLabel("Car assemblies")).toHaveCount(0);
+  await expect(action("Wheels")).toBeVisible();
+  await action("Showroom").click();
+  await expect(action("Assembled")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("the parts view travels between vehicles and leaves the tuning build untouched", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await openTuning(page);
   await action("GT").click();
-  await action("Parts").click();
+  await page.getByRole("button", {name: "Showroom", exact: true}).click();
+  await action("Exploded").click();
   await expect(page.getByRole("slider", {name: "Exploded view"})).toBeVisible();
   await expect(action("Export to AC")).toHaveCount(0);
   await action("Body & trim").click();
@@ -210,7 +266,8 @@ test("the parts view travels between vehicles and leaves the tuning build untouc
   await expect(action("Hide Body & trim")).toBeVisible();
   await expect(action("Export to AC")).toHaveCount(0);
   await page.getByLabel("Garage car").selectOption("bmw_m3_e30");
-  await action("Workshop").click();
+  await action("Assembled").click();
+  await openTuning(page);
   await expect(action("GT")).toHaveAttribute("aria-pressed", "true");
   await expect(action("Export to AC")).toBeEnabled();
 });
@@ -220,8 +277,8 @@ test("pick and reassign a connected piece, remembering only this model's correct
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await expect(action("Export to AC")).toBeEnabled();
-  await action("Parts").click();
+  await expect(action("Test drive")).toBeEnabled();
+  await action("Exploded").click();
   await page.getByRole("slider", {name: "Exploded view"}).fill("0");
   await action("Front").click();
   await page.getByTestId("garage-view").click();
@@ -236,7 +293,7 @@ test("pick and reassign a connected piece, remembering only this model's correct
   await action("Rear wing").click();
   await expect(page.getByLabel("Parts inspector")).toContainText("Assigned by you");
   await page.reload();
-  if (await action("Workshop").getAttribute("aria-pressed") === "true") await action("Parts").click();
+  if (await action("Assembled").getAttribute("aria-pressed") === "true") await action("Exploded").click();
   await expect(action("Rear wing")).toBeVisible();
   await page.getByLabel("Garage car").selectOption("car_b");
   await expect(action("Body & trim")).toBeVisible();
@@ -270,12 +327,12 @@ test("the inspector is present on entry for a showroom car, even with an old clo
   const view = page.getByTestId("garage-view");
   const width = (await view.boundingBox())!.width;
   await panel.getByRole("button", {name: "Inspect Body & trim"}).click();
-  await expect(action("Parts")).toHaveAttribute("aria-pressed", "true");
+  await expect(action("Exploded")).toHaveAttribute("aria-pressed", "true");
   await expect(action("Body & trim")).toHaveAttribute("aria-pressed", "true");
   await expect.poll(highlighted).toBe(true);
   expect((await view.boundingBox())!.width).toBe(width);
   await action("Hide assembly").click();
-  await action("Showroom").click();
+  await action("Assembled").click();
   await expect.poll(highlighted).toBe(false);
   await expect(panel.getByRole("button", {name: "Inspect Body & trim"})).toBeVisible();
   await page.getByLabel("Garage car").selectOption("car_a");
@@ -283,38 +340,47 @@ test("the inspector is present on entry for a showroom car, even with an old clo
   await expect(panel.getByLabel("Dimensions in millimetres")).toHaveCount(0);
 });
 
-test("the inspector stays visible across cars and keeps workshop and part settings", async ({page, backend}) => {
+test("the inspector stays visible across cars and keeps tuning and part settings", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const panel = page.getByRole("complementary", {name: "Garage inspector"});
   const action = (name: string) => page.getByRole("button", {name, exact: true});
+  await openTuning(page);
   await expect(panel.getByLabel("Vehicle analysis")).toBeVisible();
   await action("GT").click();
   await expect(panel).toContainText("Keeps the factory spoiler");
   const speed = page.getByRole("slider", {name: "Air speed"});
   await speed.fill("105");
   await expect(action("Hide inspector")).toHaveCount(0);
-  await action("Parts").click();
+  await page.getByRole("button", {name: "Showroom", exact: true}).click();
+  const diagram = panel.getByRole("img", {name: "Original position"});
+  await expect.poll(() => diagram.evaluate((c: HTMLCanvasElement) => {
+    const pixels = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    return pixels.some((channel, i) => i % 4 === 3 && channel > 0);
+  }), {timeout: 2000}).toBe(true);
+  await action("Exploded").click();
   await action("Body & trim").click();
-  const elevation = panel.getByRole("img", {name: "Original position"});
-  await expect(elevation).toBeVisible();
-  const paint = () => elevation.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await expect(diagram).toBeVisible();
+  const paint = () => diagram.evaluate((c: HTMLCanvasElement) => c.toDataURL());
   const before = await paint();
   await action("Isolate").click();
   await page.getByRole("slider", {name: "Exploded view"}).fill("90");
   expect(await paint()).toBe(before);
-  await action("Workshop").click();
-  await expect(speed).toHaveValue("105");
-  await action("Parts").click();
+  await action("Assembled").click();
+  await expect(panel.getByLabel("Vehicle overview")).toBeVisible();
+  await action("Exploded").click();
   await expect(action("Isolate")).toHaveAttribute("aria-pressed", "true");
   await expect(panel.getByLabel("Parts inspector")).toContainText("Body & trim");
-  await action("Workshop").click();
+  await action("Assembled").click();
+  await openTuning(page);
   await expect(speed).toHaveValue("105");
   await expect(action("GT")).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", {name: "Showroom", exact: true}).click();
   await page.getByLabel("Garage car").selectOption("car_b");
   await expect(panel.getByRole("heading", {name: "Vehicle overview"})).toBeVisible();
   await page.getByLabel("Garage car").selectOption("bmw_m3_e30");
+  await openTuning(page);
   await expect(panel.getByLabel("Vehicle analysis")).toBeVisible();
 });
 
@@ -323,8 +389,8 @@ test("resizing the garage preserves a manual orbit and zoom", async ({page, back
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await expect(action("Export to AC")).toBeEnabled();
-  await action("Parts").click();
+  await expect(action("Test drive")).toBeEnabled();
+  await action("Exploded").click();
   const view = page.getByTestId("garage-view");
   const original = await view.screenshot();
   const box = (await view.boundingBox())!;
@@ -348,7 +414,7 @@ test("the piece list can reveal a hidden piece and change its assembly without a
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Parts").click();
+  await action("Exploded").click();
   await action("Body & trim").click();
   const panel = page.getByLabel("Parts inspector");
   await expect(panel.getByLabel("Dimensions in millimetres")).toContainText("2000");
@@ -375,8 +441,9 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
   await expect(page.getByRole("heading", {name: "Garage", exact: true})).toHaveCount(0);
+  await openTuning(page);
   await action("Club").click();
-  await action("Paint").click();
+  await action("Appearance").click();
   await expect(action("Whole body")).toBeVisible();
   await expect(page.getByLabel("Paint over livery")).not.toBeChecked();
   const surfaces = page.getByRole("group", {name: "Paint surfaces"});
@@ -405,7 +472,7 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await action("Use saved #2D7BE1 Metallic").click();
   await expect(page.getByRole("slider", {name: "Gloss", exact: true})).toHaveValue("71");
   await page.reload();
-  await action("Paint").click();
+  await action("Customize").click();
   await expect(hex).toHaveValue("#2D7BE1");
   await expect(action("Metallic")).toHaveAttribute("aria-pressed", "true");
   await action("Compare stock").click();
@@ -419,10 +486,11 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await expect(action("Test drive")).toBeVisible();
   await expect(page.getByRole("tab", {name: "Edited"})).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", {name: "Original"}).click();
-  await action("Paint").click();
+  await action("Customize").click();
   await expect(hex).toHaveValue("#2D7BE1");
   await action("Reset paint").click();
-  await action("Workshop").click();
+  await action("Showroom").click();
+  await openTuning(page);
   await expect(action("Club")).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -432,7 +500,7 @@ test("a showroom car can be painted by picking in 3D without carrying colour to 
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
   await page.getByLabel("Garage car").selectOption("car_b");
-  await action("Paint").click();
+  await action("Customize").click();
   await expect(action("Whole body")).toBeVisible();
   await expect(page.getByLabel("Hex colour")).toHaveValue("#FF0000");
   await page.getByLabel("Paint & livery").selectOption("team_blue");
@@ -456,7 +524,7 @@ test("the paint export error refers to the car being edited when its physics are
   await page.getByTestId("nav-garage").click();
   await page.getByLabel("Garage car").selectOption("car_b");
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Paint").click();
+  await action("Customize").click();
   await action("Matte").click();
   await action("Export to AC").click();
   await expect(page.getByRole("alert")).toContainText("original car");
@@ -467,7 +535,7 @@ test("the piece eyes keep the assembly isolated when the last piece is hidden an
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Parts").click();
+  await action("Exploded").click();
   await action("Body & trim").click();
   await action("Isolate").click();
   await action("Hide piece 1").click();
@@ -487,7 +555,7 @@ test("Custom remembers its base livery while stock colours remain selectable", a
   const button = (name: string) => page.getByRole("button", {name, exact: true});
   const livery = page.getByLabel("Paint & livery");
   const selected = livery.locator("option:checked");
-  await button("Paint").click();
+  await button("Customize").click();
   await livery.selectOption("team_blue");
   const hex = page.getByLabel("Hex colour");
   await expect(hex).toHaveValue("#0000FF");
@@ -501,7 +569,7 @@ test("Custom remembers its base livery while stock colours remain selectable", a
   await livery.selectOption("default");
   await expect(hex).toHaveValue("#FF0000");
   await page.reload();
-  await button("Paint").click();
+  await button("Customize").click();
   await expect(livery).toHaveValue("default");
   await expect(hex).toHaveValue("#FF0000");
   await livery.selectOption({label: "Custom"});
@@ -526,11 +594,13 @@ test("Delete confirms one edited car and returns to the original after the last 
   const button = (name: string) => page.getByRole("button", {name, exact: true});
   const car = page.getByLabel("Garage car");
   await expect(button("Delete")).toHaveCount(0);
+  await openTuning(page);
   await button("Club").click();
   await button("Export to AC").click();
   await expect(car).toHaveValue(/^m2l_e30_/);
   const first = await car.inputValue();
   await page.getByRole("tab", {name: "Original"}).click();
+  await openTuning(page);
   await button("Race").click();
   await button("Export to AC").click();
   await expect(car).toHaveValue(/^m2l_e30_/);
@@ -556,6 +626,7 @@ test("Delete confirms one edited car and returns to the original after the last 
   await expect(page.getByRole("tab", {name: "Edited"})).toBeDisabled();
   await page.reload();
   await expect(car).toHaveValue("bmw_m3_e30");
+  await openTuning(page);
   await expect(button("Race")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("tab", {name: "Edited"})).toBeDisabled();
 });
@@ -581,7 +652,7 @@ function rimModel(noSidewall?: string) {
       indices.push(start,start+1,start+2, start,start+2,start+3);
     }
     const wheel = {corner, pivot: [.8*side,.3,z], radius: .3,
-      size: {rim:15, width:200, diameter:600, centre:.75*side, radius:.3, lip:.2, span:.2},
+      size: {track:1500, rim:15, width:200, diameter:600, centre:.75*side, radius:.3, lip:.2, span:.2},
       sidewall: corner === noSidewall ? undefined : {inner: 67, radius: .3, centre: .75*side}};
     square(.79, 0, .3);
     buffers.push(Buffer.from(new Float32Array(vertices).buffer), Buffer.from(new Uint32Array(indices).buffer));
@@ -609,8 +680,8 @@ test("rim paint skips the Part list and frames the whole wheel or a picked piece
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Paint").click();
-  await expect(action("Export to AC")).toBeEnabled();
+  await action("Customize").click();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
   const original = await settledView(view);
   const surfaces = page.getByRole("group", {name: "Paint surfaces"});
@@ -657,7 +728,7 @@ test("Wheels keeps the main tab selected and uses only the saved colour on rubbe
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await expect(page.getByRole("group", {name:"Wheel surface"}).getByRole("button")).toHaveText(["Size", "Rims", "Rubber"]);
   await expect(action("Sidewall")).toHaveCount(0);
   for (const name of ["Colour #CA1325", "Metallic", "Save colour", "Restore", "Caps"]) await action(name).click();
@@ -683,7 +754,7 @@ test("rubber can be painted on one tyre independently of the rims", async ({page
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Paint").click();
+  await action("Customize").click();
   await action("Wheels").click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await action("Rubber").click();
@@ -713,7 +784,7 @@ test("sidewall lettering and symbols stay on their tyre without repainting the r
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Paint").click();
+  await action("Customize").click();
   await action("Wheels").click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await action("Rubber").click();
@@ -733,7 +804,7 @@ test("sidewall lettering and symbols stay on their tyre without repainting the r
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await expect(page.getByLabel("Sidewall text")).toHaveValue("APEX");
   await page.reload();
-  await action("Paint").click();
+  await action("Customize").click();
   await action("Wheels").click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await action("Rubber").click();
@@ -754,7 +825,7 @@ test("sidewall colour pickers stay inside the window and edit stripe and letteri
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  for (const name of ["Paint", "Wheels", "Rubber", "Sidewall", "Race"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rubber", "Sidewall", "Race"]) await action(name).click();
   await expect(page.getByRole("group", {name: "Sidewall design"}).getByRole("button")).toHaveText(
     ["None", "Whitewall", "Pinstripe", "Twin stripe", "Letters", "Race"]);
   for (const [name, hex] of [["Stripe colour", "#CA1325"], ["Lettering colour", "#1848BE"]]) {
@@ -785,7 +856,7 @@ test("Wheels keeps Sidewall active and skips unsupported wheels without changing
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  for (const name of ["Paint", "Wheels", "Rubber", "Sidewall"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rubber", "Sidewall"]) await action(name).click();
   await expect(page.getByRole("combobox", {name: "Wheel", exact: true}).locator('option[value="RF"]')).toBeDisabled({timeout: 2000});
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LR");
   await expect(action("Sidewall")).toHaveAttribute("aria-pressed", "true");
@@ -807,8 +878,8 @@ test("wheel close-ups allow orbit and pan and keep the view across surface chang
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await action("Paint").click();
-  await expect(action("Export to AC")).toBeEnabled();
+  await action("Customize").click();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
   const original = await settledView(view);
   await action("Wheels").click();
@@ -840,13 +911,13 @@ test("wheel close-ups allow orbit and pan and keep the view across surface chang
   await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
 });
 
-test("hover previews just the pointed piece in Paint and Parts without selecting or recolouring it", async ({page, backend}) => {
+test("hover previews just the pointed piece in Customize and Exploded without selecting or recolouring it", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.route("**/bmw_m3_e30/geometry?*", route => route.fulfill({body: rimModel()}));
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(action("Test drive")).toBeEnabled();
   const view = page.getByTestId("garage-view");
   async function checkHover(position?: {x: number; y: number}) {
     await page.mouse.move(0, 0);
@@ -856,7 +927,7 @@ test("hover previews just the pointed piece in Paint and Parts without selecting
     await page.mouse.move(0, 0);
     await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
   }
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await checkHover();
   await expect(action("Reset paint")).toHaveCount(0);
@@ -864,7 +935,8 @@ test("hover previews just the pointed piece in Paint and Parts without selecting
   await action("Colour #CA1325").click();
   await checkHover();
   await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
-  await action("Parts").click();
+  await action("Showroom").click();
+  await action("Exploded").click();
   await page.getByRole("slider", {name:"Exploded view"}).fill("0");
   await action("Side").click();
   const box = (await view.boundingBox())!;
@@ -879,7 +951,7 @@ test("the sidewall library searches offline, imports artwork and restores custom
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   for (const name of ["Rubber", "Sidewall"]) await action(name).click();
   await expect(action("Decal library")).toBeVisible({timeout:2000});
@@ -913,7 +985,7 @@ test("the sidewall library searches offline, imports artwork and restores custom
   await page.getByLabel("Sidewall text").fill("TEST");
   await action("After").click();
   await page.reload();
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   for (const name of ["Rubber", "Sidewall", "Decal library", "My symbols"]) await action(name).click();
   await expect(action("Green dot")).toBeVisible();
@@ -946,11 +1018,11 @@ test("fitted rims follow the wheel dropdown and export without a rubber change",
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   const wheel = page.getByRole("combobox", {name: "Wheel", exact: true}), rim = page.getByLabel("Rim design");
   await wheel.selectOption("LF");
   await expect(rim).toHaveValue("");
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
   // Exclude the Compare stock button and changing title over the canvas.
   const box = (await view.boundingBox())!;
@@ -961,7 +1033,7 @@ test("fitted rims follow the wheel dropdown and export without a rubber change",
   await expect(page.getByText(/Cannot fit these rims/)).toBeVisible();
   await expect(action("Export to AC")).toBeDisabled();
   await rim.selectOption("");
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const fitting = page.waitForResponse("**/bmw_m3_e30/rims?*");
   await rim.selectOption("car_b");
   expect((await fitting).ok()).toBe(true);
@@ -979,7 +1051,7 @@ test("fitted rims follow the wheel dropdown and export without a rubber change",
   await action("Rubber").click();
   await expect(rim).toHaveCount(0);
   await page.reload();
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await wheel.selectOption("LF");
   await expect(rim).toHaveValue("car_b");
   const request = page.waitForRequest("**/api/garage/export");
@@ -997,7 +1069,7 @@ test("fitted rim islands keep separate paint and accept a custom centre cap", as
   const action = (name: string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
   const view = page.getByTestId("garage-view");
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await wheel.selectOption("LF");
   await Promise.all([page.waitForResponse("**/bmw_m3_e30/rims?*"), page.getByLabel("Rim design").selectOption("car_b")]);
   await expect(action("Export to AC")).toBeEnabled();
@@ -1020,7 +1092,7 @@ test("fitted rim islands keep separate paint and accept a custom centre cap", as
   expect((await preview).ok()).toBe(true);
   await page.getByLabel("Cap diameter").fill("72");
   await page.reload();
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await wheel.selectOption("LF");
   await expect(action("Export to AC")).toBeEnabled();
   await action("Caps").click();
@@ -1047,9 +1119,9 @@ test("the centre of an unmarked rim opens Caps, leaving the rest of the rim pain
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await page.getByRole("combobox", {name:"Wheel", exact:true}).selectOption("LF");
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
   await settledView(view);
   await view.click();
@@ -1072,7 +1144,7 @@ test("caps follow each rim or centre colour until a custom colour is chosen", as
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
-  for (const name of ["Paint", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
   await wheel.selectOption("LF");
   await action("Colour #CA1325").click();
   await wheel.selectOption("all");
@@ -1106,25 +1178,33 @@ test("Size edits each axle separately, keeps the rolling diameter and follows a 
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
-  for (const name of ["Paint","Wheels","Size"]) await action(name).click({timeout:8000});
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click({timeout:8000});
   const front = page.getByRole("group", {name:"Front axle"});
   const rear = page.getByRole("group", {name:"Rear axle"});
   await expect(front).toContainText("210/43 R15");
   await front.getByRole("slider", {name:"Rim diameter"}).press("ArrowRight");
   await expect(front).toContainText("210/37 R16");
   await expect(front).toContainText("560 mm");
+  const offset = front.getByRole("slider", {name:"Offset change"});
+  await offset.press("ArrowRight");
+  await expect(front).toContainText("Track width 1414 mm");
+  await offset.press("ArrowLeft");
+  await expect(front).toContainText("Track width 1416 mm");
   await expect(rear).toContainText("260/32 R17");
   await rear.getByRole("slider", {name:"Tyre width"}).press("ArrowRight");
   await expect(rear).toContainText("265/32 R17");
+  await expect(rear).toContainText("Estimated load response");
+  await expect(front).not.toContainText("Estimated load response");
   await action("Rims").click();
   await page.getByLabel("Rim design").selectOption("car_b");
   await expect(action("Export to AC")).toBeEnabled();
   await page.reload();
-  for (const name of ["Paint","Wheels","Size"]) await action(name).click();
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
   await expect(rear).toContainText("265/32 R17");
   await expect(front).toContainText("210/37 R16");
   await rear.getByRole("button",{name:"Reset"}).click();
   await expect(rear).toContainText("260/32 R17");
+  await expect(rear).not.toContainText("Estimated load response");
   await action("Rims").click();
   await action("Colour #CA1325").click();
   await action("Reset paint").click();
@@ -1137,16 +1217,33 @@ test("Size edits each axle separately, keeps the rolling diameter and follows a 
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
 });
 
-test("Reset car in Paint restores the current livery, both axles and the full kit across reload", async ({page, backend}) => {
+test("Size reports a capped estimate and follows the selected donor compound", async ({page, backend}) => {
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string) => page.getByRole("button", {name,exact:true});
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+  const front = page.getByRole("group",{name:"Front axle"});
+  await front.getByRole("slider",{name:"Tyre width"}).press("End");
+  await expect(front).toContainText("Estimated load response capped");
+  await action("Rubber").click();
+  await action("Tread").click();
+  await page.getByLabel("Tread source").selectOption("car_b");
+  await action("Size").click();
+  await expect(front).toContainText("Width leaves the load response unchanged");
+});
+
+test("Reset car in Customize restores the current livery, both axles and the full kit across reload", async ({page, backend}) => {
   await backend.post("/__test/garage-rims");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name,exact:true});
+  await openTuning(page);
   await action("Club").click();
   await action("GT").click();
   await action("Short").click();
   await page.getByLabel("Paint & livery").selectOption("blue");
-  for (const name of ["Paint","Wheels","Size"]) await action(name).click();
+  for (const name of ["Appearance","Wheels","Size"]) await action(name).click();
   for (const name of ["Front axle", "Rear axle"]) {
     await page.getByRole("group",{name}).getByRole("slider",{name:"Tyre width"}).press("ArrowRight");
   }
@@ -1160,11 +1257,12 @@ test("Reset car in Paint restores the current livery, both axles and the full ki
   await expect(page.getByLabel("Paint & livery")).toHaveValue("blue");
   await expect(page.getByLabel("Paint & livery").getByText("Custom")).toHaveCount(0);
   await page.reload();
+  await openTuning(page);
   await expect(action("Club")).toHaveAttribute("aria-pressed","false");
   await expect(action("GT")).toHaveAttribute("aria-pressed","false");
   await expect(action("Short")).toHaveAttribute("aria-pressed","false");
   await expect(page.getByLabel("Paint & livery")).toHaveValue("blue");
-  for (const name of ["Paint","Wheels"]) await action(name).click();
+  for (const name of ["Appearance","Wheels"]) await action(name).click();
   await expect(page.getByLabel("Rim design")).toHaveValue("");
   await expect(page.getByRole("button",{name:/Use saved #CA1325/})).toBeVisible();
   await action("Size").click();
@@ -1179,9 +1277,9 @@ test("a hovered tyre follows further size changes after an axle reset and a rim 
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name,exact:true});
-  for (const name of ["Paint","Wheels"]) await action(name).click();
+  for (const name of ["Customize","Wheels"]) await action(name).click();
   await page.getByRole("combobox",{name:"Wheel",exact:true}).selectOption("RF");
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
   const front = page.getByRole("group",{name:"Front axle"});
   const diameter = front.getByRole("slider",{name:"Outer diameter"});
@@ -1206,7 +1304,7 @@ test("a hovered tyre follows further size changes after an axle reset and a rim 
   await Promise.all([page.waitForResponse("**/bmw_m3_e30/rims?*"),design.selectOption("car_b")]);
   await expect(action("Export to AC")).toBeEnabled();
   await design.selectOption("");
-  await expect(action("Export to AC")).toBeEnabled();
+  await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   expect((await resize()).equals(small)).toBe(true);
 });
 
@@ -1217,7 +1315,7 @@ test("Tread follows one wheel while Compound changes the AC default for the whol
   const action = (name:string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
   const compound = page.getByRole("combobox", {name:"Compound", exact:true});
-  for (const name of ["Paint", "Wheels", "Rubber"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rubber"]) await action(name).click();
   await expect(action("Tread")).toBeVisible({timeout:2000});
   const source = page.getByLabel("Tread source");
   await wheel.selectOption("LF");
@@ -1246,7 +1344,7 @@ test("Tread follows one wheel while Compound changes the AC default for the whol
   await action("Sidewall").click();
   await action("Race").click();
   await page.reload();
-  for (const name of ["Paint", "Wheels", "Rubber", "Tread"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rubber", "Tread"]) await action(name).click();
   await wheel.selectOption("LF");
   await expect(source).toHaveValue("car_b");
   await expect(compound).toHaveValue("0");
@@ -1265,7 +1363,7 @@ test("a single-compound car can use another car's real tread and any of its comp
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
   await page.getByLabel("Garage car").selectOption("car_b");
-  for (const name of ["Paint","Wheels","Rubber","Tread"]) await action(name).click();
+  for (const name of ["Customize","Wheels","Rubber","Tread"]) await action(name).click();
   const compound = page.getByRole("combobox",{name:"Compound",exact:true});
   const source = page.getByLabel("Tread source");
   await expect(source).toBeVisible({timeout:3000});
@@ -1276,7 +1374,7 @@ test("a single-compound car can use another car's real tread and any of its comp
   await action("Colour").click();
   await action("Colour #CA1325").click();
   await page.reload();
-  for (const name of ["Paint","Wheels","Rubber","Tread"]) await action(name).click();
+  for (const name of ["Customize","Wheels","Rubber","Tread"]) await action(name).click();
   await expect(source).toHaveValue("bmw_m3_e30");
   await expect(compound).toHaveValue("0");
   const request = page.waitForRequest("**/api/garage/export");

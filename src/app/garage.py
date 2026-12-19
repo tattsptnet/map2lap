@@ -139,7 +139,8 @@ def _tyre_names(root, revision):
     """Tiny catalogue entry keyed by the local car physics revision."""
     tyres = garagesize.compounds(read_data(root))
     if tyres:
-        return dict(names=[row["name"] for row in tyres["compounds"]], default=tyres["compound"])
+        return dict(names=[row["name"] for row in tyres["compounds"]], default=tyres["compound"],
+                    widthLimits=[row["widthLimits"] for row in tyres["compounds"]])
 
 
 def _tyres(ac):
@@ -236,7 +237,7 @@ def serve(ac, url):
         if _stamp(main) != params["r"]:
             raise ValueError("Car changed")
         try:
-            sizes = garagesize.dimensions(read_data(root))
+            sizes = garagesize.wheel_sizes(read_data(root))
         except (OSError, ValueError):
             sizes = {}
         return assets.geometry(main, showroom=True, sizes=sizes), "application/octet-stream"
@@ -276,13 +277,15 @@ def _selection(ac, request):
     front, rear, final = (request.get(key) for key in ("front", "rear", "final"))
     data = read_data(root)
     paint = request.get("paint")
+    donor_data = None
     if isinstance(paint, dict) and "compound" in paint:
         choice = paint["compound"]
         if isinstance(choice, dict):
             if set(choice) != {"model", "index"} or choice["model"] == root.name:
                 raise ValueError("Choose another car for the compound")
             donor = _original(root.parent, choice["model"])
-            garagesize.import_compound(data, read_data(donor), choice["index"])
+            donor_data = read_data(donor)
+            garagesize.import_compound(data, donor_data, choice["index"])
         else:
             garagesize.choose_compound(data, choice)
     if isinstance(paint, dict) and "sizes" in paint:
@@ -290,8 +293,11 @@ def _selection(ac, request):
     if model != E30:
         if (front, rear, final) != ("stock", "stock", "stock"):
             raise ValueError("This car supports paint only")
-        return root, skin, data, None
-    data, info = physics.tune(data, front, rear, final)
+        info = None
+    else:
+        data, info = physics.tune(data, front, rear, final)
+    if donor_data is not None:
+        garagesize.match_load(data, donor_data)
     return root, skin, data, info
 
 

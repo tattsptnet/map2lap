@@ -215,7 +215,7 @@ function Dimensions({pieces}: {pieces: PieceInfo[]}) {
   </dl>;
 }
 
-/** The showroom always shows the complete, assembled car, including pieces hidden in Parts. */
+/** The assembled view includes pieces hidden in the exploded view. */
 export function VehicleOverview({parts: {profile, groups, modelLabel}, diagram, inspect}: {
   parts: Parts; diagram: Diagram; inspect: (role: Role) => void;
 }) {

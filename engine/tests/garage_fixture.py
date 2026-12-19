@@ -26,7 +26,8 @@ def make_e30(ac):
         kn5.write(root / (name + ".kn5"), [], [kn5.Material("paint", "ksPerPixel", 0, 0, 0, [], [])], scene)
     for name, text in {
         "car": "[BASIC]\nTOTALMASS=1275 ; with driver\nINERTIA=1.70,1.30,4.25\nGRAPHICS_OFFSET=0,-0.48,-0.065\n",
-        "suspensions": "[BASIC]\nWHEELBASE=2.565\nCG_LOCATION=0.5\n[FRONT]\nBASEY=-0.2\n[REAR]\nBASEY=-0.18\n",
+        "suspensions": ("[BASIC]\nWHEELBASE=2.565\nCG_LOCATION=0.5\n[FRONT]\nTYPE=STRUT\nTRACK=1.416\nBASEY=-0.2\n"
+                        "[REAR]\nTYPE=DWB\nTRACK=1.430\nBASEY=-0.18\n"),
         "aero": "[HEADER]\nVERSION=3\n[WING_0]\nNAME=BODY\nPOSITION=0,0.2,-0.3\n",
         "drivetrain": "[GEARS]\nCOUNT=2\nGEAR_1=3.72\nGEAR_2=1\nFINAL=3.15\n",
         "tyres": "[REAR]\nRADIUS=0.30445\n",

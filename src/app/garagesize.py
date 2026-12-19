@@ -1,5 +1,6 @@
 """Axle dimensions in mm and inches, relative to each car's own tyres and rim seats."""
 import configparser
+import math
 import re
 
 import numpy as np
@@ -11,6 +12,45 @@ AXLES = {"F": "FRONT", "R": "REAR"}
 # Bound edits to a wheel conversion. Beyond these changes the original tread,
 # barrel and suspension are poor templates even if the body has room.
 LIMITS = dict(rim=4, width=100, diameter=100, offset=60)
+
+# Medians of 62 distinct V10 road tyre pairs, see docs/garage.md. Limit
+# extrapolation to the median absolute log width change in those pairs.
+ROAD_TYRES = {"Street", "Semislick", "Semislicks", "Hypercar road"}
+LOG_WIDTH_LIMIT = .17062552
+LOAD_SLOPE, X_SLOPE, Y_SLOPE = .90109765, .11168043, .13866755
+MEDIAN_SENSITIVITY = .1593
+
+
+def _width_limit(tyres, section):
+    """Supported log width change for a V10 load curve, zero for other models. Pure."""
+    row = tyres[section]
+    if tyres.get("HEADER", "VERSION", fallback="") != "10" or row.get("NAME") not in ROAD_TYRES:
+        return 0
+    try:
+        force, x, y, dx, dy = (garagephysics._number(row[k]) for k in
+                              ("FZ0", "LS_EXPX", "LS_EXPY", "DX_REF", "DY_REF"))
+    except (ValueError, KeyError):
+        return 0
+    if min(force, dx, dy) <= 0 or not (0 < x < 1 and 0 < y < 1):
+        return 0
+    # Keep both load exponents in the physical interval even on custom data.
+    return min(LOG_WIDTH_LIMIT, min(x, 1-x)/X_SLOPE, min(y, 1-y)/Y_SLOPE)
+
+
+def _width_response(data, tyres, section, width):
+    """Estimate load sensitivity relative to the original width of this axle and compound."""
+    limit = _width_limit(tyres, section)
+    if not limit:
+        return
+    row = tyres[section]
+    change = max(-limit, min(limit, math.log(width / float(row["WIDTH"]))))
+    x, y = float(row["LS_EXPX"]), float(row["LS_EXPY"])
+    # The lateral coefficient scales as FZ0 ** (1-y). Attenuate the reference
+    # load change on unusually sensitive tyres such as the Abarth 595 SS.
+    scale = min(1, MEDIAN_SENSITIVITY / (1-y))
+    force = float(row["FZ0"]) * math.exp(LOAD_SLOPE * change * scale)
+    for key, value in (("FZ0", force), ("LS_EXPX", x + X_SLOPE*change), ("LS_EXPY", y + Y_SLOPE*change)):
+        garagephysics._set(data, "tyres", section, key, f"{value:.8f}")
 
 
 def dimensions(data, index=None):
@@ -33,6 +73,27 @@ def dimensions(data, index=None):
     return result
 
 
+def _track(suspension, section):
+    """Return the supported nominal track in metres, or None for missing geometry. Pure."""
+    if suspension.get(section, "TYPE", fallback="") in ("DWB", "STRUT", "AXLE"):
+        track = garagephysics._number(suspension.get(section, "TRACK", fallback="0"))
+        if track > 0:
+            return track
+    return None
+
+
+def wheel_sizes(data):
+    """Nominal tyre sizes and supported suspension tracks in showroom millimetres. Pure."""
+    sizes = dimensions(data)
+    if "suspensions.ini" in data:
+        suspension = garagephysics.ini(data, "suspensions")
+        for axle, size in sizes.items():
+            track = _track(suspension, AXLES[axle])
+            if track is not None:
+                size["track"] = round(1000*track, 3)
+    return sizes
+
+
 def compounds(data):
     """Offer only complete front/rear pairs from the source car. Pure."""
     try:
@@ -44,7 +105,8 @@ def compounds(data):
             if "FRONT"+suffix not in tyres or "REAR"+suffix not in tyres:
                 break
             name = tyres["FRONT"+suffix]["NAME"].strip()
-            options.append(dict(name=name, sizes=dimensions(data, i)))
+            limits = {a: _width_limit(tyres, section+suffix) for a, section in AXLES.items()}
+            options.append(dict(name=name, sizes=dimensions(data, i), widthLimits=limits))
         if 0 <= default < len(options):
             return dict(compound=default, compounds=options)
     except (configparser.Error, KeyError, ValueError):
@@ -108,8 +170,72 @@ def import_compound(data, donor, index):
     choose_compound(data, number)
 
 
+def _mass(data):
+    """Read the car's configured AC mass in kilograms. Pure."""
+    if "car.ini" in data:
+        mass = garagephysics._number(garagephysics.ini(data, "car").get("BASIC", "TOTALMASS", fallback="0"))
+        if mass > 0:
+            return mass
+    raise ValueError("A valid vehicle mass is required for the donor compound")
+
+
+def match_load(data, donor):
+    """Normalise the imported default pair's reference forces to the finished car's mass."""
+    tyres = garagephysics.ini(data, "tyres")
+    index = tyres.getint("COMPOUND_DEFAULT", "INDEX")
+    sections = [f"{axle}_{index}" for axle in AXLES.values()]
+    if not any("FZ0" in tyres[section] for section in sections):
+        return  # Older tyre models have no reference force to rescale.
+    # FZ0 defines the reference for DX_REF and DY_REF. Preserve its ratio
+    # to vehicle weight on each axle while AC calculates dynamic wheel loads.
+    mass, original = _mass(data), _mass(donor)
+    for section in sections:
+        force = garagephysics._number(tyres[section].get("FZ0", "0"))
+        if force <= 0:
+            raise ValueError("Invalid tyre reference load")
+        if mass != original:
+            garagephysics._set(data, "tyres", section, "FZ0", f"{force * mass / original:.8f}")
+
+
+def _offset(data, axle, offset):
+    """Shift the tyre contact centres inwards by offset metres, keeping the hub mounts fixed."""
+    if "suspensions.ini" not in data:
+        raise ValueError("Missing suspension data for wheel offset")
+    suspension = garagephysics.ini(data, "suspensions")
+    name = AXLES[axle]
+    track = _track(suspension, name)
+    if track is None or track <= 2*offset:
+        raise ValueError("Unsupported suspension for wheel offset")
+    section = suspension[name]
+    garagephysics._set(data, "suspensions", name, "TRACK", f"{track - 2*offset:.8f}")
+    # Independent link coordinates point inwards from the wheel centre.
+    # A live axle references the axle centre instead. Retain AC's existing
+    # RIM_OFFSET, which is already included in the original linkage geometry.
+    if section["TYPE"] != "AXLE":
+        for key, value in section.items():
+            if key.startswith(("wbcar_", "wbtyre_")) or key in ("strut_car", "strut_tyre"):
+                x, y, z = garagephysics._xyz(value)
+                garagephysics._set(data, "suspensions", name, key, garagephysics._v((x-offset, y, z)))
+    # AC moves both graphic parents with the contact centre. The KN5 already
+    # offsets the barrel and tyre relative to the hub, so cancel this second move.
+    graphics = "GRAPHICS_OFFSETS"
+    if graphics not in suspension:
+        data["suspensions.ini"] += b"\r\n[GRAPHICS_OFFSETS]\r\n"
+    for prefix in ("WHEEL_", "SUSP_"):
+        for side, sign in (("L", 1), ("R", -1)):
+            key = prefix + side + axle
+            current = suspension.get(graphics, key, fallback=None)
+            if current is None:
+                marker = b"[GRAPHICS_OFFSETS]"
+                entry = f"\r\n{key}={sign*offset:.8f}".encode()
+                data["suspensions.ini"] = data["suspensions.ini"].replace(marker, marker + entry, 1)
+            else:
+                adjusted = garagephysics._number(current) + sign*offset
+                garagephysics._set(data, "suspensions", graphics, key, f"{adjusted:.8f}")
+
+
 def adjust(data, sizes):
-    """Patch only edited dimensions on each compound of the selected axle in the staged AC data."""
+    """Apply axle geometry and supported width responses to each staged compound."""
     if not isinstance(sizes, dict) or not sizes:
         raise ValueError("Invalid wheel sizes")
     tyres = garagephysics.ini(data, "tyres")
@@ -120,12 +246,16 @@ def adjust(data, sizes):
         sections = [s for s in tyres if re.fullmatch(AXLES[axle]+r"(_\d+)?", s)]
         if not sections:
             raise ValueError("No matching tyre data")
+        if change["offset"]:
+            _offset(data, axle, change["offset"]/1000)
         for section in sections:
             delta = dict(WIDTH=change["width"]/1000, RADIUS=change["diameter"]/2000,
                          RIM_RADIUS=change["rim"]*.0127)
             values = {k: garagephysics._number(tyres[section][k])+d for k, d in delta.items()}
             if values["WIDTH"] <= 0 or not 0 < values["RIM_RADIUS"] < values["RADIUS"]:
                 raise ValueError("Rim must fit inside the tyre")
+            if change["width"]:
+                _width_response(data, tyres, section, values["WIDTH"])
             for key, amount in delta.items():
                 if amount:
                     garagephysics._set(data, "tyres", section, key, f"{values[key]:.8f}")

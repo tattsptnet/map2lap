@@ -6,7 +6,7 @@ export type Axle = "F" | "R";
 export type SizeChange = {rim: number; width: number; diameter: number; offset: number};
 export type Sizes = Partial<Record<Axle, SizeChange>>;
 export type Dimensions = {rim: number; width: number; diameter: number; lip: number; span: number;
-  radius: number; centre: number; guard?: number; samples?: number[]; brake?: number};
+  radius: number; centre: number; track?: number; guard?: number; samples?: number[]; brake?: number};
 export const originalSize: SizeChange = {rim:0, width:0, diameter:0, offset:0};
 export const limits = {rim:4, width:100, diameter:100, offset:60};
 

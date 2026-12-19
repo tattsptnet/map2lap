@@ -42,6 +42,11 @@ export interface Inspection {
   edits: Assignments;
 }
 
+/** Ease the assembly offsets to rest at both ends, including a mid-flight reversal. */
+export function assemblySpread(from: number, to: number, progress: number) {
+  return THREE.MathUtils.lerp(from, to, THREE.MathUtils.smoothstep(progress, 0, 1));
+}
+
 // Maximum display offsets in metres, away from the chassis on the side of each part.
 // These transforms are for inspection only. The original model stays in its own frame.
 const shifts: Record<Role, [number, number, number]> = {

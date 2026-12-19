@@ -5,7 +5,8 @@
 .car button[aria-selected=true] { color: var(--accent); }
 .car small { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
 .mode { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--line); }
-.panel .mode { grid-template-columns: auto auto auto; }
+.submode { font-size: 13px; }
+.submode button[aria-pressed=true] { color: var(--accent); }
 .panel .mode button { padding-inline: 5px; font-size: 14px; }
 .mode button { color: var(--muted); font-weight: 600; border: 0; border-bottom: 2px solid transparent;
                background: none; padding: 4px 8px 10px; }

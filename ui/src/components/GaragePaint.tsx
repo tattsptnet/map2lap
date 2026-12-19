@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useMemo, useState} from "react";
 import {get} from "../api";
 import {useStored} from "../hooks/useStored";
-import type {Appearance} from "../editor/scene/garage";
+import type {Appearance, Compound} from "../editor/scene/garage";
 import {names, type Assignments} from "../editor/scene/garageLayout";
 import {changeCoats, fittedCoats, matchedCaps, separateCoats, layersOf, presets, readPaint, savedCoats,
   type Treads, type Coats, type Corner, type Cap, type Caps, type RimPaint, type Rims, type Sidewall, type Sidewalls, type Finish, type PaintRegion, type PaintZone} from "../editor/scene/garagePaint";
@@ -328,6 +328,10 @@ export function PaintEditor({shop, disabled, donors}: {
   const {coat, coats, ids, mixed, title, apply, corners, sidewalls, mark} = shop;
   const {byWheel, wheel, wheelZone, treading, printing, capping, sizing, surfaces} = shop;
   const selectedCompound = typeof shop.compound === "number" ? shop.compound : shop.defaultCompound;
+  const local = selectedCompound != null ? shop.compounds?.[selectedCompound] : undefined;
+  const donor = typeof shop.compound === "object" ? shop.compound : undefined;
+  const catalogue = useTyreCatalogue(treading || (sizing && !!donor));
+  const widthLimits = donor ? catalogue?.[donor.model]?.widthLimits[donor.index] : local?.widthLimits;
   const design = sidewalls[corners[0]];
   const varied = corners.some(corner => JSON.stringify(sidewalls[corner]) !== JSON.stringify(design));
   const rubber = wheelZone === "tyres";
@@ -368,10 +372,11 @@ export function PaintEditor({shop, disabled, donors}: {
         </select>
       </label>}
     </div>}
-    {sizing ? <GarageSize nominal={selectedCompound != null ? shop.compounds?.[selectedCompound]?.sizes : undefined} regions={shop.regions} sizes={shop.sizes} set={shop.resize} focus={shop.showSize}/>
+    {sizing ? <GarageSize nominal={local?.sizes} widthLimits={widthLimits}
+      regions={shop.regions} sizes={shop.sizes} set={shop.resize} focus={shop.showSize}/>
       : capping && shop.rimCorners.length ? <GarageCap design={shop.caps[shop.rimCorners[0]]} set={shop.setCap}
       mixed={shop.rimCorners.some(c => JSON.stringify(shop.caps[c]) !== JSON.stringify(shop.caps[shop.rimCorners[0]]))}/>
-      : treading ? <TreadPicker shop={shop} donors={donors}/>
+      : treading ? <TreadPicker shop={shop} donors={donors} catalogue={catalogue}/>
       : printing && corners.length > 0 ? <GarageSidewall design={design} title={title} mixed={varied} set={mark}/> : <>
     <div className={styles.head}>
       <div className={styles.current}><i style={{background: coat.color}}/>
@@ -412,17 +417,23 @@ function FinishControls({shop}: {shop: Shop}) {
   </>;
 }
 
-type TyreOptions = {names: string[]; default: number};
+type TyreOptions = {names: string[]; default: number; widthLimits: Compound["widthLimits"][]};
 
-function TreadPicker({shop, donors}: {shop: Shop; donors: {id:string; name:string}[]}) {
+function useTyreCatalogue(active: boolean) {
   const [catalogue, setCatalogue] = useState<Record<string, TyreOptions> | null>();
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     void get<Record<string, TyreOptions>>("/api/garage/tyres/compounds", controller.signal).then(result => {
       if (!controller.signal.aborted) setCatalogue(result && !result.error ? result : null);
     });
     return () => controller.abort();
-  }, []);
+  }, [active]);
+  return catalogue;
+}
+
+function TreadPicker({shop, donors, catalogue}: {shop: Shop; donors: {id:string; name:string}[];
+  catalogue: ReturnType<typeof useTyreCatalogue>}) {
   const values = new Set(shop.treadCorners.map(c => shop.treads[c] ?? ""));
   const source = values.size === 1 ? [...values][0] : "*";
   const donor = typeof shop.compound === "object" ? shop.compound.model : "";
@@ -454,6 +465,6 @@ function TreadPicker({shop, donors}: {shop: Shop; donors: {id:string; name:strin
       <span>{donor ? title ?? donor : "Original car"} · all wheels</span>
     </div>
     <p className={styles.note}>The source supplies the tread and the default compound. Your wheel sizes stay the same.</p>
-    {donor && <p className={styles.note}>Grip, temperature and wear follow the donor car. Handling may change.</p>}
+    {donor && <p className={styles.note}>Reference loads scale with car mass. Width edits can adjust how grip changes under load. Temperature and wear curves come from the donor.</p>}
   </>;
 }

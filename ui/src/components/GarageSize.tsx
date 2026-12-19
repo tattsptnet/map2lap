@@ -17,8 +17,16 @@ function Fit({seats, edit}: {seats: Dimensions[]; edit: SizeChange}) {
   </span>;
 }
 
-export function GarageSize({regions, sizes, set, focus, nominal}: {
+function widthNote(width: number, change: number, limit: number) {
+  if (!limit) return "Width leaves the load response unchanged";
+  const ratio = Math.log((width + change) / width);
+  if (Math.abs(ratio) <= limit) return "Estimated load response";
+  return "Estimated load response capped at "+Math.round(width*Math.exp(Math.sign(ratio)*limit))+" mm";
+}
+
+export function GarageSize({regions, sizes, set, focus, nominal, widthLimits}: {
   nominal?: Compound["sizes"];
+  widthLimits?: Compound["widthLimits"];
   regions: PaintRegion[]; sizes: Sizes; set: (axle: Axle, edit?: SizeChange) => void; focus: (axle: Axle) => void;
 }) {
   const wheels = new Map<Corner,Dimensions>();
@@ -40,6 +48,7 @@ export function GarageSize({regions, sizes, set, focus, nominal}: {
             <Fit seats={seats} edit={edit}/>
           </div>
           {(Object.keys(controls) as (keyof SizeChange)[]).map(key => {
+            if (key === "offset" && size.track == null && !edit.offset) return null;
             const value = (key === "offset" ? 0 : size[key])+edit[key];
             const unit = key === "rim" ? "″" : " mm";
             return <label className={styles.control} key={key}>
@@ -48,10 +57,13 @@ export function GarageSize({regions, sizes, set, focus, nominal}: {
                 value={edit[key]} onChange={e => set(axle,{...edit,[key]:e.target.valueAsNumber})}/>
             </label>;
           })}
+          {size.track != null && <span className={styles.help}>Track width {Math.round((size.track - 2*edit.offset)*1000)/1000} mm</span>}
+          {!!edit.width && widthLimits && <span className={styles.help}>{widthNote(size.width, edit.width, widthLimits[axle])}</span>}
         </>}
       </div>;
     })}
     {!!wheels.size && <p className={styles.help}>Rims follow tyre width. A larger rim lowers the sidewall at the same outer diameter.
-      Positive offset moves the tyre and rim barrel inward. The hub stays fixed. Clearance estimates use the parked car and exclude steering and suspension travel.</p>}
+      Positive offset narrows the track. The hub stays fixed. For supported compounds, width changes how grip responds to wheel load.
+      Clearance estimates exclude steering and suspension travel.</p>}
   </div>;
 }
