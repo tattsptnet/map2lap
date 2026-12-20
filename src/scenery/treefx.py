@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import struct
 import sys
 import zipfile
@@ -647,6 +648,15 @@ AUTHORED_BUSHES = frozenset((*CLASSIC_BUSHES.values(), "alpenrose_shrub"))
 MODELS.update({classic: MODELS[original] for classic, original in CLASSIC_BUSHES.items()})
 MODELS["alpenrose_shrub"] = (0, lambda rng, seed: _bush_asset("alpenrose_shrub"))
 MODEL_OF.update({name: name for name in (*CLASSIC_BUSHES, "alpenrose_shrub")})
+# The Alpine song design's trees, made from scans in Blender (assets/alpine-trees): two tall forest firs, two young ones
+# with boughs down to the ground, and the broad trees that stand alone on its pastures.
+PASTURE_TREES = ("alpine_maple", "alpine_ash")
+ALPINE_TREES = ("alpine_fir", "alpine_firb", "alpine_spruce", "alpine_spruceb", *PASTURE_TREES)
+# m to which each of their LODs shows. The full crown has 5,000-40,000 triangles and a track has a hundred thousand trees,
+# so it is for the first rows beside the road (songalpine.TREE_CLEAR, 34 m); beyond the last CSP shows its own far image.
+ALPINE_LOD_M, PASTURE_LOD_M = (110, 420), (260, 600)
+MODELS.update({name: (0, lambda rng, seed, name=name: _alpine_tree(name)) for name in ALPINE_TREES})
+MODEL_OF.update({name: name for name in ALPINE_TREES})
 
 # Hand-placed Library trees have their own native meshes. Generator sprite choices stay in MODEL_OF.
 LIBRARY_TREES = {"broadleaf_1": "Broadleaf 1", "broadleaf_2": "Broadleaf 2", "littleleaf_linden": "Littleleaf Linden"}
@@ -659,7 +669,9 @@ BUSHES = AUTHORED_BUSHES.union(CLASSIC_BUSHES)
 # Larch is deciduous but has needle cones; palms have fronds rather than rounded crowns.
 LEAF_CROWNS = frozenset(('broadleaf', 'birch', 'olive', 'acacia', 'baobab', 'tropical', *LIBRARY_TREES))
 # Bushes and the low juniper also use rounded card clusters.
-SMOOTH_CROWNS = LEAF_CROWNS | BUSHES | {'juniper'}
+# The Alpine trees are loose crossed cards too, their firs included: a quarter of the cards a driver sees show their back,
+# which CSP lights with the normal turned round, so black patches jumped about the crown while driving past.
+SMOOTH_CROWNS = LEAF_CROWNS | BUSHES | {'juniper', *ALPINE_TREES}
 TREE_FORMAT = 16
 BUSH_FORMAT = 17
 
@@ -671,10 +683,10 @@ def model_format(name):
     return BUSH_FORMAT if name in BUSHES else TREE_FORMAT
 
 
-def _bush_asset(name):
-    """Read the three metre-scale LOD meshes and their shared painted atlas from a shipped bush GLB."""
+def _bush_asset(name, folder="bushes"):
+    """Read the three metre-scale LOD meshes and their shared painted atlas from a shipped bush GLB in assets/folder."""
     from app import modeldata
-    path = Path(__file__).resolve().parents[2] / "assets/bushes" / (name + ".glb")
+    path = Path(__file__).resolve().parents[2] / "assets" / folder / (name + ".glb")
     asset = modeldata.load(path.read_bytes())
     lods = []
     for part in asset.primitives:
@@ -684,6 +696,41 @@ def _bush_asset(name):
         lods.append(mesh)
     with Image.open(io.BytesIO(asset.images[0])) as atlas_image:
         return atlas_image.convert("RGBA"), lods
+
+
+def _alpine_tree(name):
+    """An Alpine design tree (tools/data/music/build_alpine_trees.py): its LODs and atlas, every vertex lit as part of the
+    whole crown, so CSP shades it as one volume. A conifer's is a cone (its normals more up than out from the trunk: light
+    falls through needles, so the side away from the sun is dim but never black),
+    a pasture tree's a dome (out from the crown's middle). Pure."""
+    atlas, lods = _bush_asset(name, "alpine-trees")
+    for mesh in lods:
+        # The GLB splits vertices by face normals, which are replaced here: corners that share place and uv are one again.
+        rows, index = np.unique(np.round(np.column_stack((mesh.p, mesh.uv)), 5), axis=0, return_inverse=True)
+        mesh.p, mesh.uv = list(map(tuple, rows[:, :3].tolist())), list(map(tuple, rows[:, 3:].tolist()))
+        # AC's faces run the other way round than glTF's: without the turn the trunks showed their inner side.
+        mesh.t = list(map(tuple, index.reshape(-1)[np.asarray(mesh.t)[:, ::-1]].tolist()))
+        p = rows[:, :3]
+        radial = p * [1., 0., 1.]
+        radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-6)
+        if name in PASTURE_TREES:
+            middle = np.array([0., .45 * p[:, 1].max(), 0.])
+            normal = (p - middle) / np.maximum(np.linalg.norm(p - middle, axis=1, keepdims=True), 1e-6) * .7 + [0., .75, 0.]
+        else:
+            normal = radial * .5 + [0., .85, 0.]
+        mesh.n = list(map(tuple, (normal / np.linalg.norm(normal, axis=1, keepdims=True)).tolist()))
+        # A card seen from behind is lit with its normal turned round: pointing down, so it goes black in full sun. Its front
+        # faces the driver, who is outside the crown and below it.
+        t = np.asarray(mesh.t)
+        corners = p[t]
+        front = -np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        out = corners.mean(axis=1) * [1., 0., 1.]
+        out /= np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-6)
+        wood = (rows[:, 3:][t] >= .5).all(axis=(1, 2))
+        behind = ~wood & ((front * (out - [0., .4, 0.])).sum(axis=1) < 0.)
+        t[behind] = t[behind][:, ::-1]
+        mesh.t = list(map(tuple, t.tolist()))
+    return atlas, lods
 
 
 def _library_tree(name):
@@ -851,23 +898,49 @@ def _snow_atlas(texture):
     return Image.fromarray(pixels)
 
 
+def without_spots(raw):
+    """The tree file raw without the dark spot CSP paints on the ground under each tree. Pure.
+
+    CSP blends these spots over whatever the screen shows there, so those of the trees behind a mountain lay on its rock
+    and slid across it like a veil while driving. The trees' real shadows stay."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for info in source.infolist():
+            data = source.read(info)
+            if info.filename == "tree.ini":
+                data = re.sub(rb"(\[FAKE_SHADOW\]\nSIZE=[\d.]+\nOPACITY=)[\d.]+", rb"\g<1>0.0", data)
+            target.writestr(zipfile.ZipInfo(info.filename, (1980, 1, 1, 0, 0, 0)), data, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+def spotless(path):
+    """Whether the tree file at path was written by without_spots: a design's own trees, which Play keeps."""
+    with zipfile.ZipFile(path) as tree:
+        return b"[FAKE_SHADOW]\nSIZE=1.0\nOPACITY=0.0" in tree.read("tree.ini")
+
+
 def tree_ini(name, H, W, meshes, season='summer'):
     """tree.ini of a model H m high and W wide whose LOD meshes are named meshes, finest first. Pure."""
     # Keep transmission off. Rounded leaf crowns retain dome smoothing, while needle cones
     # use their surface normals to avoid the bright upper crown seen in the backlight comparison.
+    # The Alpine trees' loose cards let half the light through: without it the dome's far side is black in full sun.
     sphere = 1.0 if name in SMOOTH_CROWNS else 0.0
+    through = 0.5 if name in ALPINE_TREES else 0.0
     # The alpenrose winter atlas paints snow only on exposed leaves. A second green-channel
     # winter mask would whiten the sheltered, evergreen lower whorls as well.
     leaves = 0.0 if name == "alpenrose_shrub" and season == "winter" else 20.0
     ini = [f"[BASIC]\nHEIGHT={H:.4f}\nWIDTH={W:.4f}\nCACHE_RESOLUTION=256,512\nVERTICAL_OFFSET=0\n",
-           f"[SHADING]\nSPECULAR=1.0\nSUBSCATTERING=0.0\nREFLECTIVITY=1.0\nBRIGHTNESS={BRIGHTNESS:.1f}\nUSE_AO_CHANNEL=0\n",
+           f"[SHADING]\nSPECULAR=1.0\nSUBSCATTERING={through:.1f}\nREFLECTIVITY=1.0\nBRIGHTNESS={BRIGHTNESS:.1f}\nUSE_AO_CHANNEL=0\n",
            f"[NORMALS]\nBOOST=0.9\nSPHERE={sphere:.1f}\n", f"[LEAVES]\nMULT={leaves:.1f}\nOFFSET=0.0\n", "[FAKE_SHADOW]\nSIZE=1.0\nOPACITY=1.0\n"]
     if name not in BUSHES:
         # Keep at least quarter visibility when opaque needle tiers enclose the trunk.
         # AO also drives fast wind flutter, so retain the native bake rather than force fully open AO.
-        ini.append("[BAKING]\nAO_OPACITY=0.75\n")
+        # The scans' crowns are dense and their photos hold the shade between the twigs already: at 0.75 whole crowns
+        # turned black on the side away from the sun.
+        ini.append(f"[BAKING]\nAO_OPACITY={.35 if name in ALPINE_TREES else .75:.2f}\n")
+    reach = PASTURE_LOD_M if name in PASTURE_TREES else ALPINE_LOD_M if name in ALPINE_TREES else LOD_M
     for i, fname in enumerate(meshes):                  # (beyond the last CSP's far image)
-        ini.append(f"[LOD_{i}]\nMODEL={fname}\nDISTANCE={LOD_M[i]}\n")
+        ini.append(f"[LOD_{i}]\nMODEL={fname}\nDISTANCE={reach[i]}\n")
     return "\n".join(ini)
 
 

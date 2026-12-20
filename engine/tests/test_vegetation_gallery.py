@@ -27,7 +27,8 @@ class VegetationGalleryTest(unittest.TestCase):
         cases = gallery.cases()
         species = [c for c in cases if c['kind'] == 'species']
         self.assertEqual({c['sprite'] for c in species}, set(trees.SPRITES))
-        self.assertEqual({c['model'] for c in species}, set(treefx.MODELS))
+        # The Alpine trees belong to their song design: no region's map data plants them.
+        self.assertEqual({c['model'] for c in species}, treefx.MODELS.keys() - set(treefx.ALPINE_TREES))
         self.assertEqual(len(species), len(trees.SPRITES))
 
     def test_all_climate_styles_and_vegetated_ground_samples_are_present(self):

@@ -2,10 +2,10 @@
 "Map2Lap" inside: a new version can be unpacked over an old one and keeps its map data cache and settings)
 
 Contents: Map2Lap's files (from git, without the developer tools and the other system's start files and Rust module),
-BeamNG.Earth (what its server reads at runtime), the CC0 textures (colour maps only), the Editor's shipped object and texture
-library (assets/library: an update replaces it, the user's own imports in library/ stay) and a Python of its own with the
-packages from requirements.txt. Users unpack it and double-click "Start Map2Lap.bat" (Windows) or Map2Lap.desktop
-(Linux, or run start.sh); nothing gets installed.
+BeamNG.Earth (what its server reads at runtime), the CC0 textures (colour maps, and normal maps for the Alpine song
+design), the Editor's shipped object and texture library (assets/library: an update replaces it, the user's own imports
+in library/ stay) and a Python of its own with the packages from requirements.txt. Users unpack it and double-click
+"Start Map2Lap.bat" (Windows) or Map2Lap.desktop (Linux, or run start.sh); nothing gets installed.
 
     .venv\\Scripts\\python.exe tools\\make_release.py [--win | --linux]
 
@@ -109,12 +109,13 @@ def files(system):
 
 
 def textures():
-    """The colour maps: [(path, path in the release)]."""
+    """The colour maps and the Alpine normal maps: [(path, path in the release)]."""
     colour = glob.glob(os.path.join(HERE, TEXTURES, "*", "*_Color.jpg"))
     if len(colour) < 10:
         raise SystemExit("Textures missing: run tools\\get_textures.py first")
+    normal = glob.glob(os.path.join(HERE, TEXTURES, "*", "*_NormalDX.jpg"))
     return [(p, "/".join(("assets", "textures", os.path.basename(os.path.dirname(p)), os.path.basename(p))))
-            for p in colour]
+            for p in colour + normal]
 
 
 def library():

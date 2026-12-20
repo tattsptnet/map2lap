@@ -76,7 +76,10 @@ class WindTest(unittest.TestCase):
     def test_wood_and_supported_needles_sample_height_bands_in_every_exported_lod(self):
         for name in treefx.MODELS.keys() - treefx.BUSHES:
             tree = treefx.read_bin(io.BytesIO(treefx.bin_bytes(name)))
-            self.assertLessEqual(len(tree['lods'][0]['parts'][0]['indices']) // 3, 900)
+            # The Alpine trees come from scans: the full crown only shows near the camera (treefx.ALPINE_LOD_M), and the
+            # pasture trees stand alone, one in 150 m.
+            most = 45000 if name in treefx.PASTURE_TREES else 14000 if name in treefx.ALPINE_TREES else 900
+            self.assertLessEqual(len(tree['lods'][0]['parts'][0]['indices']) // 3, most, name)
             for lod, mesh in enumerate(tree['lods']):
                 with self.subTest(name=name, lod=lod):
                     part = mesh['parts'][0]

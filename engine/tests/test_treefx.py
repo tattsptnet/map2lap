@@ -86,7 +86,8 @@ class BinTest(unittest.TestCase):
             ini = ini_of(treefx.tree_ini(name, *treefx.size(name), ['lod.mesh']))
             shading = ini['SHADING']
             self.assertEqual(float(ini['NORMALS']['SPHERE']), 1. if name in treefx.SMOOTH_CROWNS else 0.)
-            for term, value in expected.items():
+            # The Alpine trees' loose cards let some light through (test_songalpine).
+            for term, value in (expected | ({'SUBSCATTERING': .5} if name in treefx.ALPINE_TREES else {})).items():
                 self.assertEqual(float(shading[term]), value, (name, term))
 
     def setUp(self):

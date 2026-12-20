@@ -30,7 +30,7 @@ class BuiltinTest(unittest.TestCase):
     def test_catalogue_contains_all_our_trees_six_rocks_and_freestanding_furniture(self):
         items = builtinobjects.catalogue(self.root)
         entries = {m["builtin"]["name"]: m for m in items}
-        self.assertTrue(set(treefx.MODELS) <= entries.keys())
+        self.assertTrue(set(treefx.MODELS) - set(treefx.ALPINE_TREES) <= entries.keys())
         self.assertEqual(6, sum(name.startswith("rock_") for name in entries))
         self.assertTrue({"streetlight", "polelamp", "bench", "bin", "hydrant", "stop", "giveway", "signal"} <= entries.keys())
         for item in entries.values():
@@ -183,6 +183,11 @@ class BuiltinTest(unittest.TestCase):
         self.assertEqual(40, objectlibrary.listing(category="vehicle")["total"])
         self.assertEqual([], objectlibrary.listing(category="vehicle", query="The Pacific")["items"])
         self.assertTrue(objectlibrary.listing(query="fountain")["items"])
+
+    def test_the_alpine_designs_scanned_trees_are_no_library_objects(self):
+        names = {m["builtin"]["name"] for m in builtinobjects.catalogue(self.root)}
+        self.assertIn("spruce", names)
+        self.assertFalse(names & set(treefx.ALPINE_TREES))
 
     def test_hiding_a_builtin_keeps_its_bytes_and_never_changes_an_import(self):
         item = objectlibrary.listing(query="spruce")["items"][0]

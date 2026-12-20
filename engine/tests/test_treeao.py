@@ -19,10 +19,11 @@ class TreeAOTest(unittest.TestCase):
                 if name in treefx.BUSHES:
                     self.assertNotIn('BAKING', ini)
                 else:
-                    self.assertEqual(float(ini['BAKING']['AO_OPACITY']), .75)
+                    # The Alpine scans' photos hold the shade between the twigs already, so theirs is milder still.
+                    self.assertEqual(float(ini['BAKING']['AO_OPACITY']), .35 if name in treefx.ALPINE_TREES else .75)
                     self.assertEqual(float(ini['BAKING'].get('AO_EXP', '1')), 1.)
                 # Native CSP performs the bake; we do not supply a fixed replacement AO value.
-                for lod in range(3):
+                for lod in range(len(treefx.model(name)[1])):
                     self.assertEqual(model.read(ini[f'LOD_{lod}']['MODEL'])[4], 0)
 
     def test_play_replaces_previously_baked_format_seven_models_and_keeps_custom_files(self):

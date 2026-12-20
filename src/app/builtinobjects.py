@@ -211,7 +211,9 @@ def _packages():
     from scenery import catalogue
     out = {}
     extras = set(catalogue.names())
-    for name in (*treefx.OWNED_SPECIES, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names(), *catalogue.OPENINGS,
+    # The Alpine song design's trees stay with it: they are made from Poly Haven's scans, not by our generator.
+    species = [name for name in treefx.OWNED_SPECIES if name not in treefx.ALPINE_TREES]
+    for name in (*species, *(f"rock_{n}" for n in range(rocks.VARIANTS)), *PROPS, *catalogue.names(), *catalogue.OPENINGS,
                  *(f"chimney_{style}" for style in housechimneys.STYLES), *SHOP_FITTINGS, *ROADSIDE_TITLES, "legacy_giveway"):
         raw, category, collision = _source(name)
         model, digest = modeldata.load(raw), hashlib.sha256(raw).hexdigest()

@@ -71,6 +71,8 @@ const HINTS: Record<Mode | Exclude<Tab, "new">, string> = {
 
 const balanceSteps = Array.from({length: 101}, (_, i) => String(i));
 const SONG_START_HOUR = 21;
+/** The neon designs glow at night. The Alpine pass is a summer day. */
+const songStartHour = (world?: string | null) => world === "alpine" ? 13 : SONG_START_HOUR;
 
 export function App() {
   const [tab, setTab] = useStored<Tab>("map2lap.tab", "new", TABS);
@@ -302,12 +304,12 @@ export function App() {
   const startPlay = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => {
     choose(name, timedMode(kind, abTiming));
   };
-  const playSong = (name: string, song: SongDrive) => choose({name, song}, musicTiming(song.kind), SONG_START_HOUR);
+  const playSong = (name: string, song: SongDrive) => choose({name, song}, musicTiming(song.kind), songStartHour(song.world));
   const playButton = (name: string, kind?: Mode | MusicKind, abTiming?: boolean) => (
     <PlayButton title={playTitle(kind)} disabled={!acOk || starting} starting={starting} onClick={() => {
       const plan = status.plan;
       if (plan?.music_song_id && plan.music_kind && status.result?.name === name) {
-        playSong(name, {kind: plan.music_kind, lanes: plan.music_lanes, mixed_lanes: plan.music_mixed_lanes});
+        playSong(name, {kind: plan.music_kind, lanes: plan.music_lanes, mixed_lanes: plan.music_mixed_lanes, world: plan.music_design});
       } else startPlay(name, kind, abTiming);
     }} />
   );

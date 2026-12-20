@@ -62,6 +62,9 @@ def options(request):
     if not isinstance(mixed, bool):
         raise ValueError("Mixed lanes must be true or false")
     design = songtrack.resolve_design(kind, request.get("song_id"), request.get("design", "auto"))
+    # Live drives stream planet pieces; the Alpine pass is only built and installed. Drive it in Space instead.
+    if design == "alpine":
+        design = "space"
     return dict(kind=kind, design=design, setting=songtrack.build_setting(kind, request.get("setting")),
                 lanes=songtrack.build_lanes(kind, request.get("lanes")), mixed_lanes=mixed,
                 profile=songtrack.build_profile(kind, request.get("profile")))

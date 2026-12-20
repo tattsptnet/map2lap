@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from app import debugapp, musicsource, mytracks, weather
 from app.paths import SRC
-from track import songpresets, songsky
+from track import songalpine, songpresets, songsky
 
 MARKER = Path(mytracks.MUSIC_FILE)
 STEADY_LIGHT = "map2lap_steadylight.lua"    # (in a published song track: tools/publish_track.py)
@@ -573,7 +573,8 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
     crew = "map2lap_pitcrew.lua"
     # Use the installed scene even if the song was built before underwater Circuits.
     worlds = {_track_ui(folder).get("map2lap_music_world"), *following}
-    starfield = graphics.starfield and worlds != {"ocean"}
+    # Underwater and on the daylight Alpine pass there is no starfield: they bring their own sky.
+    starfield = graphics.starfield and not worlds <= {"ocean", "alpine"}
     names = ["map2lap_soundtrack.lua"]
     if "ice" in worlds or (ext/"map2lap_sand.png").is_file():
         names.append("map2lap_flurry.lua")
@@ -595,9 +596,11 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
         names.append("map2lap_orbital.lua")
         if installed:
             names.append("map2lap_plasma.png")
-    for library in ("map2lap_barriers", "map2lap_runoff"):
+    for library in ("map2lap_barriers", "map2lap_runoff", "map2lap_alpine"):
         if (ext / (library+".json")).is_file() and (ext / (library+".kn5")).is_file():
             names.append(library+".lua")
+    if (ext / songalpine.SKY).is_file():
+        names.append("map2lap_alpinesky.lua")
     if (ext / "map2lap_medusa.lua").is_file():
         names.append("map2lap_medusa.lua")
     if (ext / "map2lap_swim.json").is_file():
@@ -757,6 +760,9 @@ def prepare_live(ac, folder, live, alternatives):
         try:
             design = songtrack.resolve_design(live["kind"], key, world) if world else songmars.planet(key)
         except ValueError:
+            design = songmars.planet(key)
+        # Live drives have no Alpine world: such a song drives on its automatic planet.
+        if design == "alpine":
             design = songmars.planet(key)
         _, other = musicsource.analysis(key)
         _live_sky(ext, skies, key, index, design)

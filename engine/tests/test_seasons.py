@@ -65,6 +65,31 @@ class SeasonTest(unittest.TestCase):
             self.assertNotEqual(updated[1000], custom[1000])
             self.assertEqual((trees / updated[1000]).read_bytes(), foreign.read_bytes())
 
+    def test_play_keeps_the_alpine_trees_without_spots_and_in_their_greens(self):
+        import re
+        import zipfile
+        from track import songalpine
+        placed = [treefx.placement("alpine_fir", (6.*k, 0., 0.), 0., 10., .4) for k in range(12)]
+        with tempfile.TemporaryDirectory() as folder:
+            track = Path(folder) / 'alpine'
+            trees = track / 'extension/trees'
+            trees.mkdir(parents=True)
+            songalpine.write(track / 'extension', {"trees": placed})
+            built = {p.name: p.read_bytes() for p in trees.glob('*.bin')}
+
+            def listed():
+                names = re.findall(r'^tree: ([^;]+);', (trees / 'trees_seasonal.txt').read_text(), re.M)
+                return [trees / n for n in names]
+
+            for season in ('summer', 'autumn', 'winter', 'summer'):
+                seasons.install(track, season)
+                for path in set(listed()):
+                    with zipfile.ZipFile(path) as tree:
+                        self.assertIn('[FAKE_SHADOW]\nSIZE=1.0\nOPACITY=0.0', tree.read('tree.ini').decode(), (season, path.name))
+            self.assertEqual({p.read_bytes() for p in listed()}, set(built.values()))
+            self.assertEqual({n: (trees / n).read_bytes() for n in built}, built)
+            self.assertEqual(len(set(listed())), len(songalpine.TINTS))
+
     def test_play_replaces_dimmed_format_12_and_uses_a_new_cache_identity(self):
         import zipfile
         with tempfile.TemporaryDirectory() as folder:

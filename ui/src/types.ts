@@ -18,10 +18,12 @@ export interface MusicTrack {
   /** Missing for a track from before the choice of lanes. */
   lanes?: number | null; mixed_lanes?: boolean; profile?: ElevationProfile; curviness?: number;
   length_m?: number; kn5_bytes: number; built: number; best_lap?: BestLap;
+  /** The installed landscape; null in Space and in City. */
+  world?: string | null;
   /** The song is still in the song list and can be deleted too. */
   song_file: boolean;
 }
-export type SongDrive = Pick<MusicTrack, "kind" | "lanes" | "mixed_lanes">;
+export type SongDrive = Pick<MusicTrack, "kind" | "lanes" | "mixed_lanes" | "world">;
 
 /** The song, layout and settings chosen under Music tracks, with what is known of its track. */
 export interface SongChoice {
