@@ -12,7 +12,7 @@ versions existed have none and count as old. Small changes go in the third place
 """
 import os
 
-VERSION = "0.8.1.1"
+VERSION = "0.8.2"
 TRACK_VERSION = "0.7.5"
 REPO_URL = "https://github.com/zabooz/map2lap"
 CONTACT = "no.keyboard.press.any.key.to.continue@proton.me"

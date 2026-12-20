@@ -748,6 +748,8 @@ class SongTrackTest(unittest.TestCase):
             with ZipFile(path) as archive:
                 archive.extractall(temp)
             folder = Path(temp, "content/tracks", path.stem)
+            ui = json.loads((folder/"ui/ui_track.json").read_bytes())
+            self.assertIn(ui["map2lap_music_world"].title(), ui["description"])
             roots = kn5.read(folder / (path.stem + ".kn5"))["root"].children
             fans = [n for n in roots if n.name.startswith("M2L_TURBINE_")]
             self.assertGreater(len(fans), 0)

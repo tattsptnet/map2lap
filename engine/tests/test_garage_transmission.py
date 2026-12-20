@@ -78,16 +78,18 @@ class TransmissionTest(unittest.TestCase):
             "[AWD2]\nCENTRE_RAMP_TORQUE=80\nCENTRE_MAX_TORQUE=800\n"+
             "".join(f"{axle}_DIFF_{key}=0.3\n" for axle in ("FRONT","REAR") for key in ("POWER","COAST","PRELOAD")))
         (donor/"ctrl_awd2.ini").write_text("[CONTROLLER_0]\nLUT=shift.lut\n")
-        (donor/"shift.lut").write_text("1|100\n")
-        (self.root/"data/shift.lut").write_text("1|10\n")
+        # Donor and recipient tables can have different line endings. Preserve both byte for byte.
+        donor_table, original_table = b"1|100\r\n", b"1|10\n"
+        (donor/"shift.lut").write_bytes(donor_table)
+        (self.root/"data/shift.lut").write_bytes(original_table)
         (self.root/"data/ctrl_single_lock.ini").write_text("[CONTROLLER_0]\nLUT=shift.lut\n")
         req = self.request | dict(transmission=dict(source="car_b",driveSource="car_b",diff=dict(REAR_DIFF_POWER=.6)))
         data = g.read_data(self.root.parent/g.install(self.ac,req)["id"])
         drive = p.ini(data,"drivetrain")
         self.assertEqual(drive["TRACTION"]["TYPE"],"AWD2")
         self.assertEqual(drive.getfloat("AWD2","REAR_DIFF_POWER"),.6)
-        self.assertEqual(data["shift.lut"],b"1|10\n")
-        self.assertEqual(data[p.ini(data,"ctrl_awd2")["CONTROLLER_0"]["LUT"]],b"1|100\n")
+        self.assertEqual(data["shift.lut"],original_table)
+        self.assertEqual(data[p.ini(data,"ctrl_awd2")["CONTROLLER_0"]["LUT"]],donor_table)
         self.assertNotIn("ctrl_single_lock.ini",data)
         (donor/"shift.lut").unlink()
         with self.assertRaises(ValueError):

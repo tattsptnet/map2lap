@@ -45,8 +45,14 @@ test("CSP is checked once at startup, manually and for another AC path; closing 
   const originalPath = await path.inputValue();
   await path.fill(originalPath + "/.");
   await path.press("Enter");
-  // The typed path is shown optimistically, then the server returns its canonical path.
+  // Only a confirmed change of installation should trigger a fresh check.
   await expect(path).toHaveValue(originalPath);
+  expect(checks).toBe(2);
+  await path.fill(originalPath + "/alternate");
+  await path.press("Enter");
+  await expect.poll(() => checks).toBe(3);
+  await path.fill(originalPath);
+  await path.press("Enter");
   await expect.poll(() => checks).toBe(4);
   await expect(page.locator("#csp-settings").getByRole("status")).toContainText("CSP 0.2.11 installed");
   await expect(page.getByTestId("nav-settings").getByText("!", {exact: true})).toHaveCount(0);

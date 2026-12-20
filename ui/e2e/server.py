@@ -524,6 +524,7 @@ def fill():
     car_ui.mkdir()
     (car_ui / "ui_car.json").write_text('{"name":"Touring car B"}', encoding="utf-8")
     Path(AC, "acs.exe").touch()
+    Path(AC, "alternate/content/tracks").mkdir(parents=True)
     os.makedirs(os.path.join(AC, "content", "cars", "car_a", "ui"))
     with open(os.path.join(AC, "content", "cars", "car_a", "ui", "ui_car.json"), "w", encoding="utf-8") as f:
         json.dump({"name": "Test Car"}, f)
