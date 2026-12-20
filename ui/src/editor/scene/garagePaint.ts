@@ -2,11 +2,29 @@ import {validSizes, type Sizes} from "./garageSize";
 import type {Wheel} from "./raceCarAssets";
 import type {Role} from "./garageLayout";
 
-export type PaintZone = Role | "roof";
+export type PaintZone = Role | "roof" | "carbon" | "grille" | "front_mesh" | "rear_mesh" | `trim:${Role}`;
 export type PaintRange = [piece: number, zone: PaintZone, runs: number[], hardware?:string, axle?:string];
 export type RimArea = "main" | "hub" | "outer";
 export type FittedPiece = {index: number; revision: string; color?: string | null};
-export type PaintRegion = {hardware?:string; axle?:string; tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
+export type PaintRegion = {tint?:boolean; solid?:string; slat?:boolean; span?:number; centreX?:number; hardware?:string; axle?:string; tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
+/** Order panels by size without changing their saved region IDs. Pure. */
+export function panelParts(members: number[], regions: PaintRegion[]) {
+  const size = (id:number) => regions[id]?.span ?? 0;
+  const sorted = [...members].sort((a,b) => size(b)-size(a));
+  if (regions[sorted[0]]?.zone === "grille") {
+    const slats = members.filter(id => regions[id].slat);
+    if (slats.length > 1) return {large:sorted.filter(id => !regions[id].slat), small:slats};
+    return {large:sorted, small:[]};
+  }
+  // A fastener is small relative to its assembly. Cap the diagonal at a
+  // hand span so that trim on a long shell remains individually selectable.
+  const limit = Math.min(.25, size(sorted[0]) / 4);
+  const small = members.filter(id => size(id) > 0 && size(id) < limit);
+  if (small.length < 2) return {large:sorted, small:[]};
+  const grouped = new Set(small);
+  return {large:sorted.filter(id => !grouped.has(id)), small};
+}
+
 export const sidewallStyles = {whitewall:"Whitewall", pinstripe:"Pinstripe", twin:"Twin stripe", letters:"Letters", race:"Race"};
 export const symbols = {none:"No symbol", star:"Star", bolt:"Bolt", flag:"Flag", diamond:"Diamond", heart:"Heart"};
 export type CatalogueId = `game-${string}` | `flag-${string}`;
@@ -15,6 +33,7 @@ export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink:
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
 export type Corner = Wheel["corner"];
 export type BrakePart = "calipers" | "discs";
+export type PaintPick = number | Corner | {brake:BrakePart; corner:Corner};
 export type Brakes = {source?:string} & Partial<Record<BrakePart, Partial<Record<Corner,string>>>>;
 
 function validBrakes(brakes: Brakes) {

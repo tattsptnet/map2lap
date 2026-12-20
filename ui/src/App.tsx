@@ -395,7 +395,10 @@ export function App() {
           {tab === "garage" && <ErrorBoundary message="Garage could not start">
             <Suspense fallback={<div>Loading garage…</div>}>
               <Garage key={settings.settings?.ac_path} view={garageView} details={garageDetails} tracks={tracks} busy={busy || starting}
-                onDrive={(t, initialCar, skin) => choose({name: t.name, initialCar, skin}, timedMode(t.kind, t.ab_timing))} />
+                onDrive={(t, initialCar, skin, remember) => choose({name: t.name, initialCar, skin, garage: {
+                  remember, tracks: tracks.filter(track=>track.kn5_bytes).map(({name,title,kind,ab_timing}) =>
+                    ({name,title,timedMode:timedMode(kind,ab_timing)})),
+                }}, timedMode(t.kind, t.ab_timing))} />
             </Suspense>
           </ErrorBoundary>}
           {tab === "music" && <MusicPane view={musicView} detailsHost={musicDetails} details={(choice, ownJob) => <>

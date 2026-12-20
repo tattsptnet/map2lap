@@ -1,5 +1,8 @@
 """Apply the exact visible paint regions to a copied KN5 and project them onto simpler car models."""
 
+import re
+import struct
+
 import numpy as np
 
 from app import garageassemblies, garagebrakes, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagesuspension, garagetread, racecarassets
@@ -43,7 +46,38 @@ def _nearest(points, labels, queries):
     return out
 
 
-def _original(groups, materials, layers, rims, nodes):
+def _detail_key(key, material):
+    """Match only the same texture binding and moving assembly on simpler models. Pure."""
+    diffuse = next((name.casefold() for slot,_,name in material.maps if slot=="txDiffuse"), None)
+    return ("detail", key[:2], material.name.casefold(), material.shader, diffuse)
+
+
+def _details(groups, layout, materials, zones, pivots, choices, result, samples, layer_count):
+    """Map new inspector IDs to source faces without renumbering older drafts. Pure."""
+    for key, (first, rows) in garagepaint.details(groups, layout, materials, zones, pivots).items():
+        if not any(first+i in choices for i in range(len(rows))):
+            continue
+        labels = np.zeros(len(layout[key][0]), dtype=np.int32)
+        for i, (_, _, (start,count), *_) in enumerate(rows):
+            layer = choices.pop(first+i, 0)
+            if layer:
+                # The same colour recipe can be used on paintwork and a translucent
+                # lamp. Keep their material variants separate in the export cache.
+                labels[start//3:(start+count)//3] = layer_count + layer
+        surface = _detail_key(key, materials[key[2]])
+        offset = 0
+        target = result.setdefault(key, [np.zeros(len(f),dtype=np.int32) for _,f,_ in groups[key]])
+        for (v,faces,_), current in zip(groups[key],target,strict=True):
+            order, _ = garageassemblies.connected(v[:,:3],faces)
+            native = np.empty(len(faces), dtype=np.int32)
+            native[order] = labels[offset:offset+len(faces)]
+            # Keep zero samples too. They protect the rest of the same atlas.
+            samples.setdefault(surface, []).append((v[faces,:3].mean(axis=1),native))
+            np.copyto(current,native,where=native!=0)
+            offset += len(faces)
+
+
+def _original(groups, materials, layers, rims, nodes, pivots):
     """Material labels per source face plus the surface samples shared by the remaining LODs. Pure."""
     layout = garageassemblies.analyse(groups, materials)
     zones = garagepaint.regions(groups, layout, materials, rims, nodes)
@@ -61,7 +95,7 @@ def _original(groups, materials, layers, rims, nodes):
         kind = garagepaint.material_kind(materials[key[2]])
         result[key] = []
         start = 0
-        parts = garagepaint.hardware(key,groups[key],materials[key[2]],nodes) if not kind else []
+        parts = garagepaint.components(key,groups[key],materials[key[2]],nodes) if not kind else []
         for i,(vertices, faces, _) in enumerate(groups[key]):
             # Islands are stable-sorted in the preview. Undo that permutation,
             # keeping original winding even below a mirrored transform.
@@ -73,6 +107,8 @@ def _original(groups, materials, layers, rims, nodes):
             if surface:
                 samples.setdefault(surface, []).append((vertices[faces, :3].mean(axis=1), native))
             start += len(faces)
+    if choices:
+        _details(groups,layout,materials,zones,pivots,choices,result,samples,len(layers))
     if choices:
         raise ValueError("Selected paint surface is not on this car")
     reference = {kind: (np.vstack([p for p, _ in rows]), np.concatenate([v for _, v in rows]))
@@ -86,9 +122,9 @@ def _simplified(groups, materials, reference, nodes):
     for key, group in groups.items():
         kind = garagepaint.material_kind(materials[key[2]])
         if not kind:
-            # Shared mechanical atlases include non-suspension geometry. Transfer
+            # Shared atlases can include unrelated geometry. Transfer
             # colours only between matching rigid components at lower detail.
-            parts = garagepaint.hardware(key,group,materials[key[2]],nodes)
+            parts = garagepaint.components(key,group,materials[key[2]],nodes)
             if any(part in reference for part in parts):
                 labels = []
                 for (vertices,faces,_),part in zip(group,parts,strict=True):
@@ -105,6 +141,15 @@ def _simplified(groups, materials, reference, nodes):
         centres = np.vstack([v[f, :3].mean(axis=1) for v, f, _ in group])
         assigned = np.full(len(centres), coats[0]) if np.all(coats == coats[0]) else _nearest(points, coats, centres)
         result[key] = np.split(assigned, np.cumsum([len(f) for _, f, _ in group[:-1]]))
+    for key, group in groups.items():
+        surface = _detail_key(key,materials[key[2]])
+        if surface not in reference:
+            continue
+        points, coats = reference[surface]
+        target = result.setdefault(key, [np.zeros(len(f),dtype=np.int32) for _,f,_ in group])
+        for (v,faces,_), current in zip(group,target,strict=True):
+            native = _nearest(points,coats,v[faces,:3].mean(axis=1))
+            np.copyto(current,native,where=native!=0)
     return result
 
 
@@ -112,16 +157,18 @@ def _tree(node, splits, skin):
     """Yield the node tree with replacement siblings and untouched animated vertex payloads. Pure."""
     children = [piece for child in node.children for piece in splits.get(id(child), (child,))]
     if node.cls == 3:
+        raw = skin[id(node)]
         if len(children) != len(node.children):
-            raise ValueError("Unsupported skinned paint parent")
-        yield skin[id(node)]
+            raw = bytearray(raw)
+            struct.pack_into("<i", raw, 8 + struct.unpack_from("<i",raw,4)[0], len(children))
+        yield raw
     else:
         yield from kn5.node_bytes(node, children=len(children))
     for child in children:
         yield from _tree(child, splits, skin)
 
 
-def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads, brakes, kit, stance):
+def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads, brakes, kit, stance, aliases):
     """Write all colours at one detail level, preserving materials and pixels of every unselected face."""
     skin, groups, nodes, pivots = {}, {}, {}, {}
     model = kn5.read(source, bind_pose=True, skin_bytes=skin)
@@ -133,18 +180,24 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
     if not layers:
         labels, reference = {}, {}
     elif main:
-        labels, reference, rim_coats = _original(groups, materials, layers, rims, nodes)
+        labels, reference, rim_coats = _original(groups, materials, layers, rims, nodes, pivots)
     else:
         labels = _simplified(groups, materials, reference, nodes)
     cache, images, splits = {}, [], {}
 
     def material(index, layer):
-        if (index, layer) not in cache:
-            finish, textures = garagecoats.material(materials[index], index, layers[layer-1]["coat"], read)
-            cache[index, layer] = len(materials)
+        detail = layer > len(layers)
+        coat = layers[layer-len(layers)-1 if detail else layer-1]["coat"]
+        key = index, coat["color"] if detail else layer
+        if key not in cache:
+            if detail:
+                finish, textures = garagecoats.detail_material(materials[index], index, coat, read)
+            else:
+                finish, textures = garagecoats.material(materials[index], index, coat, read)
+            cache[key] = len(materials)
             materials.append(finish)
             images.extend(textures)
-        return cache[index, layer]
+        return cache[key]
 
     positions = garagecaps.seats(model, donors, caps, main) if caps else {}
     fitted = garagerims.install(model, donors, rim_coats, images, main, rim_paint) if donors else set()
@@ -153,7 +206,10 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
             if key[0] in fitted and id(vertices) in rims:
                 continue
             if ids.any():
-                splits[id(node)] = garagepaint.split(node, ids, material)
+                pieces = garagepaint.split(node, ids, material, skin)
+                splits[id(node)] = pieces
+                if len(pieces) > 1:
+                    aliases.setdefault(node.name, set()).update(p.name for p in pieces[1:])
     if brakes:
         garagebrakes.install(model, (groups, pivots, nodes), brakes, kit, splits, images, read, main)
     if treads:
@@ -174,6 +230,35 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
         if check["size"] != check["end"] or len(check["materials"]) != len(materials):
             raise ValueError("Could not verify painted model")
     return reference, rim_coats
+
+
+def bind_lights(data, aliases):
+    """Duplicate the stock light controls for newly named siblings in the staged car."""
+    key = next((k for k in data if k.casefold() == "lights.ini"), None)
+    if not key or not aliases:
+        return
+    raw = data[key]
+    newline = b"\r\n" if b"\r\n" in raw else b"\n"
+    sections = re.split(rb"(?m)(?=^[ \t]*\[)", raw)
+    counts, matches = {}, []
+    for section in sections:
+        header = re.match(rb"[ \t]*\[(LIGHT|BRAKE)_(\d+)\]", section, re.I)
+        if not header:
+            continue
+        kind = header[1].upper()
+        counts[kind] = max(counts.get(kind, 0), int(header[2])+1)
+        name = re.search(rb"(?im)^[ \t]*NAME[ \t]*=[ \t]*([^;#\r\n]+)", section)
+        if name:
+            source = name[1].rstrip()
+            for sibling in sorted(aliases.get(source.decode("utf-8","replace"), ())):
+                matches.append((kind, section[header.end():name.start(1)] + sibling.encode()
+                                + section[name.start(1)+len(source):]))
+    if matches:
+        additions = []
+        for kind, body in matches:
+            additions.append(b"[%s_%d]" % (kind,counts[kind]) + body.rstrip(b"\r\n") + newline)
+            counts[kind] += 1
+        data[key] = raw + newline + b"".join(additions)
 
 
 def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None, sizes=None, treads=None,
@@ -197,7 +282,8 @@ def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_pain
     reference = None
     donors = garagerims.sources(rims or {})
     kit = garagebrakes.donor(brake_source) if brake_source else None
-    rim_coats = {}
+    rim_coats, aliases = {}, {}
     for source in models:
         reference, rim_coats = _rewrite(source, stage / source.name, layers, read, reference,
-                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads, brakes, kit, stance)
+                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads, brakes, kit, stance, aliases)
+    return aliases

@@ -1,5 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState, type RefObject} from "react";
 import {useStored} from "../hooks/useStored";
+import type {PaintPick} from "../editor/scene/garagePaint";
 import {names, partSize, type Assignments, type Inspection, type PieceInfo, type Role} from "../editor/scene/garageLayout";
 import styles from "./GarageParts.module.css";
 
@@ -18,8 +19,22 @@ function savedGrouping(raw: string, geometry: string, count: number): Assignment
   } catch { return {}; }
 }
 
+function usePartSelection() {
+  const [choice, choose] = useState<Role | number>();
+  const [hit, remember] = useState<{piece:number; paint:PaintPick}>();
+  const [hidden, hide] = useState<Set<number>>(() => new Set());
+  const [solo, isolate] = useState(false);
+  const clear = useCallback(() => {
+    choose(undefined);
+    remember(undefined);
+    hide(new Set());
+    isolate(false);
+  }, []);
+  return {choice, choose, hit, remember, hidden, hide, solo, isolate, clear};
+}
+
 /** An edit is a piece assignment, valid only for this exact revision of the car model. */
-export function useGarageParts(car: string, geometry: string, edited: boolean) {
+export function useGarageParts(car: string, geometry: string, edited: boolean, assembled: boolean) {
   const [profile, setProfile] = useState<PieceInfo[]>([]);
   const [stockCount, setStockCount] = useState(0);
   const [stored, save] = useStored<string>("map2lap.garageParts."+car, "");
@@ -33,22 +48,22 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
     });
     return result;
   }, [assignments, profile]);
-  const [choice, choose] = useState<Role | number>();
-  const [hidden, hide] = useState<Set<number>>(() => new Set());
-  const [solo, isolate] = useState(false);
-  const [spread, setSpread] = useState(.55);
+  const mounted = usePartSelection(), apart = usePartSelection();
+  const {choice, choose, hit, remember, hidden, hide, solo, isolate} = assembled ? mounted : apart;
+  const clearMounted = mounted.clear, clearApart = apart.clear;
+  const [distance, setSpread] = useState(.55);
+  const spread = assembled ? 0 : distance;
   const previous = useRef<PieceInfo[]>([]);
   const report = useCallback((pieces: PieceInfo[], count: number) => {
     const last = previous.current;
     if (last.length !== pieces.length || pieces.some((p,i) => p.stockId !== last[i].stockId || p.label !== last[i].label)) {
-      choose(undefined);
-      hide(new Set());
-      isolate(false);
+      clearMounted();
+      clearApart();
     }
     previous.current = pieces;
     setStockCount(count);
     setProfile(pieces);
-  }, []);
+  }, [clearMounted, clearApart]);
   const picked = typeof choice === "number" && profile[choice] ? choice : undefined;
   const selected = typeof choice === "string" ? choice : picked == null ? undefined : edits[picked] ?? profile[picked].role;
   const inspection = useMemo<Inspection>(() => ({selected, picked, hidden, solo: !!selected && solo, spread, edits}),
@@ -63,10 +78,11 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
     return result;
   }, [profile, edits]);
 
-  const pick = useCallback((piece?: number) => {
+  const pick = useCallback((piece?: number, paint?: PaintPick) => {
     choose(piece);
+    remember(piece != null && paint != null ? {piece,paint} : undefined);
     if (piece == null) isolate(false);
-  }, []);
+  }, [choose, remember, isolate]);
   function visibility(ids: number[], visible: boolean) {
     const next = new Set(hidden);
     for (const id of ids) {
@@ -76,9 +92,14 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
     hide(next);
   }
   function openGroup(role: Role) {
+    // The overview shortcuts open an assembly in the exploded inspector.
     const ids = groups.get(role)!;
-    if (ids.every(id => hidden.has(id))) visibility(ids, true);
-    choose(role);
+    if (ids.every(id => apart.hidden.has(id))) {
+      const visible = new Set(apart.hidden);
+      for (const id of ids) visible.delete(id);
+      apart.hide(visible);
+    }
+    apart.choose(role);
   }
   function focus(role: Role) {
     if (choice === role) pick(); else openGroup(role);
@@ -116,7 +137,8 @@ export function useGarageParts(car: string, geometry: string, edited: boolean) {
     showAll();
   }
   const modelLabel = edited ? "Edited model" : "Original model";
-  return {profile, report, assignments, inspection, groups, modelLabel, pick, focus, openGroup, toggle, togglePiece, inspectPiece,
+  const paintHit = hit && picked === hit.piece ? hit.paint : undefined;
+  return {profile, report, assignments, inspection, groups, modelLabel, pick, paintHit, clearMounted, focus, openGroup, toggle, togglePiece, inspectPiece,
     showAll, assign, reset, isolate, setSpread};
 }
 type Parts = ReturnType<typeof useGarageParts>;
@@ -142,16 +164,44 @@ function useSelectionList(selected: number | Role | undefined, rows: number[] | 
   return list;
 }
 
+function Spread({parts}: {parts: Parts}) {
+  const {spread} = parts.inspection;
+  return <label className="field">
+    <span className="label-row">Exploded view <span className="val">{Math.round(100*spread)}%</span></span>
+    <input type="range" min="0" max="100" step="1" value={Math.round(100*spread)} aria-label="Exploded view"
+           onChange={event => parts.setSpread(event.target.valueAsNumber/100)} />
+  </label>;
+}
+
+export function PaintLayout({parts}: {parts: Parts}) {
+  const {groups,inspection:{hidden}} = parts;
+  return <div className={styles.layout}>
+    <Spread parts={parts}/>
+    <details>
+      <summary>Assembly visibility</summary>
+      <div className={styles.groups}>
+        {roles.filter(role=>groups.has(role)).map(role=>{
+          const visible = groups.get(role)!.some(id=>!hidden.has(id));
+          return <div key={role} className={styles.entry} data-visible={visible}>
+            <button aria-label={(visible ? "Hide " : "Show ")+names[role]} onClick={()=>parts.toggle(role)}>
+              {names[role]}<Eye visible={visible}/>
+            </button>
+          </div>;
+        })}
+      </div>
+    </details>
+    {!!hidden.size && <div className={styles.row}>
+      <span>{hidden.size} hidden</span><button onClick={parts.showAll}>Show all</button>
+    </div>}
+  </div>;
+}
+
 export function PartList({parts}: {parts: Parts}) {
-  const {inspection: {spread, hidden, selected, solo, edits}, groups} = parts;
+  const {inspection: {hidden, selected, solo, edits}, groups} = parts;
   const corrections = Object.keys(edits).length;
   const list = useSelectionList(selected, groups);
   return <div className={styles.parts}>
-    <label className="field">
-      <span className="label-row">Exploded view <span className="val">{Math.round(100*spread)}%</span></span>
-      <input type="range" min="0" max="100" step="1" value={Math.round(100*spread)} aria-label="Exploded view"
-             onChange={event => parts.setSpread(event.target.valueAsNumber/100)} />
-    </label>
+    <Spread parts={parts}/>
     <div className={styles.row}>
       <strong>Assemblies <span>{groups.size}</span></strong>
       <button onClick={parts.showAll} disabled={!hidden.size && !selected}>Show all</button>

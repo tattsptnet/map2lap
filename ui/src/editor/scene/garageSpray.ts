@@ -1,7 +1,7 @@
 import type {Wheel} from "./raceCarAssets";
 import type {GarageHover} from "./garageHover";
 import * as THREE from "three";
-import {paintValues, rgb, type Coats, type Finish, type PaintRange, type PaintRegion} from "./garagePaint";
+import {paintValues, rgb, type Coats, type Finish, type PaintPick, type PaintRange, type PaintRegion} from "./garagePaint";
 
 type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
 type Insert = {mesh: Surface; corner: Wheel["corner"]; counts: number[]; start: number; revision: string;
@@ -61,6 +61,133 @@ export function lacquer(coat: Finish, map: THREE.Texture | null, masked: boolean
   return mat;
 }
 
+/** Preserve the original carbon detail shader while changing the diffuse pigment. */
+function skinCoat(base: THREE.MeshStandardMaterial, coat: Finish, pigment: string) {
+  const mat = new THREE.MeshPhysicalMaterial({...paintValues(coat), map:base.map});
+  mat.customProgramCacheKey = () => "garage-skin";
+  mat.onBeforeCompile = (shader, renderer) => {
+    base.onBeforeCompile(shader, renderer);
+    const key = rgb(pigment);
+    shader.uniforms.skinKey = {value:new THREE.Vector3().fromArray(key).divideScalar(Math.max(...key))};
+    shader.uniforms.skinTarget = {value:new THREE.Vector3().fromArray(rgb(coat.color)).divideScalar(Math.max(...key))};
+    // Same sRGB colour ratios, alpha and edge falloff as garagecoats._recolour.
+    shader.fragmentShader = "uniform vec3 skinKey, skinTarget;\n" +
+      shader.fragmentShader.replace("#include <map_fragment>", `
+        #include <map_fragment>
+        vec3 encoded = sRGBTransferOETF(vec4(sampledDiffuseColor.rgb, 1.)).rgb;
+        float peak = max(max(encoded.r, encoded.g), encoded.b);
+        vec3 delta = abs(encoded / max(peak, 1./255.) - skinKey);
+        float error = max(max(delta.r, delta.g), delta.b);
+        float weight = clamp((.36-error)/.18, 0., 1.) * clamp((sampledDiffuseColor.a-.5)*4., 0., 1.);
+        diffuseColor.rgb = sRGBTransferEOTF(vec4(mix(encoded, min(vec3(1.), skinTarget*peak), weight), 1.)).rgb;
+      `);
+  };
+  return mat;
+}
+
+/** Tint the original thread texture around its mean brightness, as in garagecoats._weave. */
+function carbonCoat(map: THREE.Texture, coat: Finish, original: string, weave?: THREE.Texture | null, repeat=1) {
+  const mat = new THREE.MeshPhysicalMaterial({...paintValues(coat), map});
+  mat.customProgramCacheKey = () => weave ? "garage-weave-detail" : "garage-weave";
+  mat.onBeforeCompile = shader => {
+    const mid = new THREE.Vector3().fromArray(rgb(original)).dot(new THREE.Vector3(.299,.587,.114));
+    // Keep a nonzero range for shadows and highlights even on black or white maps.
+    shader.uniforms.weaveMid = {value:THREE.MathUtils.clamp(mid,1,254)/255};
+    shader.uniforms.weaveTint = {value:new THREE.Vector3().fromArray(rgb(coat.color)).divideScalar(255)};
+    if (weave) {
+      shader.uniforms.weaveMap = {value:weave};
+      shader.uniforms.weaveRepeat = {value:repeat};
+    }
+    shader.fragmentShader = "uniform vec3 weaveTint; uniform float weaveMid;\n" +
+      (weave ? "uniform sampler2D weaveMap; uniform float weaveRepeat;\n" : "") +
+      shader.fragmentShader.replace("#include <map_fragment>", `
+        #include <map_fragment>
+        vec3 thread = ${weave ? "texture2D(weaveMap, vMapUv * weaveRepeat).rgb" : "sampledDiffuseColor.rgb"};
+        float grey = dot(sRGBTransferOETF(vec4(thread,1.)).rgb,vec3(.299,.587,.114));
+        vec3 tinted = weaveTint * min(grey/weaveMid,1.) + (vec3(1.)-weaveTint)*max(0.,(grey-weaveMid)/(1.-weaveMid));
+        vec3 fibre = sRGBTransferEOTF(vec4(tinted,1.)).rgb;
+        ${weave ? "diffuseColor.rgb *= mix(fibre,vec3(1.),sampledDiffuseColor.a);" : "diffuseColor.rgb = fibre;"}
+      `);
+  };
+  return mat;
+}
+
+type Grain = {weave?:THREE.Texture | null; repeat?:number; detailMid?:number};
+
+/** Match garagecoats.detail_material. Keep the texture's contrast without a second layer of dark pigment. */
+export function tintedPart(base: THREE.MeshStandardMaterial, color: string, spec?: Grain) {
+  const mat = base.clone();
+  mat.color.set(0xffffff);
+  if (!base.map) {
+    mat.color.set(color);
+    return mat;
+  }
+  const grain = spec?.weave && spec.detailMid != null;
+  mat.customProgramCacheKey = () => grain ? "garage-grain" : "garage-detail-"+base.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (grain) {
+      shader.uniforms.grainMap = {value:spec.weave};
+      shader.uniforms.grainRepeat = {value:spec.repeat ?? 1};
+      shader.uniforms.grainMid = {value:spec.detailMid};
+      shader.fragmentShader = "uniform sampler2D grainMap; uniform float grainRepeat; uniform float grainMid;\n"+shader.fragmentShader;
+    } else base.onBeforeCompile(shader, renderer);
+    shader.uniforms.partTint = {value:new THREE.Vector3().fromArray(rgb(color)).divideScalar(255)};
+    shader.fragmentShader = "uniform vec3 partTint;\n"+shader.fragmentShader.replace("#include <map_fragment>", `
+      #include <map_fragment>
+      vec3 originalRGB = sRGBTransferOETF(vec4(sampledDiffuseColor.rgb, 1.)).rgb;
+      float value = dot(originalRGB, vec3(.299, .587, .114));
+      float relief = .45 + .55 * sqrt(value/(.25 + .75*value));
+      diffuseColor.rgb = sRGBTransferEOTF(vec4(partTint * relief, 1.)).rgb;
+      ${grain ? `
+        vec3 grainRGB = sRGBTransferOETF(texture2D(grainMap, vMapUv * grainRepeat)).rgb;
+        float contrast = (dot(grainRGB, vec3(.299,.587,.114))-grainMid)/max(grainMid,.1);
+        float shade = min(1., .94 + .4*contrast);
+        vec3 grainLight = sRGBTransferEOTF(vec4(vec3(shade),1.)).rgb;
+        diffuseColor.rgb *= mix(grainLight,vec3(1.),sampledDiffuseColor.a);
+      ` : ""}
+    `);
+  };
+  return mat;
+}
+
+/** Read one cutout texel without unpacking e.g. a whole DXT5 grille on every hover. Pure. */
+function cutout(map: THREE.Texture, uv: THREE.Vector2, cutoff: number) {
+  if (!(map instanceof THREE.DataTexture || map instanceof THREE.CompressedTexture) || !map.image) return false;
+  const {width,height} = map.image;
+  const {x:u,y:v} = map.transformUv(uv.clone());
+  const x = Math.min(width-1,Math.floor(u*width)), y = Math.min(height-1,Math.floor(v*height));
+  if (map instanceof THREE.DataTexture && map.image.data && map.format === THREE.RGBAFormat && map.type === THREE.UnsignedByteType)
+    return map.image.data[4*(y*width+x)+3] < cutoff*255;
+  if (!(map instanceof THREE.CompressedTexture)) return false;
+  // Both DDS formats store alpha in the first eight bytes of each 4x4 block.
+  const pixels = map.mipmaps[0].data;
+  const block = 16*((y>>2)*Math.ceil(width/4)+(x>>2));
+  const i = (y%4)*4+x%4;
+  if (map.format === THREE.RGBA_S3TC_DXT3_Format)
+    return ((pixels[block+(i>>1)] >> (4*(i%2))) & 15) < cutoff*15;
+  if (map.format !== THREE.RGBA_S3TC_DXT5_Format) return false;
+  const a = pixels[block], b = pixels[block+1], byte = block+2+(3*i>>3);
+  const k = ((pixels[byte] | pixels[byte+1]<<8) >> (3*i%8)) & 7;
+  // DXT5 uses six interpolants or four plus fully transparent and opaque.
+  const steps = a > b ? 7 : 5;
+  const alpha = k === 0 ? a : k === 1 ? b : k > steps ? (k-6)*255 : a+(b-a)*(k-1)/steps;
+  return alpha < cutoff*255;
+}
+
+/** Skip holes in the visible surface before testing the distance to a decal film. */
+export function paintHit(hits: THREE.Intersection[], painting = true) {
+  let front: number | undefined;
+  for (const hit of hits) {
+    const material = (hit.object as Surface).material;
+    if (material.alphaTest && material.map && hit.uv && cutout(material.map,hit.uv,material.alphaTest)) continue;
+    if (!painting) return hit;
+    front ??= hit.distance;
+    // At grazing angles a decal a few millimetres above the shell can be a centimetre away along the ray.
+    if (hit.distance - front > .015) break;
+    if (hit.object.userData.paintDetail || !/decal|sponsor|sticker|logo/i.test(material.name)) return hit;
+  }
+}
+
 /** Bounds of just the painted triangles. A welded piece can also contain other panels. Pure. */
 function regionBounds({index, attributes}: THREE.BufferGeometry, runs: number[]) {
   const box = new THREE.Box3(), vertex = new THREE.Vector3();
@@ -93,17 +220,24 @@ export class Spray {
   readonly painted = new Map<Surface, PaintedSurface>();
   private readonly batches: {source: Surface; copy: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial[]>;
     zones: Zone[]; material: number; partition?: string; slots?: Uint32Array; insert?: Insert}[] = [];
-  private readonly finishes = new Map<string, THREE.MeshPhysicalMaterial>();
+  private readonly finishes = new Map<string, THREE.MeshStandardMaterial>();
 
-  add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length, insert?: Insert) {
-    if (!rows?.length) return;
+  add(source: Surface, material: number, pieces: number, rows?: PaintRange[], wheel?: Wheel, start = this.regions.length,
+      insert?: Insert, details?: {start:number; rows:PaintRange[]}) {
+    if (!rows?.length && !details) return;
+    if (details) source.userData.paintDetail = true;
     if (wheel) this.wheels.set(wheel.corner, wheel);
-    const zones = rows.map(([piece, zone, runs, hardware, axle], i) => {
-      const id = start+i;
+    const collect = (entries:PaintRange[], first:number, tint:boolean) => entries.map(([piece, zone, runs, hardware, axle], i) => {
+      const id = first+i;
       const box = regionBounds(source.geometry, runs);
       this.boxes[id] = box;
-      this.regions[id] = {piece: pieces+piece, zone, hardware, axle, material, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
+      this.regions[id] = {piece: pieces+piece, zone, hardware, axle, material, tint,
+        span:box.min.distanceTo(box.max), centreX:(box.min.x+box.max.x)/2, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
         sidewall: zone === "tyres" && !!wheel?.sidewall};
+      if (zone === "grille") {
+        // Upright bars are tall and narrow in front view, unlike the surrounding rings.
+        this.regions[id].slat = box.max.y-box.min.y > 2*(box.max.x-box.min.x);
+      }
       if (zone === "rims" && wheel) {
         const [,y,z] = wheel.pivot;
         // A central island takes precedence over the whole face. Individual
@@ -114,6 +248,8 @@ export class Spray {
       if (insert) this.regions[id].fitted = {index: insert.start+i, revision: insert.revision, color: insert.color};
       return {id, runs};
     });
+    const zones = collect(rows ?? [],start,false);
+    if (details) zones.push(...collect(details.rows,details.start,true));
     const geometry = new THREE.BufferGeometry();
     for (const [k,v] of Object.entries(source.geometry.attributes)) geometry.setAttribute(k, v);
     const copy = new THREE.Mesh(geometry, [] as THREE.MeshStandardMaterial[]);
@@ -185,25 +321,32 @@ export class Spray {
   pick(ray: THREE.Raycaster, stock: THREE.Group, rims: Map<Surface, Wheel["corner"]>, caps: THREE.Group) {
     stock.updateWorldMatrix(true, true);
     caps.updateWorldMatrix(true, true);
-    const objects = stock.children.filter(mesh => !this.hidden.has(mesh));
-    const hit = ray.intersectObjects([...objects, ...caps.children], false)[0];
+    const objects = stock.children.filter(mesh => !this.hidden.has(mesh) &&
+      (mesh.visible || this.painted.has(mesh as Surface)));
+    const hits = ray.intersectObjects(caps.visible ? [...objects, ...caps.children] : objects, false);
+    const hit = paintHit(hits);
     if (hit?.faceIndex == null) return;
     if (hit.object.parent === caps) return hit.object.name as Wheel["corner"];
-    const batch = this.batches.find(b => b.source === hit.object);
-    const index = hit.faceIndex*3;
+    return this.resolve(hit.object as Surface,hit.faceIndex*3,rims,hit.object.worldToLocal(hit.point));
+  }
+
+  /** Translate a hit in either layout back to the exact source triangle. */
+  resolve(surface: Surface, index: number, rims: Map<Surface, Wheel["corner"]>, point: THREE.Vector3): PaintPick | undefined {
+    if (surface.userData.brake) return {brake:surface.userData.brake,corner:surface.userData.corner};
+    if (surface.userData.cap) return surface.userData.cap;
+    const batch = this.batches.find(b => b.source === surface);
     const zone = batch?.zones.find(({runs}) => {
       for (let i=0; i<runs.length; i+=2) if (index >= runs[i] && index < runs[i]+runs[i+1]) return true;
       return false;
     });
-    const corner = this.inserts.get(hit.object)?.corner ?? rims.get(hit.object as Surface);
+    const corner = this.inserts.get(surface)?.corner ?? rims.get(surface);
     const wheel = corner && this.wheels.get(corner);
     // Keep individual fasteners and isolated caps pickable. On a continuous
     // face or decal plane the central tenth of the tyre radius opens Caps.
     if (wheel && (!zone || this.regions[zone.id].area !== "hub")) {
-      const p = hit.object.worldToLocal(hit.point);
-      if (Math.hypot(p.y-wheel.pivot[1], p.z-wheel.pivot[2]) <= .11*wheel.radius) return corner;
+      if (Math.hypot(point.y-wheel.pivot[1], point.z-wheel.pivot[2]) <= .11*wheel.radius) return corner;
     }
-    return zone && !this.regions[zone.id].hardware ? zone.id : undefined;
+    return zone?.id;
   }
 
   preview(ids: number[], hover: GarageHover) {
@@ -218,7 +361,8 @@ export class Spray {
     }
   }
 
-  apply(coats: Coats, paints: {detail: string | null; shader: string}[], original = false,
+  apply(coats: Coats, paints: (Grain & {detail: string | null; shader: string; pigment?:string | null;
+        baseColor?:string | null})[], original = false,
         rims?: ReadonlyMap<Surface, Wheel["corner"]>, hideRims = false) {
     this.painted.clear();
     const used = new Set<string>();
@@ -239,11 +383,18 @@ export class Spray {
       const slots = new Map<string, number>();
       const assignments = active.map(({id}) => {
         const coat = coats[id];
-        const key = source.material.uuid + JSON.stringify(coat);
+        const tint = this.regions[id].tint;
+        const key = source.material.uuid + (tint ? "tint"+coat.color : JSON.stringify(coat));
         used.add(key);
-        if (!this.finishes.has(key))
-          this.finishes.set(key, lacquer(coat, source.material.map, insert?.masked ?? !!paints[material]?.detail,
-            paints[material]?.shader === "ksTyres", source.material.alphaTest));
+        if (!this.finishes.has(key)) {
+          const spec = paints[material], base = source.material;
+          const finish = tint ? tintedPart(base,coat.color,spec)
+            : this.regions[id].zone === "carbon" && base.map && spec?.baseColor
+            ? carbonCoat(base.map,coat,spec.baseColor,spec.weave,spec.repeat)
+            : !coat.cover && spec?.pigment && base.map ? skinCoat(base,coat,spec.pigment)
+            : lacquer(coat,base.map,insert?.masked ?? !!spec?.detail,spec?.shader === "ksTyres",base.alphaTest);
+          this.finishes.set(key, finish);
+        }
         if (!slots.has(key)) slots.set(key, materials.push(this.finishes.get(key)!)-1);
         return slots.get(key)!;
       });

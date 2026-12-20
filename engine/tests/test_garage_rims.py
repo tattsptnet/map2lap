@@ -248,12 +248,15 @@ class GarageRimsTest(unittest.TestCase):
         brand, = brands["items"]
         self.assertEqual(brand["name"], "Test motors")
         self.paint["caps"] = {"LF": dict(color="#121212", symbol="upload", image=brand["image"], diameter=68),
-                              "RF": dict(color="#337788", symbol="none", diameter=60)}
+                              "RF": dict(color="#337788", symbol="none", diameter=60, matchRim=True)}
         result = garage.cap_preview(self.ac, self.request)
         self.assertEqual(set(result), {"LF", "RF"})
         img = Image.open(BytesIO(base64.b64decode(result["LF"]["image"].split(",")[1])))
         self.assertEqual(img.getpixel((128, 128))[:3], (255, 0, 0))
         copy = self.root.parent / garage.install(self.ac, self.request)["id"]
+        draft,_ = garage.serve(self.ac,"/api/garage/"+copy.name+"/draft")
+        self.assertEqual(draft["paint"]["caps"],self.paint["caps"])
+        self.assertEqual(draft["paint"]["rims"],self.paint["rims"])
         for path in copy.glob("*.kn5"):
             model = kn5.read(path)
             for i, wheel in enumerate(model["root"].children):

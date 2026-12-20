@@ -1,6 +1,9 @@
 .parts { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
-.parts input { cursor: pointer; }
-.parts button { border: none; background: none; color: inherit; }
+.layout { display: grid; flex: none; gap: 8px; font-size: 13px; }
+.layout summary { cursor: pointer; color: var(--muted); font-weight: 550; }
+.layout .groups { max-height: 23vh; margin-top: 8px; }
+.layout button, .parts button { border: none; background: none; color: inherit; }
+.layout input, .parts input { cursor: pointer; }
 .row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .row strong { font-size: 14px; }
 .row span { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: normal; }

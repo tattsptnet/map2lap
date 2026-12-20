@@ -104,14 +104,19 @@ def _calipers(islands, pivot):
     return selected
 
 
+def piece_flags(role, vertices, indices, pieces, pivot):
+    """Identify the islands already owned by the brake editor. Pure."""
+    if role != "calipers":
+        return [True]*len(pieces)
+    starts = np.cumsum([count//3 for count, _, _ in pieces])
+    return _calipers([vertices[f.ravel(), :3] for f in np.split(indices, starts[:-1])], pivot)
+
+
 def draws(part, vertices, indices, pivot, hints):
     """Split consecutive brake and hub islands without shifting the original inspector IDs. Pure."""
     part = part.copy()
     role = part.pop("brake")
-    flags = [True]*len(part["pieces"])
-    if role == "calipers":
-        starts = np.cumsum([count//3 for count, _, _ in part["pieces"]])
-        flags = _calipers([vertices[f.ravel(), :3] for f in np.split(indices, starts[:-1])], pivot)
+    flags = piece_flags(role, vertices, indices, part["pieces"], pivot)
     start = first = 0
     pieces = []
     for (count, label, evidence), brake in zip(part["pieces"], flags, strict=True):
@@ -311,19 +316,36 @@ def install(model, batches, design, source, splits, images, read, main):
     """Install a kit or just recolour stock brakes under the existing AC animation and glow names."""
     targets, pivots = _parts(model, batches)
     table = model["materials"]
-    imported = garagerims.import_material(table, images, "M2LB")
+    imported = garagerims.import_material(table, images, "M2LB", garagecoats.detail_material)
     cache = {}
+
+    def hubs(part, corner):
+        if part.hub is None:
+            return []
+        if part.original not in splits:
+            return [part.hub]
+        # A painted hub can already have several materials. Keep those
+        # islands and strip only the caliper from the unpainted remainder.
+        keep = []
+        for node in splits[part.original]:
+            points = node.vertices["pos"] @ part.frame[:3,:3] + part.frame[3,:3]
+            caliper, hub = _separate(node, points, node.indices.reshape(-1,3), pivots[corner])
+            if caliper is None:
+                keep.append(node)
+            elif hub:
+                keep.append(hub)
+        return keep
 
     def material(part, c, role):
         colour = design.get(role, {}).get(c) if part.solid else None
-        coat = dict(color=colour.upper(), finish="gloss", gloss=80, metal=0, flakes=0, clear=35) if colour else None
+        coat = dict(color=colour.upper()) if colour else None
         if source:
             return imported(part.material, source[2], coat)
         if not coat:
             return part.node.material
         key = part.node.material, colour
         if key not in cache:
-            finish, extra = garagecoats.material(part.material, len(table), coat, read)
+            finish, extra = garagecoats.detail_material(part.material, len(table), coat, read)
             cache[key] = len(table)
             table.append(finish)
             images.extend(extra)
@@ -332,7 +354,7 @@ def install(model, batches, design, source, splits, images, read, main):
     if source:
         for c, role, old, inserts, transform in _fitted(targets, pivots, source, main):
             for part in old:
-                splits[part.original] = [part.hub] if part.hub else []
+                splits[part.original] = hubs(part, c)
             frame = transform @ np.linalg.inv(old[0].frame)
             for i, part in enumerate(inserts):
                 name = old[0].node.name if not i else f"M2LB_{role}_{c}_{i}"
@@ -347,4 +369,4 @@ def install(model, batches, design, source, splits, images, read, main):
                 for part in group:
                     if part.solid:
                         painted = replace(part.node, material=material(part,c,role))
-                        splits[part.original] = [part.hub, painted] if part.hub else [painted]
+                        splits[part.original] = [*hubs(part, c), painted]

@@ -17,6 +17,86 @@ def base_colour(raw):
         return "#%02X%02X%02X" % colour
 
 
+def solid_panels(material, textures, vertices, indices, zones):
+    """Sample the embedded mask on each painted panel, independent of neighbouring panels. Pure."""
+    slots = {k: fn.casefold() for k, _, fn in material.maps}
+    raw = textures.get(slots.get("txDiffuse"))
+    if not raw:
+        return {}
+    if zones[0][1] != "grille" and (
+            garagepaint.material_kind(material) != "body" or carbon_skin(material)
+            or "txDetail" not in slots or not any(k == "useDetail" and v for k, v, *_ in material.props)):
+        return {}
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            mask = np.asarray(image.convert("RGBA"))
+    except (OSError, ValueError, NotImplementedError):
+        return {}
+    colours = {}
+    for i, (_, _, runs, *_) in enumerate(zones):
+        faces = np.vstack([indices[b//3:(b+n)//3] for b,n in zip(runs[::2],runs[1::2])])
+        uv = vertices[faces, 6:8]
+        # Check centres and corners inset towards the centre to avoid the neighbouring
+        # UV island at a seam. Any visible artwork or exposed paint keeps the mask.
+        centre = uv.mean(axis=1, keepdims=True)
+        probes = np.concatenate((centre, .75*uv + .25*centre), axis=1).reshape(-1,2)
+        if not np.isfinite(probes).all():
+            continue
+        x,y = ((probes % 1) * mask.shape[1::-1]).astype(int).T
+        pixels = mask[y,x]
+        # Allow one RGB565 quantisation step of DDS noise in a solid opaque panel.
+        if pixels[:,3].min() == 255 and np.ptp(pixels[:,:3], axis=0).max() <= 8:
+            colours[i] = "#%02X%02X%02X" % tuple(np.median(pixels[:,:3], axis=0).astype(int))
+    return colours
+
+
+def carbon_skin(material):
+    """Check for a painted shell with exposed carbon underneath its livery. Pure."""
+    return (any(k == "txDetail" and "carbon" in fn.casefold() for k, _, fn in material.maps)
+            and garagepaint.material_kind(material) == "body")
+
+
+def skin_pigment(raw):
+    """Find a dominant opaque colour in a carbon skin, ignoring shading and neutral print. Pure."""
+    if not raw:
+        return None
+    with Image.open(BytesIO(raw)) as image:
+        # Sample a small grid without averaging adjacent stickers into the paint.
+        sample = np.asarray(image.resize((128, 128), Image.Resampling.NEAREST).convert("RGBA")).reshape(-1, 4)
+    rgb = sample[:, :3].astype(np.float32)
+    peak = rgb.max(axis=1)
+    # Opaque, saturated paint only. Grey and very dark liveries are ambiguous.
+    valid = (sample[:, 3] >= 192) & (peak >= 64) & (peak - rgb.min(axis=1) > .4 * peak)
+    colours = rgb[valid]
+    if not len(colours):
+        return None
+    # Group similar channel ratios across shadows and DDS compression. A logo
+    # alone rarely spans a tenth of the atlas. Multicolour skins can fall back.
+    ratios = colours / peak[valid, None]
+    keys = np.rint(ratios * 6).astype(int) @ [49, 7, 1]
+    matches = keys == np.bincount(keys).argmax()
+    if matches.sum() < len(sample) / 10:
+        return None
+    return "#%02X%02X%02X" % tuple(np.median(colours[matches], axis=0).astype(int))
+
+
+def _recolour(raw, pigment, colour):
+    """Replace the main skin pigment at full resolution, retaining the original alpha. Pure."""
+    key, target = (np.array(list(bytes.fromhex(c[1:])), dtype=np.float32) for c in (pigment, colour))
+    with Image.open(BytesIO(raw)) as image:
+        pixels = np.array(image.convert("RGBA"))
+    # Limit float buffers on 4K atlases. Match the preview shader in garageSpray.ts.
+    for start in range(0, len(pixels), 128):
+        strip = pixels[start:start+128]
+        rgb = strip[..., :3].astype(np.float32)
+        peak = rgb.max(axis=2, keepdims=True)
+        error = np.abs(rgb / np.maximum(peak, 1) - key / key.max()).max(axis=2, keepdims=True)
+        # Feather colour edges across compression noise, leaving low-alpha carbon intact.
+        weight = np.clip((.36 - error) / .18, 0, 1) * np.clip((strip[..., 3:4].astype(np.float32)/255 - .5)*4, 0, 1)
+        strip[..., :3] = np.rint(rgb + weight * (np.minimum(255, target * (peak / key.max())) - rgb))
+    return Image.fromarray(pixels)
+
+
 def coat_name(index, coat):
     """Encode the controls so the copied model can reopen in the same studio lighting. Pure."""
     fields = [coat["color"][1:], coat["finish"], *(str(coat[k]) for k in garagepaint.CONTROLS)]
@@ -85,6 +165,24 @@ def tint(coat, image, *, tyre=False):
     return Image.fromarray(pixels)
 
 
+def _weave(raw, colour):
+    """Map the mean thread brightness to the requested sRGB colour, preserving alpha. Pure."""
+    mean = np.array(list(bytes.fromhex(base_colour(raw)[1:])), dtype=np.float32)
+    target = np.array(list(bytes.fromhex(colour[1:])), dtype=np.float32)
+    weights = np.array([.299, .587, .114], dtype=np.float32)
+    pivot = np.clip(mean @ weights, 1, 254)
+    with Image.open(BytesIO(raw)) as image:
+        pixels = np.array(image.convert("RGBA"))
+    # Keep black gaps and bright fibres on either side of the tint. Match garageSpray.ts.
+    for start in range(0,len(pixels),128):
+        rgb = pixels[start:start+128, :, :3]
+        grey = (rgb.astype(np.float32) @ weights)[..., None]
+        shade = np.minimum(grey / pivot, 1)
+        highlight = np.maximum(0, (grey - pivot) / (255 - pivot))
+        rgb[:] = np.rint(target * shade + (255 - target) * highlight)
+    return Image.fromarray(pixels)
+
+
 def _dds(image):
     """BGRA8 with a full mip chain. The independent paint alpha must not premultiply the colour. Pure."""
     raw = BytesIO()
@@ -103,6 +201,75 @@ def _dds(image):
     return bytes(header) + b"".join(levels)
 
 
+def preview_detail(raw):
+    """Supply missing DDS mip levels for the showroom's repeating detail maps. Pure."""
+    if not raw.startswith(b"DDS ") or len(raw) < 128 or struct.unpack_from("<I", raw, 28)[0] > 1:
+        return raw
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            return _dds(image.convert("RGBA"))
+    except (OSError, ValueError, NotImplementedError):
+        return raw  # Leave formats supported only by the browser to the DDS loader.
+
+
+def grain_mid(colour):
+    """Mean sRGB luminance of a repeating detail texture. Pure."""
+    r,g,b = bytes.fromhex(colour[1:])
+    return (.299*r + .587*g + .114*b)/255
+
+
+def _grain(raw):
+    """Neutral relief around the original grain's mean, preserving the specular mask. Pure."""
+    mid = grain_mid(base_colour(raw))
+    with Image.open(BytesIO(raw)) as image:
+        pixels = np.array(image.convert("RGBA"))
+    for start in range(0,len(pixels),128):
+        rgb = pixels[start:start+128,:,:3]
+        grey = rgb.astype(np.float32) @ np.array([.299,.587,.114],dtype=np.float32)/255
+        # Leave headroom for light threads. Bound the gain near black so
+        # compression noise on a flat plastic texture stays inconspicuous.
+        relief = np.minimum(1, .94 + .4*(grey-mid)/max(mid,.1))
+        rgb[:] = np.rint(255*relief[...,None])
+    return Image.fromarray(pixels)
+
+
+def detail_material(source, index, coat, read):
+    """Tint trim and brake surfaces while retaining shading, grain, masks and shader properties."""
+    name = f"M2LT_{index}_{coat['color'][1:]}"
+    filename = name+".dds"
+    slots = {k:fn for k,_,fn in source.maps}
+    raw = read(slots["txDiffuse"]) if "txDiffuse" in slots else None
+    if raw:
+        with Image.open(BytesIO(raw)) as image:
+            pixels = np.array(image.convert("RGBA"))
+        target = np.frombuffer(bytes.fromhex(coat["color"][1:]), dtype=np.uint8)
+        # Keep contrast on dark springs and grilles without losing the tint
+        # on black trim. Work in strips to bound memory on large shared maps.
+        for start in range(0,len(pixels),128):
+            rgb = pixels[start:start+128,:,:3]
+            grey = rgb.astype(np.float32) @ np.array([.299,.587,.114], dtype=np.float32)
+            # Compress the range of baked shadows. Dark rotor grooves still
+            # contrast with the face without multiplying two dark pigments.
+            value = grey/255
+            shade = .45 + .55*np.sqrt(value/(.25 + .75*value))
+            rgb[:] = np.rint(target * shade[...,None])
+        tinted = Image.fromarray(pixels)
+    else:
+        tinted = Image.new("RGBA",(4,4),coat["color"])
+    images = [(filename,_dds(tinted))]
+    bindings = {"txDiffuse": filename}
+    if "txDetail" in slots and any(k=="useDetail" and v for k,v,*_ in source.props):
+        detail = read(slots["txDetail"])
+        if detail:
+            bindings["txDetail"] = name+"_grain.dds"
+            images.append((bindings["txDetail"],_dds(_grain(detail))))
+    maps = [(k,pos,bindings.get(k,fn)) for k,pos,fn in source.maps]
+    if "txDiffuse" not in slots:
+        maps.append(("txDiffuse",0,filename))
+    # Keep the glass, metal and interior labels used to light a reopened copy.
+    return replace(source,name=source.name+"_"+name,maps=maps), images
+
+
 def material(source, index, coat, read):
     """Return a new material and DDS. A masked livery keeps its own diffuse, scratches and damage."""
     name = coat_name(index, coat)
@@ -113,18 +280,33 @@ def material(source, index, coat, read):
 
     # A spring can be a cylinder with gaps cut out by the diffuse alpha.
     cover = coat.get("cover") and not source.alpha_tested
+    # Suspension hardware can share a carbon atlas and explicitly requests a solid coat.
+    carbon = None if cover else garagepaint.carbon_slot(source)
 
     def diffuse(slot):
         raw = read(slots[slot]) if slot in slots and not cover else None
         return _diffuse(coat, raw, tyre=tyre)
 
-    swatch = _swatch(coat) if detail else diffuse("txDiffuse")
+    raw = read(slots["txDiffuse"]) if detail and not cover and "txDiffuse" in slots and carbon_skin(source) else None
+    pigment = skin_pigment(raw)
+    if carbon:
+        thread = read(slots[carbon])
+        if not thread:
+            raise ValueError("Missing carbon weave texture")
+        swatch = _weave(thread, coat["color"])
+    elif pigment:
+        detail = False
+        swatch = _recolour(raw, pigment, coat["color"])
+    else:
+        swatch = _swatch(coat) if detail else diffuse("txDiffuse")
     slot = "txDetail" if detail else "txDiffuse"
     filename = name + ".dds"
     maps = [(k, pos, filename if k == slot else fn) for k, pos, fn in source.maps]
     if slot not in slots:
         maps.append((slot, 0, filename))
     values = _values(coat)
+    if pigment or carbon:
+        del values["detailUVMultiplier"]  # Keep the original carbon weave scale.
     props = [(k, values.get(k, v), *rest) for k, v, *rest in source.props]
     images = [(filename, _dds(swatch))]
     if tyre and "txBlur" in slots:

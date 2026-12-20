@@ -272,7 +272,7 @@ def fit(model, donors, build, *, main):
     return changed
 
 
-def import_material(table, added, prefix):
+def import_material(table, added, prefix, paint=garagecoats.material):
     """Copy donor maps under content-based names, keeping each paint finish distinct."""
     cache, textures = {}, {}
 
@@ -292,7 +292,7 @@ def import_material(table, added, prefix):
             maps.append((slot, pos, filename))
         finish = replace(source, name=f"{prefix}_{len(table)}_{source.name}", maps=maps)
         if coat:
-            finish, extra = garagecoats.material(finish, len(table), coat, textures.get)
+            finish, extra = paint(finish, len(table), coat, textures.get)
             added.extend(extra)
         cache[key] = len(table)
         table.append(finish)

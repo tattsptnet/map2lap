@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from garage_fixture import make_e30
@@ -141,6 +142,52 @@ class GarageTest(unittest.TestCase):
         self.assertEqual(garage.install(self.ac, request | {"final":"long"}), out)
         for path in copy.glob("*.kn5"):
             self.assertEqual(path.read_bytes(), (self.root.parent/full["id"]/path.name).read_bytes())
+
+    def test_save_updates_only_this_id_and_save_as_always_creates_a_copy(self):
+        first = garage.install(self.ac, self.choice)
+        name = first["id"]
+        url = f"/api/garage/{name}/draft"
+        draft = garage.serve(self.ac, url)[0]
+        changed = self.choice | dict(front="race")
+        request = changed | dict(replace=name, revision=draft["revision"])
+        updated = garage.install(self.ac, request)
+        self.assertEqual(updated["id"], name)
+        self.assertNotEqual(updated["name"], first["name"])
+        folder = self.root.parent/name
+        self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
+        self.assertEqual(garage.read_data(folder), physics.tune(self.data, "race", "gt", "short")[0])
+        self.assertTrue((folder/"sfx"/(name+".bank")).exists())
+        with self.assertRaises(garage.InstallConflict):
+            garage.install(self.ac, request)
+        again = garage.install(self.ac, self.choice)
+        self.assertNotEqual(again["id"], name)
+        self.assertEqual(garage.install(self.ac, self.choice), again)
+        copy = garage.install(self.ac, self.choice | dict(saveAs=True))
+        self.assertNotIn(copy["id"], (name,again["id"]))
+        self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
+        self.assertEqual(garage.read_data(self.root), self.data)
+
+    def test_save_rejects_foreign_or_changed_target_and_rolls_back_a_failed_publish(self):
+        name = garage.install(self.ac, self.choice)["id"]
+        folder = self.root.parent/name
+        draft = garage.serve(self.ac, f"/api/garage/{name}/draft")[0]
+        request = self.choice | dict(front="race", replace=name, revision=draft["revision"])
+        for target in (self.root.name, "../"+name, "m2l_e30_0000000000"):
+            with self.assertRaises(garage.InstallConflict):
+                garage.install(self.ac, request | dict(replace=target))
+        rename = Path.rename
+        def locked(stage, target):
+            if target == folder and stage.name == name and stage.parent.name.startswith(".m2l-garage-"):
+                raise PermissionError("locked")
+            return rename(stage, target)
+        with patch.object(Path, "rename", locked), self.assertRaises(PermissionError):
+            garage.install(self.ac, request)
+        self.assertEqual(garage.serve(self.ac, f"/api/garage/{name}/draft")[0], draft)
+        extra = folder/"custom.ini"
+        extra.write_text("external")
+        with self.assertRaises(garage.InstallConflict):
+            garage.install(self.ac, request)
+        self.assertEqual(extra.read_text(), "external")
 
     def test_delete_owns_only_the_selected_export(self):
         before = garage._contents(self.root, self.choice["skin"])

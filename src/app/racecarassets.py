@@ -123,12 +123,14 @@ def geometry(path, *, showroom, hints=True, sizes=None):
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagebrakes, garagepaint, garagerims, garagesidewall, garagesize, garagetread
+        from app import garageassemblies, garagebrakes, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread
         rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
         paint = garagepaint.regions(groups, layout, model["materials"], rims, nodes)
+        details = garagepaint.details(groups, layout, model["materials"], paint, pivots)
         sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
         seats = garagesize.profiles(groups, pivots, model["materials"], rims, sidewalls) if sizes else {}
+        textures = {name.casefold(): raw for name, _, raw in model["textures"]}
         starts, cursor = {}, 0
         for key, entries in paint.items():
             starts[key] = cursor
@@ -158,11 +160,24 @@ def geometry(path, *, showroom, hints=True, sizes=None):
         part = dict(material=material, vertices=len(vertices), indices=indices.size)
         if showroom:
             part["pieces"] = pieces
+            detail_start, remaining = details.get((corner,upright,material), (0, ()))
+            if hints:
+                for piece, zone, *_ in remaining:
+                    if zone == "suspension":
+                        pieces[piece][1:] = ["suspension","shape"]
             if corner in wheels:
                 brake = garagebrakes.kind((corner, upright, material), group, model["materials"][material])
                 if brake:
                     part["brake"] = brake
             if zones := paint.get((corner, upright, material)):
+                # The inspector and paint layout must spread the same rigid links,
+                # including unnamed meshes identified by their suspension atlas.
+                if hints:
+                    for piece, zone, *_ in zones:
+                        if zone == "suspension":
+                            pieces[piece][1:] = ["suspension", "name"]
+                if solid := garagecoats.solid_panels(model["materials"][material], textures, vertices, indices, zones):
+                    part["solidPanels"] = solid
                 part["paint"] = zones
                 part["paintStart"] = starts[corner, upright, material]
         if corner in wheels and (showroom or not upright or corner.endswith("F")):
@@ -173,7 +188,19 @@ def geometry(path, *, showroom, hints=True, sizes=None):
             draws = garagerims.draws(part, vertices, indices, group, rims)
         else:
             draws = [(part, vertices, indices)]
+        first = offset = cursor = 0
         for desc, v, f in draws:
+            if showroom and remaining:
+                # A shared hub/rotor or rim/tyre draw can be split after indexing.
+                end = first + len(desc["pieces"])
+                rows = []
+                while cursor < len(remaining) and remaining[cursor][0] < end:
+                    piece, zone, (start, count), *labels = remaining[cursor]
+                    rows.append([piece-first, zone, [start-offset,count], *labels])
+                    cursor += 1
+                if rows:
+                    desc.update(details=rows, detailStart=detail_start+cursor-len(rows))
+                first, offset = end, offset+f.size
             if (showroom and "wheel" in desc and not desc.get("rim") and corner in sidewalls
                     and garagepaint.material_kind(model["materials"][material]) == "tyres"):
                 if band := garagetread.band(v, f, pivots[corner], sidewalls[corner]["radius"]):

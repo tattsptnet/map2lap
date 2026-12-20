@@ -57,6 +57,10 @@ def validate(caps):
                 or not (symbol in ("none", "upload") or garagedecals.contains(symbol))):
             raise ValueError("Invalid centre cap")
         result[corner] = {k: item[k] for k in ("color", "symbol", "diameter", "symbolInk") if k in item}
+        if "matchRim" in item:
+            if not isinstance(item["matchRim"], bool):
+                raise ValueError("Invalid centre cap colour mode")
+            result[corner]["matchRim"] = item["matchRim"]
         if "coat" in item:
             coat = garagepaint.validate_coat(item["coat"])
             result[corner]["coat"] = coat | {"color": item["color"].upper()}

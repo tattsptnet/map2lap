@@ -6,7 +6,9 @@ Each new kit needs its own measurements, supported data layout and in-game check
 Map2Lap ships the four original add-ons below. The base car, textures, sounds and physics stay local.
 The Showroom uses the same assembled overview and exploded inspector for every car.
 Customize groups painted panels under Body and the wheel assemblies under Wheels. The Body panels
-and Part selectors share their selection with the 3D picker. Suspension groups setup controls by axle.
+and Part selectors share their selection with the 3D picker in both assembled and exploded views.
+A click opens the corresponding body, wheel, brake or suspension controls. The largest panels stay
+individually selectable alongside an expandable group of small pieces. Suspension groups setup controls by axle.
 Each component can expose donor choices and fixed values. An entire suspension kit sets both
 axles. Colour appears only for models with recognised paintable hardware. Tuning and vehicle
 analysis require a tuning profile.
@@ -89,7 +91,8 @@ arm and hub meshes from the KN5 hierarchy and materials. The selection follows c
 pieces of the original model. A single spring assembly can include a separate damper rod.
 An upright supplies the axle directly. Other pieces use their position along the car.
 The inspector can isolate the selected pieces even when they are hidden behind a wheel.
-Skinned meshes, brakes and surfaces without a matching hardware label stay outside this selection.
+On dedicated suspension materials without hardware labels, lateral pieces on one side of one axle
+can also identify wishbones. Skinned meshes and brakes stay outside this selection.
 
 Suspension regions follow the existing paint IDs to preserve saved liveries. Both export modes
 apply the colours. Lower detail models receive colour only on matching component categories.
@@ -115,6 +118,9 @@ spoiler and boot lid share a paint mesh but have separate edges. Node, parent an
 additional clues for ambiguous pieces such as interior door trim. They never define the cuts.
 
 [garageLayout.ts](../ui/src/editor/scene/garageLayout.ts) moves and picks the current build.
+The assembled showroom uses the same inspector at zero spread. Each view keeps its own selection,
+isolation and hidden parts. Assignments are shared. Opening Customize from a picked piece carries
+the hit triangle's paint region across, even on a welded shell with a separate roof region.
 It shares the showroom vertices and paint materials. A paint boundary may split a draw while
 both sides retain one piece ID. Tread and sidewall triangles follow the source tyre islands.
 Centre caps and fitted body parts use their mounted transforms before the assemblies separate.
@@ -125,7 +131,7 @@ original axes in millimetres. [garageElevation.ts](../ui/src/editor/scene/garage
 the same indices in the original position, so the side view locates an isolated part on the car.
 
 [garageHover.ts](../ui/src/editor/scene/garageHover.ts) tints the triangles a click would select in
-Customize or the exploded view. It shares the original vertex positions and keeps a separate index buffer per hovered
+Customize and both showroom views. It shares the original vertex positions and keeps a separate index buffer per hovered
 mesh. The tint follows the exploded offset and stays out of the paint draft and export.
 Hover meshes and assembly slices detach shared vertex attributes before disposal. Freeing a shared
 buffer leaves the original tyre drawing an old size after a rim swap.
@@ -149,9 +155,37 @@ clearance and physics separately before turning a candidate into a replacement.
 [garagepaint.py](../src/app/garagepaint.py) identifies candidate paint materials from shader bindings,
 texture names and material labels. Regions refer to index ranges in the same piece order as the inspector.
 Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are
-estimates and the available regions depend on the car. Whole body excludes rims and tyres.
+estimates and the available regions depend on the car. Whole body excludes wheels, suspension, grille inserts and separate carbon parts.
 The showroom manifest gives each batch its first region ID in `paintStart`. Tyre IDs follow the original body
-and rim IDs. Additional rim labels such as Cerchione follow the tyre IDs to keep existing drafts valid.
+and rim IDs. Additional rim labels such as Cerchione follow the tyre IDs, then named suspension,
+inferred suspension links, dedicated exterior carbon surfaces and grille pieces. This order keeps existing drafts valid.
+
+Every remaining connected piece outside the brake controls receives a colour region in `details`.
+Its `detailStart` follows all existing IDs, including on shared draws split into wheel and hub sections.
+These regions stay out of Whole body. They tint diffuse RGB while keeping the original shader,
+alpha and normal maps. On the BMW Z4, front and rear grids share a material and four
+textured spring sleeves share a mesh with the suspension arms. Each can take its own colour.
+Picking skips holes in alpha-tested RGBA8, DXT3 and DXT5 maps using the hit triangle's UV.
+
+For trim and painted brake sets, the showroom and the KN5 writer lift baked shadows and
+use the repeating detail texture for grain. Its mean sRGB brightness (`detailMid`) separates
+the texture contrast from the dark factory pigment. For example, the Miata dashboard,
+handbrake and shift knob all use the same dark leather. The original detail UV scale and
+specular mask stay in place. The Garage supplies missing mip levels for repeating detail maps.
+For example, the Miata seat repeats its leather texture 70 times. Filtering across the pixel
+footprint keeps those pores from flickering at a distance. The tint version in the export recipe distinguishes older copies
+with the same colour choices.
+
+Grille inserts come from named rigid meshes or the proportions of opaque plastic and chrome inserts
+in the front bumper. The node selection keeps other parts on the same material, such as a cockpit,
+out of the paint group. Each connected piece is selectable. Tall narrow bars also form a set of slats.
+A grille printed on one surface has no separately selectable bars.
+
+Carbon uses the original weave in the active detail or diffuse map. Preview and export map the mean
+thread brightness to the selected colour, preserving highlights, dark gaps, alpha and UV scale.
+The diffuse layer above a detail weave retains its decals and shading. On a shared painted shell
+such as the F138 skin, the colour selection targets the dominant opaque pigment and preserves
+exposed fibres beneath it. Only separate carbon surfaces have their own region IDs.
 
 The Wheels selector groups rim and tyre regions by the model's wheel or upright corner, independent
 of piece order and count. Rims includes Caps and Rubber includes Tread and Sidewall. Switching between
@@ -167,7 +201,8 @@ saved donor choices. Confirming a source commits the rim paint reset or default 
 and hover copies about the shared hub. Uprights stay fixed. The preview angle lives only in the scene
 and resets when leaving wheel editing.
 
-The camera frames the whole tyre from the hub pivot and rolling radius even for a single bolt. A group
+Body selections and colour changes keep the current camera. Selecting a wheel centres the whole tyre
+using the hub pivot, rolling radius and current exploded offset, even for a single bolt. A group
 spanning several wheels frames the nearest matching wheel. Painting and restoring still use all selected
 region IDs. Wheel close-ups allow panning and orbiting below hub height. The lower orbit limit follows
 the target height and zoom distance to keep the camera above the showroom floor.
@@ -377,18 +412,27 @@ Saved finishes are shared across cars. The initial colour samples the skin's und
 A finish change keeps different panel colours. [garageSpray.ts](../ui/src/editor/scene/garageSpray.ts)
 shares the original vertices and groups painted triangles by finish for the preview.
 
-[garagepaintwrite.py](../src/app/garagepaintwrite.py) splits the selected rigid triangles under their
+[garagepaintwrite.py](../src/app/garagepaintwrite.py) splits the selected triangles under their
 original parents and projects colours to simpler models by nearest triangle centre of the same surface
-type. A merged panel on a distant car can have a different boundary. [garagecoats.py](../src/app/garagecoats.py)
+type. Extra regions require matching material, shader, diffuse texture and moving assembly.
+Skinned pieces keep the bone table and the weights for each retained vertex. When a lamp is split,
+the staged copy duplicates its LIGHT and BRAKE bindings in `lights.ini` for the additional names.
+A merged panel on a distant car can have a different boundary. [garagecoats.py](../src/app/garagecoats.py)
 writes DDS textures and AC shader parameters. New rim finishes cover the original texture by default
 so opaque bolt and trim artwork cannot hide their colour. Body paint keeps decals by default.
+For solid factory panels such as the Z4 E89 roof, the Garage samples the embedded diffuse map at
+the selected triangles’ UVs. If a single opaque colour hides the detail paint, the controls show that
+colour and default to painting over it. A replacement skin mask invalidates this detection. An explicit
+opt-out in a saved draft remains in effect.
 An opaque racing livery can hide the paint until the driver chooses to cover it. Single-map materials
 retain the original shading when the texture is kept. The showroom and AC use different lighting and reflection models.
 
 ## What goes into a build
 
 - [Garage.tsx](../ui/src/components/Garage.tsx) keeps the selection in this browser. Comparing with stock
-  switches both the fitted parts and the figures. Test drive hands the selected ID and skin to Play.
+  switches both the fitted parts and the figures. Play uses the installed car ID and skin. The
+  Garage's track selector in the Play dialog updates the session modes and opponent limit.
+  An unsaved draft stays in the browser until Save or Export writes the changes to AC.
 - [garage.py](../src/app/garage.py) serves the high-detail KN5 and resolves the chosen skin over shared
   and embedded textures. [garage.ts](../ui/src/editor/scene/garage.ts) loads the model once per car
   and swaps materials in place. The GLBs and KN5 use metres, Y up, +Z forward. Apply the same half-turn
@@ -463,11 +507,13 @@ factory performance claims and display curves in the exported car's UI card.
 
 ## Local export
 
-Wheel sizing, compound selection, brake swaps, suspension changes, engine changes and tuning offer a choice at export. Each dialog starts with
-**Visuals only**. The server validates the visual edits and writes the same KN5 meshes and textures
+Wheel sizing, compound selection, brake swaps, suspension changes, engine changes and tuning offer a choice at export.
+Export and Save as start with **Visuals only**. Save asks for an explicit choice because restoring
+factory physics can remove a previous engine swap. In visual mode the server validates the visual edits and writes the same KN5 meshes and textures
 with the original car's complete physics data and specification card values. Visual tyre dimensions
 and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`
-and omits the compound and any change to the final drive. The draft keeps all selections.
+and omits the compound, final drive changes, engine edits and suspension rates. The original
+car's browser draft keeps all selections.
 
 **Visuals and physics** also applies the experimental adjustments described above. Requests from
 older clients without `exportMode` retain the existing physics behavior and variant IDs. Changes
@@ -481,6 +527,22 @@ Paint alone keeps the original physics data. The ID is `m2l_e30_<digest>` for th
 An identical export reuses a matching copy. A changed or unrelated destination is left untouched.
 The `map2lap_garage.json` receipt separates installed variants under Edited from the cars under Original.
 Each tab remembers its last car. Export switches to Edited and selects the installed car.
+
+Customize on an installed variant reads the saved settings from its receipt. Paint region IDs
+refer to the original geometry. The server checks the original car and selected skin against
+the recorded fingerprint before replaying edits on that model. This also applies wheel and
+physics changes once, even when a build has been through several exports. Settings omitted by a
+visual-only export are unavailable when reopening that copy.
+
+Each variant has its own browser draft. Showroom displays the installed version and Customize
+resumes the draft. Save keeps the selected car ID so packed physics and sound events still match
+its folder name. The server verifies the receipt revision and installed files before writing and
+again before publishing. It stages the replacement in full, moves the previous folder aside and
+restores it on a failed rename. If a normal export needs an ID now occupied by an updated build,
+it tries a second deterministic ID. Save as always installs a separate copy with a fresh ID.
+A successful save clears the variant's browser draft and selects the result. The original car
+and its own browser draft stay intact.
+
 Deleting a copy requires confirmation and AC to be closed. The server checks its folder, receipt,
 content fingerprint and skin list before removing it. The original car and its draft stay in place.
 

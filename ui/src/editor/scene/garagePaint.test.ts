@@ -1,5 +1,5 @@
 import {expect, test} from "bun:test";
-import {asHex, asHsv, changeCoats, fittedCoats, readPaint, fromHsv, inRange, layersOf, paintValues, presets, savedCoats,
+import {asHex, asHsv, changeCoats, fittedCoats, readPaint, fromHsv, inRange, layersOf, panelParts, paintValues, presets, savedCoats,
   separateCoats, type Finish, type PaintRegion} from "./garagePaint";
 
 const blue: Finish = {...presets.metallic, color: "#3760BF"};
@@ -120,4 +120,17 @@ test("brake-only drafts keep both the full set and separate corner colours", () 
   expect(restore(set)?.brakes).toEqual(set);
   for (const bad of [{calipers:{LF:"red"}},{discs:{xx:"#343840"}},{source:42},{torque:1000}])
     expect(restore(bad)).toBeNull();
+});
+
+test("body panels keep large surfaces separate and group fasteners without changing paint IDs", () => {
+  const regions = [.03,.8,.02,1.3,.7,.04].map(span=>({span,material:0,piece:0,zone:"rear_wing" as const}));
+  expect(panelParts([0,1,2,3,4,5],regions)).toEqual({large:[3,1,4],small:[0,2,5]});
+  expect(panelParts([1,0,3],regions)).toEqual({large:[3,1,0],small:[]});
+});
+
+test("grille slats can be selected as a set without either surround", () => {
+  const regions = [.41,.12,.15,.41,.13,.14].map((span,piece):PaintRegion=>({
+    zone:"grille", material:3, piece, span, slat:span<.2,
+  }));
+  expect(panelParts(regions.map(r=>r.piece),regions)).toEqual({large:[0,3], small:[1,2,4,5]});
 });

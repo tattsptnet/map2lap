@@ -61,6 +61,33 @@ class GarageBrakesTest(unittest.TestCase):
             self.assertTrue(any(name == other.maps[0][2] for name,_,_ in model["textures"]))
         self.assertEqual(garage.read_data(self.root), original)
 
+    def test_dark_rotors_keep_their_grooves_without_hiding_paint_on_stock_and_donor(self):
+        from PIL import Image
+        from io import BytesIO
+        disk = Image.new("RGBA",(4,4),(67,67,67,255))
+        disk.paste((8,8,8,160),(0,0,2,4))
+        raw = BytesIO()
+        disk.save(raw,"DDS")
+        for root in (self.root,self.donor):
+            path = root/(root.name+".kn5")
+            model = kn5.read(path)
+            model["materials"][2].maps = [("txDiffuse",0,"disc.dds")]
+            textures = [(k,b) for k,_,b in model["textures"]]+[("disc.dds",raw.getvalue())]
+            kn5.write(path,textures,model["materials"],model["root"])
+        self.paint["geometry"] = garage.appearance(self.ac,self.root.name,"red")["geometry"]
+        for options in ({},{"source":"donor"}):
+            self.paint["brakes"] = dict(discs={"LF":"#FF0000"},**options)
+            copy = self.root.parent/garage.install(self.ac,self.request)["id"]
+            model = kn5.read(copy/"bmw_m3_e30.kn5")
+            disc = next(node for node in model["root"].children if node.name=="WHEEL_LF").children[1]
+            material = model["materials"][disc.material]
+            self.assertEqual(material.shader,"ksBrakeDisc")
+            data = next(b for k,_,b in model["textures"] if k==material.maps[0][2])
+            painted = np.asarray(Image.open(BytesIO(data)))
+            self.assertGreater(painted[0,3,0],190)
+            self.assertLess(painted[0,0,0],painted[0,3,0])
+            self.assertEqual(painted[0,0,3],160)
+
     def test_only_explicit_physics_imports_donor_values_and_keeps_recipient_bindings(self):
         self.paint["rims"] = {"LR":"donor"}
         for mode in (None, "physics"):
@@ -89,6 +116,9 @@ class GarageBrakesTest(unittest.TestCase):
         batches = json.loads(raw[4:4+size])
         cal = [b for b in batches if b.get("brake") == "calipers" and b["upright"]["corner"] == "LF"]
         self.assertEqual([b["indices"] for b in cal], [3])
+        hub_draw, = [b for b in batches if b["material"]==3 and b.get("details") and b["upright"]["corner"]=="LF"]
+        self.assertEqual(hub_draw["details"][0][2], [0,3])
+        coat = dict(color="#0055AA",finish="satin",gloss=30,metal=0,flakes=0,clear=20)
         self.paint["brakes"]["calipers"] = {"LF":"#AABBCC"}
         for swap in (True, False):
             if not swap:
@@ -101,6 +131,14 @@ class GarageBrakesTest(unittest.TestCase):
             self.assertEqual(len(hub.indices), 3)
             self.assertAlmostEqual(np.max(hub.vertices["pos"]), .05)
             self.assertEqual(sum(len(child.indices) for child in children), 6)
+            self.paint["layers"] = [dict(coat=coat,ids=[hub_draw["detailStart"]])]
+            copy = self.root.parent/garage.install(self.ac,self.request)["id"]
+            coloured = kn5.read(copy/"bmw_m3_e30.kn5")
+            children = next(n for n in coloured["root"].children if n.name == "SUSP_LF").children
+            self.assertEqual(len(children),2)
+            self.assertIn("0055AA",coloured["materials"][children[0].material].name)
+            self.assertIn("AABBCC",coloured["materials"][children[1].material].name)
+            self.paint["layers"] = []
 
     def test_caliper_welded_to_a_long_suspension_arm_is_not_a_donor(self):
         path = self.donor/"donor.kn5"

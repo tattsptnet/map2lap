@@ -94,3 +94,73 @@ test("a spring painted over its livery keeps the winding cutouts", () => {
   expect(painted.map).toBe(map);
   spray.dispose();
 });
+
+test("selection reaches paint through decal films and picks suspension hardware, while respecting glass", () => {
+  const shape = new THREE.PlaneGeometry();
+  const mesh = new THREE.Mesh(shape, new THREE.MeshStandardMaterial());
+  const film = new THREE.Mesh(shape, new THREE.MeshStandardMaterial({name:"EXT_Decals"}));
+  film.position.z = .002;
+  const stock = new THREE.Group().add(mesh, film);
+  const spray = new Spray();
+  spray.add(mesh,0,0,[[0,"suspension",[0,6],"Arms","F"]]);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0,0,1),new THREE.Vector3(0,0,-1));
+  const pick = () => spray.pick(ray,stock,new Map(),new THREE.Group());
+  expect(pick()).toBe(0);
+  film.material.name = "glass";
+  expect(pick()).toBeUndefined();
+  film.material.name = "logo";
+  film.position.z = .3;
+  expect(pick()).toBeUndefined();
+  spray.dispose();
+});
+
+test("carbon keeps its diffuse mask and the source weave at the original scale", () => {
+  const spray = new Spray();
+  const map = new THREE.Texture(), weave = new THREE.Texture();
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(),new THREE.MeshStandardMaterial({map}));
+  spray.add(floor,0,0,[[0,"carbon",[0,6]]]);
+  const coats = {0:{color:"#194DCC", finish:"satin" as const, gloss:20,metal:0,clear:30,flakes:15}};
+  spray.apply(coats,[{detail:"carbon.dds",shader:"ksPerPixelMultiMap",baseColor:"#404040",repeat:20,weave}]);
+  const painted = spray.painted.get(floor)!.materials[1];
+  expect(painted.map).toBe(map);
+  const shader = {uniforms:{},fragmentShader:"#include <map_fragment>"};
+  painted.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  expect(shader.uniforms).toMatchObject({weaveMap:{value:weave},weaveRepeat:{value:20}});
+  expect(shader.fragmentShader).toContain("sampledDiffuseColor.a");
+  spray.dispose();
+});
+
+test("the remaining inspector pieces share the original draw and retain see-through material properties", () => {
+  const spray = new Spray();
+  const map = new THREE.Texture();
+  const material = new THREE.MeshStandardMaterial({map,name:"lamp",transparent:true,opacity:.6,depthWrite:false,alphaTest:.3,roughness:.7});
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(),material);
+  spray.add(mesh,0,0,[[0,"body",[0,3]]],undefined,0,undefined,{start:1,rows:[[1,"trim:front_lights",[3,3]]]});
+  expect(spray.regions[1]?.piece).toBe(1);
+  expect(spray.resolve(mesh,3,new Map(),new THREE.Vector3())).toBe(1);
+  spray.apply({1:{color:"#194DCC",finish:"satin",gloss:20,metal:0,clear:30,flakes:15,cover:true}},[]);
+  const painted = spray.painted.get(mesh)!;
+  expect([...painted.slots]).toEqual([0,0,0,1,1,1]);
+  expect(painted.materials[1].map).toBe(map);
+  expect(painted.materials[1]).toMatchObject({transparent:true,opacity:.6,depthWrite:false,alphaTest:.3,roughness:.7});
+  spray.dispose();
+});
+
+test("painted trim uses the grain contrast instead of multiplying the colour by black leather", () => {
+  const spray = new Spray(), map = new THREE.Texture(), grain = new THREE.Texture();
+  const base = new THREE.MeshStandardMaterial({map,name:"int_leather"});
+  base.onBeforeCompile = shader => { shader.fragmentShader += "// stock detail multiply"; };
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(),base);
+  spray.add(mesh,0,0,undefined,undefined,0,undefined,{start:0,rows:[[0,"trim:cockpit",[0,6]]]});
+  const coat = {color:"#EF0D0D",finish:"satin" as const,gloss:20,metal:0,clear:30,flakes:0};
+  const spec = {detail:"leather.dds",weave:grain,shader:"ksPerPixelMultiMap_NMDetail",repeat:24,detailMid:42/255};
+  spray.apply({0:coat},[spec]);
+  const painted = spray.painted.get(mesh)!.materials[1];
+  const shader = {uniforms:{},fragmentShader:"#include <map_fragment>"};
+  painted.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+  expect(shader.fragmentShader).not.toContain("stock detail multiply");
+  expect(shader.uniforms).toMatchObject({grainMid:{value:42/255},grainRepeat:{value:24},grainMap:{value:grain}});
+  expect(shader.fragmentShader).toContain("sampledDiffuseColor.a");
+  expect(painted.map).toBe(map);
+  spray.dispose();
+});

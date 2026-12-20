@@ -8,12 +8,11 @@ import styles from "./GarageBrakes.module.css";
 type Kit = {complete:boolean; torque?:number; frontShare?:number; thermal?:boolean; calipers:Corner[]; discs:Corner[]};
 type Sets = Record<string, Kit>;
 
-export function GarageBrakes({car, donors, wheel, brakes = {}, set, preview, browse, hideRims, hide}: {
-  car:string; donors:{id:string; name:string}[]; wheel:string; brakes?:Brakes; set:(value:Brakes) => void;
+export function GarageBrakes({separated, part, select, car, donors, wheel, brakes = {}, set, preview, browse, hideRims, hide}: {
+  separated:boolean; part:BrakePart; select:(part:BrakePart)=>void; car:string; donors:{id:string; name:string}[]; wheel:string; brakes?:Brakes; set:(value:Brakes) => void;
   preview?:string; browse:(id?:string) => void; hideRims:boolean; hide:(value:boolean) => void;
 }) {
   const [sets, report] = useState<Sets | null>();
-  const [part, select] = useState<BrakePart>("calipers");
   useEffect(() => {
     const controller = new AbortController();
     void get<Sets>("/api/garage/brakes/sets",controller.signal).then(result => {
@@ -39,7 +38,7 @@ export function GarageBrakes({car, donors, wheel, brakes = {}, set, preview, bro
     set({...brakes, [active]:Object.keys(colors).length ? colors : undefined});
   }
   return <div className={styles.panel}>
-    <label className={styles.hide}><input type="checkbox" checked={hideRims} onChange={e => hide(e.target.checked)}/>Hide rims in preview</label>
+    {!separated && <label className={styles.hide}><input type="checkbox" checked={hideRims} onChange={e => hide(e.target.checked)}/>Hide rims in preview</label>}
     {kit?.torque != null && kit.frontShare != null && <div className={styles.specs}>
       <div>Max torque<strong>{kit.torque} Nm</strong></div>
       <div>Front bias<strong>{+(100*kit.frontShare).toFixed(2)}%</strong></div>

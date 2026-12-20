@@ -22,6 +22,13 @@
 .choices button:hover { color: var(--text); background: var(--panel); }
 .choices button[aria-pressed=true], .primary { color: var(--accent-ink); background: var(--accent); font-weight: 650; }
 .actions { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.saveActions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.saveActions button { border-radius: 9px; font-weight: 650; }
+.saveActions button:not(.primary) { background: var(--raised); border: 1px solid var(--line); color: var(--text); }
+.saveActions button:not(.primary):enabled:hover { border-color: var(--accent); }
+.play { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--ok);
+  border: 1px solid currentColor; border-radius: 9px; font-weight: 650; padding: 9px; background: transparent; }
+.play:enabled:hover { background: var(--ok); color: var(--ok-ink); border-color: var(--ok); }
 .primary { padding: 11px 6px; border: 0; border-radius: 9px; }
 .primary:enabled:hover { filter: brightness(1.09); }
 .reset { font-size: 13px; font-weight: 600; color: var(--accent); border: none; background: transparent; }

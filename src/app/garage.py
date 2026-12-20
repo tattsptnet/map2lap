@@ -8,6 +8,7 @@ import re
 import shutil
 import tempfile
 import threading
+import uuid
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from app import (garagebrakes, garagecaps, garagecoats, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
@@ -73,6 +74,9 @@ def _finish(root, skin, textures, material):
     finish = dict(name=material.name, shader=material.shader, map=url("txDiffuse"), blend=bool(material.blend),
                   cutoff=cutoff if material.alpha_tested else 0,
                   detail=url("txDetail") if params.get("useDetail") else None, repeat=params.get("detailUVMultiplier", 1))
+    # A skin replacement invalidates the solid colours sampled on the original geometry.
+    if finish["map"] and textures[maps["txDiffuse"]][0] == "main":
+        finish["embeddedMask"] = True
     if coat := garagecoats.read_coat(material.name):
         finish["coat"] = coat
     elif material.name.startswith("M2L_") and "ksSpecularEXP" in params:
@@ -82,10 +86,11 @@ def _finish(root, skin, textures, material):
 
 
 @functools.lru_cache(maxsize=256)
-def _base_colour(ac, url):
+def _base_colour(ac, url, *, pigment=False):
     """Sample a revisioned skin texture once, including when several panels share it."""
     try:
-        return garagecoats.base_colour(serve(ac, url)[0])
+        raw = serve(ac, url)[0]
+        return garagecoats.skin_pigment(raw) if pigment else garagecoats.base_colour(raw)
     except (OSError, KeyError, ValueError, NotImplementedError):
         # An unsupported image format need not prevent inspecting this model.
         return None
@@ -95,8 +100,16 @@ def _paint_finish(ac, root, skin, textures, material):
     """Include the original swatch for paint controls on both stock and fitted pieces."""
     desc = _finish(root, skin, textures, material)
     image = desc["detail"] or desc["map"]
-    if image and garagepaint.material_kind(material):
-        desc["baseColor"] = _base_colour(ac, image)
+    if desc["detail"] and (colour := _base_colour(ac, desc["detail"])):
+        desc["detailMid"] = garagecoats.grain_mid(colour)
+    if image and (garagepaint.material_kind(material) or garagepaint.carbon_slot(material)):
+        if desc["detail"] and desc["map"] and garagecoats.carbon_skin(material):
+            desc["pigment"] = _base_colour(ac, desc["map"], pigment=True)
+        desc["baseColor"] = desc.get("pigment") or _base_colour(ac, image)
+    if desc["detail"] and desc["repeat"] > 1:
+        # A seat can repeat its 512px leather 70 times. Using the full texture
+        # at every distance makes individual pores sparkle as the camera moves.
+        desc["detail"] += "&mips=1"
     return desc
 
 
@@ -310,6 +323,8 @@ def serve(ac, url):
     if action == "appearance":
         return appearance(ac, model, skin), "application/json"
     root = _child(Path(ac, "content/cars"), model)
+    if action == "draft":
+        return _draft(root), "application/json"
     if action == "brakes":
         donor = _brake_source(root, params.get("source"))
         return garagebrakes.preview(_main(root), _main(donor), functools.partial(_rim_finish, ac)), "application/octet-stream"
@@ -342,6 +357,8 @@ def serve(ac, url):
         if image.is_symlink() or _stamp(image) != params["r"]:
             raise ValueError("Image changed")
         raw = image.read_bytes()
+    if params.get("mips") == "1":
+        raw = garagecoats.preview_detail(raw)
     return raw, "application/octet-stream"
 
 
@@ -431,6 +448,46 @@ def _contents(root, skin):
     return digest.hexdigest()
 
 
+def _draft(folder):
+    """Reopen only the saved choices against the stock car, never a previously modified KN5."""
+    marker = folder / "map2lap_garage.json"
+    if folder.is_symlink() or folder.is_junction() or marker.is_symlink() or not marker.is_file():
+        return {"error":"This car has no Garage export settings."}
+    raw = marker.read_bytes()
+    receipt = json.loads(raw)
+    recipe = receipt.get("recipe") if isinstance(receipt,dict) else None
+    if not isinstance(recipe,dict) or recipe.get("version") != 1:
+        return {"error":"Cannot read this Garage export's settings."}
+    try:
+        root = _original(folder.parent,recipe["source"])
+        skin = recipe["skin"]
+        if skin not in _skins(root):
+            return {"error":"Restore the original livery to continue editing this car."}
+        geometry = _url(root.name,"geometry",r=_stamp(_main(root)))
+    except (OSError,ValueError,KeyError):
+        return {"error":"Restore the original car to continue editing this export."}
+    # Paint IDs describe the original triangle order. Never apply them blindly
+    # to a different source model or to the already split meshes of the copy.
+    if recipe.get("sourceHash") and recipe["sourceHash"] != _contents(root,skin):
+        return {"error":"The original car or skin has changed since this export. Restore it to reopen the build."}
+    parts = recipe.get("parts",[])
+    front = next((p for p in parts if p in physics.FRONT),"stock")
+    rear = next((p for p in parts if p in physics.REAR),"stock")
+    final = recipe.get("final","stock")
+    physics.validate_kit(front,rear,final)
+    result = dict(source=root.name,skin=skin,front=front,rear=rear,final=final,
+                  revision=hashlib.sha256(raw).hexdigest())
+    result.update({k:recipe[k] for k in ("engine","stance",*garagerates.KINDS) if k in recipe})
+    paint = {k:recipe[k] for k in ("rims","rimPaint","caps","sizes","brakes","sidewalls","compound") if k in recipe}
+    if "treads" in recipe:
+        # The receipt's treadSources holds file stamps. The browser stores car IDs there.
+        paint["treadSources"] = recipe["treads"]
+    if paint or recipe.get("paint"):
+        result["paint"] = dict(paint,version=1,geometry=geometry,skin=skin,active=True,
+                               layers=garagepaint.validate_layers(recipe.get("paint",[])))
+    return result
+
+
 def _write_copy(ac, root, stage, skin, keys, data, title, info):
     """Populate and verify a new staging folder only. No hard links back to stock files."""
     def skip(folder, names):
@@ -464,8 +521,9 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             if source not in models:
                 models.append(source)
         if custom:
-            garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"), caps, sizes, treads,
-                                   brakes, brake_source, stance)
+            aliases = garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"),
+                                             caps, sizes, treads, brakes, brake_source, stance)
+            garagepaintwrite.bind_lights(data, aliases)
             if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps) if group for d in group.values()):
                 shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
@@ -509,6 +567,71 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     (stage / "map2lap_garage.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
 
 
+def _verified_copy(ac, model):
+    """Check the Garage receipt and installed files before reusing, updating or deleting a car."""
+    if not isinstance(model, str) or not re.fullmatch(r"m2l_(?:e30|paint)_[0-9a-f]{10}", model):
+        raise InstallConflict("Only a Garage export can be changed.")
+    folder = _child(Path(ac, "content/cars"), model)
+    marker = folder / "map2lap_garage.json"
+    if folder.is_symlink() or folder.is_junction() or marker.is_symlink() or not marker.is_file():
+        raise InstallConflict("Cannot verify this Garage export.")
+    raw = marker.read_bytes()
+    receipt = json.loads(raw)
+    recipe = receipt.get("recipe") if isinstance(receipt, dict) else None
+    if not isinstance(recipe, dict) or recipe.get("version") != 1 or not recipe.get("source") or recipe["source"] == model:
+        raise InstallConflict("Cannot verify this Garage export.")
+    skin = recipe.get("skin")
+    if not skin or _skins(folder) != [skin] or _contents(folder, skin) != receipt.get("contents"):
+        raise InstallConflict("This car was edited outside the Garage. No files were changed.")
+    return folder, recipe, hashlib.sha256(raw).hexdigest()
+
+
+def _destination(ac, request, recipe, digest):
+    """Select a car ID before writing sound references and packed data bound to that ID."""
+    cars = Path(ac, "content/cars")
+    prefix = "m2l_e30_" if recipe["source"] == E30 else "m2l_paint_"
+    if "replace" in request:
+        target, previous, revision = _verified_copy(ac, request["replace"])
+        if (request.get("saveAs") or revision != request.get("revision")
+                or previous["source"] != recipe["source"] or previous.get("sourceHash") !=
+                _contents(cars / recipe["source"], previous["skin"])):
+            raise InstallConflict("This car has changed. Reopen it before saving or use Save as.")
+        return target, False
+    if request.get("saveAs"):
+        return cars / (prefix + uuid.uuid4().hex[:10]), False
+    while True:
+        target = cars / (prefix + digest.hexdigest()[:10])
+        if not target.exists():
+            return target, False
+        _, existing, _ = _verified_copy(ac, target.name)
+        if existing == recipe:
+            return target, True
+        # An in-place save keeps the previous ID. Leave that car alone and
+        # give a later export of its original recipe a stable alternative ID.
+        digest.update(b"next")
+
+
+def _publish(ac, stage, target, request):
+    """Swap a complete staged build into place. Keep the backup outside staging until success."""
+    if "replace" not in request:
+        if target.exists() or target.is_symlink():
+            raise InstallConflict("Another car uses this folder. No files were changed.")
+        stage.rename(target)
+        return
+    # Recheck after the potentially long paint and physics write.
+    _, _, revision = _verified_copy(ac, target.name)
+    if revision != request["revision"]:
+        raise InstallConflict("This car changed while saving. Reopen it before saving again.")
+    backup = target.with_name(".m2l-backup-" + uuid.uuid4().hex)
+    target.rename(backup)
+    try:
+        stage.rename(target)
+    except BaseException:
+        backup.rename(target)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
 def install(ac, request):
     """Atomically publish a local variant. Repeat exports reuse only the same verified recipe."""
     with _install_lock:
@@ -543,6 +666,9 @@ def install(ac, request):
             layers = garagepaint.validate(request["paint"], geometry)
             if layers:
                 recipe["paint"] = layers
+            if layers or request["paint"].get("brakes"):
+                # Previously installed variants baked dark stock pigments into the new colour.
+                recipe["tintVersion"] = 2
             if not visual_only and "compound" in request["paint"]:
                 recipe["compound"] = request["paint"]["compound"]
             if "treads" in request["paint"]:
@@ -578,7 +704,8 @@ def install(ac, request):
             digest.update(data[file])
         for key in keys:
             digest.update((garageparts.ASSETS / (key + ".glb")).read_bytes())
-        name = ("m2l_e30_" if root.name == E30 else "m2l_paint_") + digest.hexdigest()[:10]
+        target, reuse = _destination(ac, request, recipe, digest)
+        name = target.name
         labels = [key.upper() if key == "gt" else key.title() for key in keys]
         if visual_only:
             labels.insert(0, "Visuals only")
@@ -617,38 +744,18 @@ def install(ac, request):
             labels.append("Sidewalls")
         car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)
         title = str(car.get("name") or root.name) + " · " + " / ".join([*labels, skin.replace("_", " ")])
-        target = _child(root.parent, name)
-        marker = target / "map2lap_garage.json"
-        if target.exists():
-            if not marker.is_file() or marker.is_symlink():
-                raise InstallConflict("Another car uses this folder. Move it before exporting. No files were changed.")
-            receipt = json.loads(marker.read_text(encoding="utf-8"))
-            if receipt != {"recipe": recipe, "contents": _contents(target, skin)}:
-                raise InstallConflict(f"{name} was edited outside the Garage. Move it before exporting again. No files were changed.")
-        else:
+        if not reuse:
             with tempfile.TemporaryDirectory(dir=root.parent, prefix=".m2l-garage-") as tmp:
                 stage = Path(tmp, name)
                 _write_copy(ac, root, stage, skin, keys, data, title, recipe)
-                stage.rename(target)
+                _publish(ac, stage, target, request)
         return dict(id=name, name=title)
 
 
 def delete(ac, model):
     """Remove one intact, separately installed Garage export from ac. Leave original and foreign cars alone."""
-    if not isinstance(model, str) or not re.fullmatch(r"m2l_(?:e30|paint)_[0-9a-f]{10}", model):
-        raise InstallConflict("Only a Garage export can be deleted.")
     with _install_lock:
-        folder = _child(Path(ac, "content/cars"), model)
-        marker = folder / "map2lap_garage.json"
-        if folder.is_symlink() or folder.is_junction() or marker.is_symlink() or not marker.is_file():
-            raise InstallConflict("Cannot verify this Garage export.")
-        receipt = json.loads(marker.read_bytes())
-        recipe = receipt.get("recipe") if isinstance(receipt, dict) else None
-        if not isinstance(recipe, dict) or recipe.get("version") != 1 or not recipe.get("source") or recipe["source"] == model:
-            raise InstallConflict("Cannot verify this Garage export.")
-        skin = recipe.get("skin")
-        if not skin or _skins(folder) != [skin] or _contents(folder, skin) != receipt.get("contents"):
-            raise InstallConflict("This car was edited outside the Garage. No files were deleted.")
+        folder, _, _ = _verified_copy(ac, model)
         # Move the whole car out of AC's list before cleaning up. A locked folder stays intact.
         with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".m2l-remove-") as tmp:
             folder.rename(Path(tmp, model))

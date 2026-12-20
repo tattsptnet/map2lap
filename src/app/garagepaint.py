@@ -129,14 +129,14 @@ def _panel(role, coords, base, size):
     return role
 
 
-def hardware(key, group, material, nodes):
+def hardware(key, group, material, nodes, *, infer=True):
     """Match rigid suspension meshes individually, even when they share an atlas. Pure."""
     from app import garagebrakes
     corner,upright,_ = key
     if (not nodes or corner and not upright or material.blend or material.name.startswith("M2LP_")
             or garagebrakes.kind(key,group,material)):
         return []
-    def label(path, node):
+    def label(path, node, vertices=None):
         if node.cls != 2:
             return None
         name = path[-1].upper()
@@ -153,13 +153,67 @@ def hardware(key, group, material, nodes):
             return "Arms"
         if upright or re.search(r"(?:^|_)SUSP(?:ENSION)?(?:_|$)",name):
             return "Hubs & links"
+        if vertices is not None:
+            # Unnamed wishbones on dedicated suspension atlases extend laterally
+            # from one side of the chassis. Exclude central trim sharing the map.
+            x, y, z = vertices[:, :3].T
+            if ((x.min() > 0 or x.max() < 0) and (z.min() > 0 or z.max() < 0)
+                    and np.ptp(x) > np.ptp(y)):
+                return "Arms"
         return None
 
-    return [label(path,node) for (_,_,path),node in zip(group,nodes[key],strict=True)]
+    named = [label(path,node) for (_,_,path),node in zip(group,nodes[key],strict=True)]
+    if (infer and not any(named) and not corner
+            and re.search(r"(?:^|[_ .])(?:sospension[ei]|suspensions?|susp)(?:$|[_ .0-9])", material.name, re.I)):
+        return [label(path,node,v) for (v,_,path),node in zip(group,nodes[key],strict=True)]
+    return named
 
 
-def _suspension_regions(key,group,parts,layout):
-    """Map named hardware to the inspector islands and their axle. Pure."""
+def carbon_slot(material):
+    """Texture carrying the weave of a dedicated exterior carbon material. Pure."""
+    if (material.blend or material.alpha_tested or material_kind(material)
+            or re.search(r"(?:^|_)INT(?:_|$)|interior|cockpit|steer|seat|brake|disc|sospension|susp|"
+                         r"glass|light|decal|logo|plastic|mechanic|engine|motore|^M2LP_", material.name, re.I)):
+        return None
+    slots = {k: fn.casefold() for k, _, fn in material.maps}
+    if not slots.get("txDiffuse"):
+        return None
+    if "txDetail" in slots and any(k == "useDetail" and v for k, v, *_ in material.props):
+        return "txDetail" if "carbon" in slots["txDetail"] else None
+    return "txDiffuse" if "carbon" in slots["txDiffuse"] else None
+
+
+def _grille(vertices, path, material):
+    """Identify solid grille inserts without exposing the rest of a shared trim atlas. Pure."""
+    label = "_".join((*path[1:], material.name)).upper()
+    if (material.blend or material.alpha_tested or material.name.startswith("M2LP_")
+            or re.search("GLASS|LOGO|BADGE|LIGHT|DECAL|COCKPIT|INTERIOR|REAR|RADIATOR", label)):
+        return False
+    if re.search(r"GRILL|GRIGLIA|KIDNEY|NIEREN", label):
+        return vertices[:, 2].max() < 0
+    if not (re.search("BUMPER|PARAURTI", label) and re.search("PLASTIC|CHROM", material.name, re.I)):
+        return False
+    # An unnamed insert spans the centre of the nose. A bumper shell wraps
+    # around the sides; a chrome pinstripe is much thinner than a grille.
+    low, high = vertices[:, :3].min(axis=0), vertices[:, :3].max(axis=0)
+    width, height, depth = high-low
+    return (high[2] < 0 and low[0] < 0 < high[0] and width > 3*depth and 2*height < width < 10*height)
+
+
+def components(key, group, material, nodes):
+    """Classify rigid components per source node, with existing hardware taking precedence. Pure."""
+    parts = hardware(key, group, material, nodes)
+    if not nodes or key[0] or any(parts):
+        return parts
+    if carbon_slot(material):
+        return ["carbon" if node.cls == 2 and not re.search("COCKPIT|STEER_|INTERIOR|SEAT", "_".join(path[1:]), re.I)
+                else None for (_, _, path), node in zip(group, nodes[key], strict=True)]
+    return ["grille" if node.cls == 2 and _grille(v,path,material) else None
+            for (v,_,path),node in zip(group,nodes[key],strict=True)]
+
+
+def _component_regions(key, group, parts, layout):
+    """Map separate trim and suspension components to the inspector islands. Pure."""
     if not any(parts):
         return []
     ends = np.cumsum([faces.size for _,faces,_ in group])
@@ -167,9 +221,12 @@ def _suspension_regions(key,group,parts,layout):
     vertices = np.vstack([v for v,_,_ in group])
     rows = []
     offset = 0
-    for i,(count,_,_) in enumerate(pieces):
+    for i,(count,role,_) in enumerate(pieces):
         name = parts[np.searchsorted(ends,offset,side="right")]
-        if name:
+        if name in ("carbon", "grille"):
+            if role in PANELS:
+                rows.append([i, name, [offset,count]])
+        elif name:
             # Showroom coordinates point backwards along Z. Split combined spring
             # meshes by connected island, retaining single spanning components.
             z = vertices[indices[offset//3:(offset+count)//3],2]
@@ -184,13 +241,22 @@ def regions(groups, layout, materials, rims=(), nodes=None):
     xyz = np.vstack([v[:, :3] for group in groups.values() for v, _, _ in group])
     base, top = np.quantile(xyz, [.002, .998], axis=0, method="nearest")
     size = np.maximum(top-base, .001)
-    result, tyres, extra, suspension = {}, {}, {}, {}
+    result, tyres, extra, suspension, links, carbon, grille = {}, {}, {}, {}, {}, {}, {}
     for key, group in groups.items():
         kind = material_kind(materials[key[2]])
         if not kind:
-            parts = hardware(key,group,materials[key[2]],nodes)
-            if entries := _suspension_regions(key,group,parts,layout):
-                suspension[key] = entries
+            parts = components(key,group,materials[key[2]],nodes)
+            if entries := _component_regions(key,group,parts,layout):
+                if entries[0][1] == "carbon":
+                    carbon[key] = entries
+                    continue
+                if entries[0][1] == "grille":
+                    grille[key] = entries
+                    continue
+                # Append newly discovered batches after every saved suspension ID.
+                named = hardware(key,group,materials[key[2]],nodes,infer=False)
+                target = suspension if any(named) else links
+                target[key] = entries
             continue
         if kind == "tyres":
             # Keep each piece addressable in the same partition as the Parts inspector.
@@ -227,13 +293,59 @@ def regions(groups, layout, materials, rims=(), nodes=None):
                 result[key] = entries
     # Preserve the previous paint IDs. Rubber follows the original body and rim
     # regions. Newly recognised rim materials follow rubber even if drawn first.
-    return result | tyres | extra | suspension
+    return result | tyres | extra | suspension | links | carbon | grille
 
 
-def split(node, labels, material):
-    """Subdivide one rigid mesh without moving it out of its door, wing or wheel hierarchy. Pure."""
-    if node.cls != 2:
-        raise ValueError("A skinned mesh cannot be repainted")
+def _detail_zone(material, role, points):
+    """Use shape and assembly to label an editable island. Material names only refine the label. Pure."""
+    if role in ("front_bumper", "rear_bumper", "diffuser", "splitter") and re.search(
+            "GRID|GRILL|GRIGLI|GITTER|HONEYCOMB", material.name, re.I):
+        # Front and rear inserts sometimes share a material called front_grid.
+        return ["rear_mesh" if role in ("rear_bumper", "diffuser") else "front_mesh"]
+    if re.search(r"(?:^|[_ .])(?:sospension[ei]|suspensions?|susp)(?:$|[_ .0-9])", material.name, re.I):
+        low, high = points.min(axis=0), points.max(axis=0)
+        if low[0]*high[0] > 0 and low[2]*high[2] > 0:
+            # One suspension atlas can contain all four upright spring sleeves
+            # and their lateral arms. A short mounting bracket is neither.
+            width, height, depth = high-low
+            part = "Springs" if height > 2*max(width, depth) else "Arms" if width > height else "Hubs & links"
+            return ["suspension", part, "F" if high[2] < 0 else "R"]
+    return ["trim:"+role]
+
+
+def details(groups, layout, materials, zones, pivots):
+    """Append the remaining inspector islands after every existing paint ID. Pure."""
+    from app import garagebrakes
+    cursor = sum(map(len, zones.values()))
+    result = {}
+    for key, group in groups.items():
+        indices, pieces = layout[key]
+        covered = {row[0] for row in zones.get(key, ())}
+        if len(covered) == len(pieces):
+            continue
+        material = materials[key[2]]
+        vertices = np.vstack([v for v,_,_ in group])
+        brake = garagebrakes.kind(key, group, material) if key[0] in pivots else None
+        if brake:
+            flags = garagebrakes.piece_flags(brake, vertices, indices, pieces, pivots[key[0]])
+            covered.update(i for i, flag in enumerate(flags) if flag)
+        offset, rows = 0, []
+        for i,(count,role,_) in enumerate(pieces):
+            if i not in covered:
+                faces = indices[offset//3:(offset+count)//3]
+                zone, *labels = _detail_zone(material, role, vertices[faces.ravel(), :3])
+                rows.append([i,zone,[offset,count],*labels])
+            offset += count
+        if rows:
+            result[key] = cursor, rows
+            cursor += len(rows)
+    return result
+
+
+def split(node, labels, material, skin=None):
+    """Subdivide a mesh in place in its hierarchy and register any new weighted vertex payloads."""
+    if node.cls == 3 and skin is None:
+        raise ValueError("Missing animated mesh data")
     parts = []
     for layer in np.unique(labels):
         faces = node.indices.reshape(-1, 3)[labels == layer]
@@ -242,4 +354,7 @@ def split(node, labels, material):
         parts.append(replace(node, vertices=node.vertices[used], indices=local, material=index,
                              name=node.name if not parts else f"{node.name}_M2LP_{layer}",
                              children=[] if parts else node.children))
+        if node.cls == 3:
+            from track import kn5
+            skin[id(parts[-1])] = kn5.skinned_part(skin[id(node)],node,parts[-1],used)
     return parts

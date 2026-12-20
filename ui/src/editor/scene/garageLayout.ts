@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import {disposeIndexView, type GarageHover} from "./garageHover";
-import type {PaintedSurface} from "./garageSpray";
+import {paintHit, type PaintedSurface} from "./garageSpray";
 
 /** These roles are shared with app/garageassemblies.py. A piece is one connected triangle island. */
 export const names = {
@@ -61,7 +61,7 @@ const shifts: Record<Role, [number, number, number]> = {
   wipers: [0,.78,-.13], plates: [0,.15,1.6], cockpit: [0,0,0], steering: [0,.55,-.06],
 };
 type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-type Segment = {id: number; indices: THREE.TypedArray; side: number; end: number};
+type Segment = {id: number; offset: number; indices: THREE.TypedArray; side: number; end: number};
 type Slice = {role: Role; surface: Surface; coat?: THREE.MeshStandardMaterial; shift: THREE.Vector3; pieces: Segment[]};
 
 function displacement(out: THREE.Vector3, role: Role, piece: Segment) {
@@ -80,6 +80,7 @@ export class PartLayout {
   private readonly sources = new Map<Surface, Segment[]>();
   private readonly slices = new Map<Surface, Slice>();
   private readonly framing = new THREE.Box2();
+  private centred = false;
   private readonly accent = new THREE.MeshStandardMaterial({
     color: 0x3be4d3, emissive: 0x08605b, roughness: .34, metalness: .28, side: THREE.DoubleSide,
   });
@@ -100,6 +101,7 @@ export class PartLayout {
     this.mounted.push(geometry);
     const copy = new THREE.Mesh(geometry,mesh.material);
     copy.userData.corner = mesh.userData.corner;
+    copy.userData.cap = mesh.userData.cap;
     copy.castShadow = mesh.castShadow;
     copy.receiveShadow = mesh.receiveShadow;
     this.add(copy, [[geometry.index!.count, role, "name"]], -1, label);
@@ -132,7 +134,7 @@ export class PartLayout {
         x += vertex.x;
         z += vertex.z;
       }
-      sections.push({id: this.profile.length, indices, side: x < 0 ? -1 : 1, end: z < 0 ? -1 : 1});
+      sections.push({id: this.profile.length, offset:start, indices, side: x < 0 ? -1 : 1, end: z < 0 ? -1 : 1});
       const identity = typeof origin === "string" ? {label:origin} : {stockId:origin+sections.length-1};
       this.profile.push({...identity, role, source, material, min: box.min.toArray(), max: box.max.toArray()});
       start += count;
@@ -189,7 +191,7 @@ export class PartLayout {
           const batch = key+"/"+slot;
           if (!batches.has(batch)) batches.set(batch, {role, surface, coat:paint?.materials[slot], shift:shift.clone(), pieces:[]});
           batches.get(batch)!.pieces.push(i === offset && end === start ? piece :
-            {...piece, indices:piece.indices.subarray(i-offset,end-offset)});
+            {...piece, offset:i, indices:piece.indices.subarray(i-offset,end-offset)});
           i = end;
         }
       }
@@ -202,6 +204,7 @@ export class PartLayout {
         geometry.setIndex(new THREE.BufferAttribute(indices, 1));
         const mesh = new THREE.Mesh(geometry, surface.material);
         mesh.userData.corner = surface.userData.corner;
+        mesh.userData.paintDetail = surface.userData.paintDetail;
         mesh.pivot = surface.pivot;
         this.group.add(mesh);
         this.slices.set(mesh, slice);
@@ -234,6 +237,7 @@ export class PartLayout {
   /** Fit the camera to the projected corners of each piece. Keep the same framing
    * while hiding pieces so restoring a bumper or spoiler never puts it offscreen. */
   frame(camera: THREE.PerspectiveCamera, origin: THREE.Vector3, width: number, height: number, state: Inspection | null) {
+    this.centred = false;
     camera.updateMatrixWorld();
     const box = this.framing.makeEmpty(), corner = new THREE.Vector3(), shift = new THREE.Vector3();
     const projected = new THREE.Vector2();
@@ -254,6 +258,7 @@ export class PartLayout {
 
   /** A square around the orbit target keeps a small paint detail centred as the view resizes. */
   closeUp(camera: THREE.PerspectiveCamera, width: number, height: number, span: number, distance: number) {
+    this.centred = true;
     const half = span/(2*distance);
     this.framing.min.set(-half, -half);
     this.framing.max.set(half, half);
@@ -273,7 +278,14 @@ export class PartLayout {
     const size = box.getSize(new THREE.Vector2());
     const pixels = Math.min(width * .86 / size.x, (height-top-bottom) / size.y, height * 3);
     camera.fov = THREE.MathUtils.radToDeg(2*Math.atan(height/(2*pixels)));
-    camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + (bottom-top)/2, width, height);
+    const shift = this.centred ? 0 : (bottom-top)/2;
+    camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + shift, width, height);
+  }
+
+  /** Rims and rubber travel different distances from the same hub when exploded. */
+  wheelOffset(corner: string, role: Role) {
+    for (const [mesh,slice] of this.slices)
+      if (mesh.visible && mesh.userData.corner === corner && slice.role === role) return mesh.position;
   }
 
   /** The exploded view only translates pieces, so each local box stays axis-aligned. */
@@ -290,12 +302,19 @@ export class PartLayout {
   }
 
   pick(ray: THREE.Raycaster) {
+    return this.hit(ray)?.id;
+  }
+
+  hit(ray: THREE.Raycaster, painting = false) {
     const targets = [...this.slices].filter(([mesh,slice]) => mesh.visible && !this.overlays.has(slice.surface)).map(([mesh]) => mesh);
-    const hit = ray.intersectObjects(targets, false)[0];
+    const hits = ray.intersectObjects(targets, false);
+    const hit = paintHit(hits, painting);
     if (!hit || hit.faceIndex == null) return;
     let offset = hit.faceIndex * 3;
-    for (const piece of this.slices.get(hit.object as Surface)!.pieces) {
-      if (offset < piece.indices.length) return piece.id;
+    const {surface, pieces} = this.slices.get(hit.object as Surface)!;
+    for (const piece of pieces) {
+      if (offset < piece.indices.length) return {id:piece.id, surface, offset:piece.offset+offset,
+        point:hit.object.worldToLocal(hit.point)};
       offset -= piece.indices.length;
     }
   }

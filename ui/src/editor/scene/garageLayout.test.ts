@@ -153,10 +153,62 @@ test("exploded paint follows the original triangles even when one piece spans tw
   layout.group.updateMatrixWorld(true);
   for (const y of [.35,2.35]) expect(layout.pick(new THREE.Raycaster(
     new THREE.Vector3(0,y,1),new THREE.Vector3(0,0,-1)))).toBe(0);
+  const hit = layout.hit(new THREE.Raycaster(new THREE.Vector3(0,2.35,1),new THREE.Vector3(0,0,-1)));
+  expect(hit?.surface).toBe(source);
+  expect(hit?.offset).toBe(3);
   spray.apply({},[]);
   layout.paint(spray.painted);
   layout.apply(initial);
   expect(layout.group.children.every(m => (m as THREE.Mesh).material === source.material)).toBe(true);
   layout.dispose();
   spray.dispose();
+});
+
+test("the same visible bar or the part behind a grille hole is picked in either layout and in paint", () => {
+  const layout = new PartLayout(), spray = new Spray();
+  const shape = new THREE.PlaneGeometry();
+  const plate = new THREE.Mesh(shape, new THREE.MeshStandardMaterial());
+  const grid = new THREE.Mesh(shape.clone().translate(0,0,.1), new THREE.MeshStandardMaterial({alphaTest:.5}));
+  const stock = new THREE.Group().add(plate,grid);
+  for (const [i,mesh] of [plate,grid].entries()) {
+    layout.add(mesh,[[6,"front_bumper","name"]],i);
+    spray.add(mesh,i,i,undefined,undefined,0,undefined,{start:i,rows:[[0,"front_mesh",[0,6]]]});
+  }
+  const rgba = new THREE.DataTexture(new Uint8Array([0,0,0,0, 0,0,0,255]),2,1);
+  const block = new Uint8Array(16);
+  block[1] = 255;
+  for (let i=0;i<16;i++) if (i%4>=2) block[2+(3*i>>3)] |= 1<<(3*i%8);
+  const dxt = new THREE.CompressedTexture([{data:block,width:4,height:4}],4,4,THREE.RGBA_S3TC_DXT5_Format);
+  for (const map of [rgba,dxt]) {
+    grid.material.map = map;
+    for (const spread of [0,.5]) {
+      layout.apply({spread,hidden:new Set(),solo:false,edits:{}});
+      layout.group.updateMatrixWorld(true);
+      for (const [id,x] of [[0,-.25],[1,.25]]) {
+        const ray = new THREE.Raycaster(new THREE.Vector3(x,0,2),new THREE.Vector3(0,0,-1));
+        expect(spray.pick(ray,stock,new Map(),new THREE.Group())).toBe(id);
+        const shift = layout.group.children[0].position;
+        ray.ray.origin.add(shift);
+        expect(layout.pick(ray)).toBe(id);
+        expect(layout.hit(ray,true)?.id).toBe(id);
+      }
+    }
+  }
+  layout.dispose();
+  spray.dispose();
+});
+
+test("the wheel hub stays at the canvas centre across portrait and landscape resizes", () => {
+  const layout = new PartLayout();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.z = 2;
+  camera.updateMatrixWorld();
+  layout.closeUp(camera,800,900,1,2);
+  for (const [width,height] of [[800,900],[430,800],[1040,540]]) {
+    layout.resize(camera,width,height);
+    const hub = new THREE.Vector3().project(camera);
+    expect(hub.x).toBeCloseTo(0);
+    expect(hub.y).toBeCloseTo(0);
+  }
+  layout.dispose();
 });
