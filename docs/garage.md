@@ -211,6 +211,20 @@ clearance and physics separately before turning a candidate into a replacement.
 
 ## Paint
 
+Body decals and lettering are separate entries in the same ordered list. Each stores the clicked
+region, point, normal and horizontal axis in the original car coordinates. The longest side is
+measured in millimetres. [garageBodyDecals.ts](../ui/src/editor/scene/garageBodyDecals.ts) projects
+one texture across all front-facing paint and exterior carbon in the projection box. Each fragment
+follows its own piece in exploded view and picks the same entry when clicked.
+A new decal or one picked up for moving projects at the pointer. Clicking stores its pose and ends
+the preview. The decal stays selected for changes to size, rotation or lettering.
+An unplaced design reuses its preview texture on the first click and stays out of the draft until then.
+The letter and emblem controls share the sidewall artwork. [garagebodydecals.py](../src/app/garagebodydecals.py)
+renders the preview PNG and the matching DDS for AC. The writer clips rigid triangles to a shallow
+projection box, preserves their parent and attaches an alpha-tested print above the paint.
+Lower detail models reuse paint's nearest-surface mapping to find printable faces and can omit a missing panel.
+Paint resets preserve decals. Clearing the draft or restoring a saved car resets both.
+
 [garagepaint.py](../src/app/garagepaint.py) identifies candidate paint materials from shader bindings,
 texture names and material labels. Regions refer to index ranges in the same piece order as the inspector.
 Geometry can distinguish a roof within a welded shell or a painted mirror cap on a door. These are

@@ -282,6 +282,12 @@ export class PartLayout {
     camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + shift, width, height);
   }
 
+  surfaceOffset(source:Surface, offset:number) {
+    for (const [mesh,slice] of this.slices)
+      if (mesh.visible && slice.surface===source && slice.pieces.some(p=>offset>=p.offset && offset<p.offset+p.indices.length))
+        return mesh.position;
+  }
+
   /** Rims and rubber travel different distances from the same hub when exploded. */
   wheelOffset(corner: string, role: Role) {
     for (const [mesh,slice] of this.slices)

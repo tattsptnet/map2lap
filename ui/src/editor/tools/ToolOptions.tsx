@@ -9,7 +9,7 @@ export const thenView = (view: TrackView, action: () => void) => () => {
   view.focus();
 };
 
-const PLACES = [{keys: "Shift", held: "shift"}, {keys: "Ctrl", held: "ctrl"}, {keys: "Alt", held: "alt"}, {keys: "Ctrl+Alt", held: "ctrlAlt"}] as const;
+const PLACES = [{keys: "Shift", held: "shift"}, {keys: "Ctrl", held: "ctrl"}, {keys: "Alt", held: "alt"}, {keys: "Ctrl+Alt", held: "ctrlAlt"}, {keys:"Shift + Ctrl", held:"shiftCtrl"}] as const;
 
 /** One place of the bar: its key, lit while that is held, and what it changes. */
 function Place({keys, held, children}: {keys: string; held: boolean; children: ReactNode}) {
@@ -21,13 +21,15 @@ function Place({keys, held, children}: {keys: string; held: boolean; children: R
 export function ToolOptions({id, title, note, wheel = false, options = [], actions}: {id?: string; title: string; note?: string; wheel?: boolean;
   options?: ReactNode[] | Partial<Record<(typeof PLACES)[number]["held"], ReactNode>>; actions?: ReactNode}) {
   const held = useHeld();
+  const combined = !Array.isArray(options) && options.shiftCtrl != null && held.shift && held.ctrl;
+  const keys = {...held, shiftCtrl:combined, shift:held.shift && !combined, ctrl:held.ctrl && !combined};
   const slots = Array.isArray(options) ? options : PLACES.map(place => options[place.held]);
   return (
     <div id={id} className={styles.options} data-tool-options="">
       <div className={styles.controls}>
         <b className={styles.title}>{title}</b>
         {slots.map((option, k) => option == null ? null
-          : <Place key={PLACES[k].keys} keys={wheel ? `${PLACES[k].keys} + wheel` : PLACES[k].keys} held={held[PLACES[k].held]}>{option}</Place>)}
+          : <Place key={PLACES[k].keys} keys={wheel ? `${PLACES[k].keys} + wheel` : PLACES[k].keys} held={keys[PLACES[k].held]}>{option}</Place>)}
         {actions}
       </div>
       {note && <span className={styles.note}>{note}</span>}

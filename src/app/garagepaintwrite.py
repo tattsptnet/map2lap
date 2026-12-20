@@ -5,7 +5,7 @@ import struct
 
 import numpy as np
 
-from app import garageassemblies, garagebrakes, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagesuspension, garagetread, racecarassets
+from app import garageassemblies, garagebodydecals, garagebrakes, garagecaps, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagesuspension, garagetread, racecarassets
 from track import kn5
 
 
@@ -77,17 +77,26 @@ def _details(groups, layout, materials, details, choices, result, samples, layer
             offset += len(faces)
 
 
-def _original(groups, materials, layers, rims, nodes, pivots):
+def _original(groups, materials, layers, nodes, layout, partition, regions=None):
     """Material labels per source face plus the surface samples shared by the remaining LODs. Pure."""
-    layout = garageassemblies.analyse(groups, materials)
-    zones, details, starts = garagepaint.partition(groups, layout, materials, rims, nodes, pivots)
+    zones, details, starts = partition
     choices = {idx: i+1 for i, layer in enumerate(layers) for idx in layer["ids"]}
+    if regions:
+        choices = {idx:idx+1 for idx in regions}
     result, samples, rim_coats = {}, {}, {}
     for key, entries in zones.items():
         labels = np.zeros(len(layout[key][0]), dtype=np.int32)
         for idx, row in enumerate(entries, starts[key]):
             _, zone, runs, *_ = row
-            layer = choices.pop(row[5].get("id",idx) if len(row) > 5 else idx, 0)
+            region = row[5].get("id",idx) if len(row) > 5 else idx
+            layer = choices.pop(region, 0)
+            if regions:
+                # The clicked ID validates the anchor. All neighbouring body sheets
+                # can carry the same projection, including panels with a different coat.
+                printable = not key[0] and zone not in ("tyres","rims","suspension","grille")
+                if layer and not printable:
+                    raise ValueError("Choose a body panel")
+                layer = region+1 if printable else 0
             if zone == "rims" and key[0] and key[0] not in rim_coats:
                 rim_coats[key[0]] = layers[layer-1]["coat"] if layer else None
             for start, count in zip(runs[::2], runs[1::2]):
@@ -105,9 +114,10 @@ def _original(groups, materials, layers, rims, nodes, pivots):
             result[key].append(native)
             surface = kind or parts[i]
             if surface:
-                samples.setdefault(surface, []).append((vertices[faces, :3].mean(axis=1), native))
+                # Lower detail models only need to distinguish printable surfaces.
+                samples.setdefault(surface, []).append((vertices[faces, :3].mean(axis=1), (native>0).astype(np.int32) if regions else native))
             start += len(faces)
-    if choices:
+    if choices and not regions:
         _details(groups,layout,materials,details,choices,result,samples,len(layers))
     if choices:
         raise ValueError("Selected paint surface is not on this car")
@@ -168,7 +178,7 @@ def _tree(node, splits, skin):
         yield from _tree(child, splits, skin)
 
 
-def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads, brakes, kit, stance, aliases):
+def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coats, rim_paint, caps, sizes, treads, brakes, kit, stance, aliases, decals, decal_reference):
     """Write all colours at one detail level, preserving materials and pixels of every unselected face."""
     skin, groups, nodes, pivots = {}, {}, {}, {}
     model = kn5.read(source, bind_pose=True, skin_bytes=skin)
@@ -176,11 +186,20 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
     racecarassets._parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots,
                          showroom=True, mesh_nodes=nodes)
     main = reference is None
-    rims = garagerims.rim_vertices(model, groups, nodes) if sidewalls or layers or sizes or treads else set()
+    rims = garagerims.rim_vertices(model, groups, nodes) if sidewalls or layers or sizes or treads or decals else set()
+    if main and (layers or decals):
+        layout = garageassemblies.analyse(groups, materials)
+        partition = garagepaint.partition(groups, layout, materials, rims, nodes, pivots)
+    if decals:
+        if main:
+            decal_labels, decal_reference, _ = _original(groups, materials, [], nodes, layout, partition,
+                                                         {d["region"] for d in decals})
+        else:
+            decal_labels = _simplified(groups, materials, decal_reference, nodes)
     if not layers:
         labels, reference = {}, {}
     elif main:
-        labels, reference, rim_coats = _original(groups, materials, layers, rims, nodes, pivots)
+        labels, reference, rim_coats = _original(groups, materials, layers, nodes, layout, partition)
     else:
         labels = _simplified(groups, materials, reference, nodes)
     cache, images, splits = {}, [], {}
@@ -210,6 +229,8 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
                 splits[id(node)] = pieces
                 if len(pieces) > 1:
                     aliases.setdefault(node.name, set()).update(p.name for p in pieces[1:])
+    if decals:
+        garagebodydecals.append(groups, nodes, materials, images, splits, decals, decal_labels, main)
     if brakes:
         garagebrakes.install(model, (groups, pivots, nodes), brakes, kit, splits, images, read, main)
     if treads:
@@ -229,7 +250,7 @@ def _rewrite(source, target, layers, read, reference, sidewalls, donors, rim_coa
         check = kn5.read(target, bind_pose=True)
         if check["size"] != check["end"] or len(check["materials"]) != len(materials):
             raise ValueError("Could not verify painted model")
-    return reference, rim_coats
+    return reference, rim_coats, decal_reference
 
 
 def bind_lights(data, aliases):
@@ -262,7 +283,7 @@ def bind_lights(data, aliases):
 
 
 def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_paint=None, caps=None, sizes=None, treads=None,
-          brakes=None, brake_source=None, stance=None):
+          brakes=None, brake_source=None, stance=None, decals=None):
     """Install colours in the staged LODs, reading original textures in the same order as the showroom."""
     main = models[0]
     embedded, _ = racecarassets._header(main, racecarassets._stamp(main))
@@ -279,11 +300,11 @@ def apply(root, stage, skin, models, layers, sidewalls=None, rims=None, rim_pain
                 return stream.read(length)
         return None
 
-    reference = None
+    reference = decal_reference = None
     donors = garagerims.sources(rims or {})
     kit = garagebrakes.donor(brake_source) if brake_source else None
     rim_coats, aliases = {}, {}
     for source in models:
-        reference, rim_coats = _rewrite(source, stage / source.name, layers, read, reference,
-                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads, brakes, kit, stance, aliases)
+        reference, rim_coats, decal_reference = _rewrite(source, stage / source.name, layers, read, reference,
+                                        sidewalls, donors, rim_coats, rim_paint or {}, caps, sizes, treads, brakes, kit, stance, aliases, decals, decal_reference)
     return aliases

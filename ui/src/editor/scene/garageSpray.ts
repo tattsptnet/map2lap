@@ -323,15 +323,39 @@ export class Spray {
   }
 
   pick(ray: THREE.Raycaster, stock: THREE.Group, rims: Map<Surface, Wheel["corner"]>, caps: THREE.Group) {
+    return this.hit(ray,stock,rims,caps).paint;
+  }
+
+  private printable(id:number) {
+    const region = this.regions[id];
+    return region && !region.tint && !region.corner && !["grille","suspension","rims","tyres"].includes(region.zone);
+  }
+
+  decalSurface(id:number) {
+    if (!this.printable(id)) return;
+    for (const {source,zones} of this.batches) {
+      const zone = zones.find(z=>z.id===id);
+      if (zone) return {source,...zone};
+    }
+  }
+
+  *decalSurfaces(centre:THREE.Vector3,radius:number) {
+    for (const {source,zones} of this.batches) for (const zone of zones) {
+      if (this.printable(zone.id) && this.boxes[zone.id].distanceToPoint(centre)<=radius) yield {source,...zone};
+    }
+  }
+
+  hit(ray: THREE.Raycaster, stock: THREE.Group, rims: Map<Surface, Wheel["corner"]>, caps: THREE.Group) {
     stock.updateWorldMatrix(true, true);
     caps.updateWorldMatrix(true, true);
     const objects = stock.children.filter(mesh => !this.hidden.has(mesh) &&
       (mesh.visible || this.painted.has(mesh as Surface)));
     const hits = ray.intersectObjects(caps.visible ? [...objects, ...caps.children] : objects, false);
     const hit = paintHit(hits);
-    if (hit?.faceIndex == null) return;
-    if (hit.object.parent === caps) return hit.object.name as Wheel["corner"];
-    return this.resolve(hit.object as Surface,hit.faceIndex*3,rims,hit.object.worldToLocal(hit.point));
+    if (hit?.faceIndex == null) return {};
+    if (hit.object.parent === caps) return {paint:hit.object.name as Wheel["corner"]};
+    const offset = hit.faceIndex*3, point = hit.object.worldToLocal(hit.point);
+    return {paint:this.resolve(hit.object as Surface,offset,rims,point),offset,point};
   }
 
   /** Translate a hit in either layout back to the exact source triangle. */

@@ -53,6 +53,86 @@ class GaragePaintTest(unittest.TestCase):
         self.root = make_e30(self.ac)
         panels(self.root)
 
+    def test_body_decals_clip_to_the_selected_door_and_reopen_without_changing_stock(self):
+        for name in (self.root.name, self.root.name+"_LOD_B"):
+            self.assertEqual(len(kn5.walk_meshes(kn5.read(self.root/(name+".kn5"))["root"])), 2)
+        request = paint_request(self.ac, self.root.name)
+        design = dict(region=0, point=[1,.5,0], normal=[-1,0,0], right=[0,0,1],
+                      size=400, angle=0, symbol="flag-at")
+        request["paint"]["decals"] = [design]
+        copy = self.root.parent/garage.install(self.ac,request)["id"]
+        self.assertEqual(garage._draft(copy)["paint"]["decals"], [design])
+        self.assertTrue((copy/"map2lap_decals.txt").exists())
+        for path in copy.glob("*.kn5"):
+            model = kn5.read(path)
+            ink, = [m for m in kn5.walk_meshes(model["root"]) if m.name.startswith("M2L_Decal_")]
+            self.assertEqual(model["materials"][ink.material].shader, "ksPerPixelAT")
+            self.assertTrue(np.allclose(ink.vertices["pos"][:,0], -.9994, atol=.0001))
+            self.assertAlmostEqual(float(np.ptp(ink.vertices["pos"][:,2])), .4, places=5)
+            self.assertTrue(np.all((ink.vertices["uv"]>=0) & (ink.vertices["uv"]<=1)))
+        request = paint_request(self.ac,self.root.name,(BLUE,[0]))
+        request["paint"]["decals"] = [design,dict(design,angle=90,point=[1,.98,0],text="RACE",ink="#CC1122",letterSpacing=10)]
+        other = self.root.parent/garage.install(self.ac,request)["id"]
+        model = kn5.read(garage._main(other))
+        ink = [m for m in kn5.walk_meshes(model["root"]) if m.name.startswith("M2L_Decal_")]
+        self.assertEqual(len(ink), 2)
+        self.assertLessEqual(ink[1].vertices["pos"][:,1].max(),1)
+        self.assertEqual(len(kn5.walk_meshes(kn5.read(garage._main(self.root))["root"])), 2)
+
+    def test_body_decal_spans_adjacent_panels_with_one_continuous_texture(self):
+        for path in self.root.glob("*.kn5"):
+            model = kn5.read(path)
+            pieces = []
+            for name,lo,hi in (("DOOR_L",-.8,-.003),("FENDER_L",.003,.9),("WINDOW",-.5,.5)):
+                v = np.zeros(4, kn5.VERTEX)
+                v["pos"] = [(-1,y,-z) for y in (0,1) for z in (lo,hi)]
+                v["normal"][:,0] = 1
+                pieces.append(kn5.Node(2,name,1,visible=1,material=int(name=="WINDOW"),vertices=v,
+                                       indices=[0,2,1,2,3,1],bs_center=(0,0,0)))
+            model["root"].children = pieces
+            kn5.write(path,[("livery.dds",b"livery")],model["materials"],model["root"])
+        request = paint_request(self.ac,self.root.name,(BLUE,[0]))
+        request["paint"]["decals"] = [dict(symbol="none",text="RACING",ink="#FFFFFF",region=0,
+                                          point=[1,.5,-.1],normal=[-1,0,0],right=[0,0,1],size=800,angle=0)]
+        copy = self.root.parent/garage.install(self.ac,request)["id"]
+        for path in copy.glob("*.kn5"):
+            model = kn5.read(path)
+            ink = [m for m in kn5.walk_meshes(model["root"]) if m.name.startswith("M2L_Decal_")]
+            self.assertEqual(len(ink),2)
+            self.assertEqual(ink[0].material,ink[1].material)
+            for piece in ink:
+                v = piece.vertices
+                self.assertTrue(np.allclose(v["uv"][:,0],.5+(.1-v["pos"][:,2])/.8,atol=1e-5))
+            self.assertAlmostEqual(float(np.ptp(np.concatenate([m.vertices["pos"][:,2] for m in ink]))),.8,places=5)
+
+    def test_body_decal_lettering_matches_the_export_texture_and_preserves_physics(self):
+        from app import garagebodydecals
+        request = paint_request(self.ac, self.root.name)
+        art = dict(symbol="none",text="RACE",ink="#4ACF81",letterHeight=125,letterSpacing=16)
+        preview = Image.open(BytesIO(garagebodydecals.preview(art)))
+        self.assertTrue(np.any(np.all(np.asarray(preview)==(74,207,129,255),axis=2)))
+        request["paint"]["decals"] = [dict(art, region=0,point=[1,.5,0],normal=[-1,0,0],right=[0,0,1],size=600,angle=0)]
+        copy = self.root.parent/garage.install(self.ac,request)["id"]
+        self.assertEqual(garage.read_data(copy),garage.read_data(self.root))
+        material = garage.appearance(self.ac,copy.name,"red")["materials"][-1]
+        self.assertEqual(material["cutoff"],.5)
+        self.assertNotIn("kit",material)
+        model = kn5.read(garage._main(copy))
+        self.assertTrue(np.array_equal(preview,Image.open(BytesIO(model["textures"][-1][2]))))
+        for bad in (None, {}, dict(art, text="   "),dict(art,letterHeight=1000)):
+            with self.assertRaises(ValueError):
+                garagebodydecals.preview(bad)
+
+    def test_invalid_body_decals_are_rejected_even_with_valid_paint(self):
+        request = paint_request(self.ac,self.root.name,(BLUE,[0]))
+        design = dict(region=0, point=[1,.5,0], normal=[-1,0,0], right=[0,0,1],
+                      size=400, angle=0, symbol="flag-at")
+        for patch in (dict(size=-1),dict(angle=500),dict(symbol="unknown"),dict(region=1),
+                      dict(right=[0,0,0]),dict(point=[1,2]),dict(normal=[0,0,1]),dict(symbol="upload")):
+            request["paint"]["decals"] = [dict(design,**patch)]
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                garage.install(self.ac,request)
+
     def test_roof_follows_the_fold_instead_of_cutting_diagonals(self):
         from app import garagepanels
         # The normal on the gutter is shared. Only one triangle of each

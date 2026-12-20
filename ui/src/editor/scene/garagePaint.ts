@@ -31,6 +31,11 @@ export type CatalogueId = `game-${string}` | `flag-${string}`;
 export type Sidewall = {style: keyof typeof sidewallStyles; stripe: string; ink: string; width: number;
   text: string; letterHeight?: number; letterSpacing?: number; repeat: number; symbol: keyof typeof symbols | CatalogueId | "upload"; image?: string;
   symbolInk?: string; symbolSize?: number; rotation?: number; position?: "before" | "between" | "after"};
+export type Artwork = Pick<Sidewall,"symbol"|"image"|"ink"|"symbolInk"|"text"|"letterHeight"|"letterSpacing">;
+type Vector = [number,number,number];
+export type DecalAnchor = {region:number; point:Vector; normal:Vector; right:Vector};
+export type DecalDesign = Artwork & {size:number; angle:number};
+export type BodyDecal = DecalAnchor & DecalDesign;
 export type Corner = Wheel["corner"];
 export type BrakePart = "calipers" | "discs";
 export type PaintPick = number | Corner | {brake:BrakePart; corner:Corner};
@@ -173,6 +178,18 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
     if (brakes !== undefined && !validBrakes(brakes)) return null;
     const sizes: Sizes = data.sizes ?? {};
     if (!validSizes(sizes)) return null;
+    const decals: BodyDecal[] | undefined = data.decals;
+    if (decals !== undefined) {
+      if (!Array.isArray(decals) || !decals.length || decals.length>32) return null;
+      for (const d of decals) {
+        if (!Number.isInteger(d.region) || d.region<0 || d.region>=count ||
+            !Number.isInteger(d.size) || d.size<20 || d.size>2000 ||
+            !Number.isInteger(d.angle) || Math.abs(d.angle)>180 ||
+            ![d.point,d.normal,d.right].every(v => Array.isArray(v) && v.length===3 && v.every(Number.isFinite)) ||
+            !validSidewall({...d,style:"letters",stripe:d.ink,width:1,repeat:1}) ||
+            (!d.text.trim() && d.symbol==="none")) return null;
+      }
+    }
     const sidewalls = data.sidewalls ?? {};
     if (typeof sidewalls !== "object" || Array.isArray(sidewalls)) return null;
     for (const corner of Object.keys(sidewalls)) {
@@ -206,9 +223,9 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
     }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if (!skins.includes(base) || (!brakes && !tyreSetup && compound === undefined &&
+    if (!skins.includes(base) || (!decals && !brakes && !tyreSetup && compound === undefined &&
       [sizes, coats, sidewalls, rims, caps, treads].every(group => !Object.keys(group).length))) return null;
-    return {coats, sizes, caps, treads, brakes, compound, tyreSetup, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
+    return {coats, decals, sizes, caps, treads, brakes, compound, tyreSetup, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 

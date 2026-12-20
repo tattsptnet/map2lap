@@ -49,3 +49,11 @@ test("only timed messages expire; replacing a success with an error cancels its 
   await new Promise(resolve => setTimeout(resolve,25));
   expect(store.toasts().map(t => t.id)).toEqual(["other"]);
 });
+
+test("dismissing a timed warning without a callback removes it immediately", () => {
+  const store = new ToastStore();
+  store.post({id:"progress", tone:"info", title:"Saving", dismissible:false});
+  store.post({id:"warning", tone:"warning", title:"Choose a decal first", duration:5000});
+  store.dismiss("warning");
+  expect(store.toasts().map(t=>t.id)).toEqual(["progress"]);
+});

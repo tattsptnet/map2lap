@@ -6,6 +6,7 @@ import {useStored} from "../hooks/useStored";
 import type {CompoundChoice, PaintPick} from "../editor/scene/garagePaint";
 import {readStance, type Stance} from "../editor/scene/garageStance";
 import type {Sizes} from "../editor/scene/garageSize";
+import {DecalBar, decalWarning} from "./GarageBodyDecals";
 import {PaintEditor, useGaragePaint} from "./GaragePaint";
 import {PaintLayout, PartInspector, PartList, VehicleOverview, useGarageParts} from "./GarageParts";
 import {emptyRates, parts as rateParts, readRates, useRateSets, standingPose} from "./GarageRates";
@@ -137,6 +138,13 @@ function Showroom({info, name, bench, stance, kit, report, message, parts, inspe
   }, [geometry, coats, compare, editing, previewIds, hideRims, shop.brakes]);
   useEffect(() => { scene.current?.fitBrakes(brakeSource); }, [geometry, brakeSource]);
   useEffect(()=>{ scene.current?.bench(bench); },[geometry,bench]);
+  const decaling = painting && editing && shop.decaling && !compare;
+  const place = useEffectEvent(shop.decalTool.place);
+  const {preview:decalPreview,index:decalIndex} = shop.decalTool;
+  useEffect(()=>{
+    scene.current?.decals(compare ? [] : shop.decals ?? [],decalWarning,decaling ? (hit,layer)=>place(hit,layer) : undefined,
+      decaling ? decalPreview : undefined,decalIndex);
+  },[geometry,shop.decals,compare,decaling,decalPreview,decalIndex]);
   const spinning = painting && !separated && !compare && shop.wheelZone && !shop.sizing && shop.wheel !== "other" ? shop.wheel : null;
   useEffect(() => { scene.current?.playback(spinning, shop.playing); }, [geometry, spinning, shop.playing]);
   const inserts = new URLSearchParams(rims).toString();
@@ -149,6 +157,7 @@ function Showroom({info, name, bench, stance, kit, report, message, parts, inspe
   useEffect(() => { scene.current?.focusPaint(painting ? focus : null, keepView, treading); }, [geometry, painting, focus, keepView, treading]);
   return <>
     <canvas className={styles.canvas} ref={canvas} aria-label={name+" 3D preview"} data-testid="garage-view" aria-busy={!!message} />
+    {decaling && <DecalBar canvas={canvas} tool={shop.decalTool}/>}
     {message && <div role="status" className={styles.message}>{message}</div>}
     <div className={styles.views} aria-label="Camera">
       {(["Front", "Side", "Rear", "Reset"] as const).map(angle =>
@@ -292,7 +301,7 @@ function Customization({shop, info, active, disabled, open, clutchWarning}: {
     </button>;
   }
   return <div className={styles.sections} role="group" aria-label="Customization">
-    {(shop.awaitingParts || shop.hasBody) && item("Body", "Paint & finish", "customize")}
+    {(shop.awaitingParts || shop.hasBody) && item("Body", "Paint & decals", "customize")}
     {(shop.awaitingParts || !!shop.wheelIds.length) && item("Wheels", shop.wheelLabel ?? "Rims & tyres", "customize")}
     {info.suspension && item("Suspension", "Stance & setup", "suspension")}
     {info.engine && item("Engine", "Power & controls", "engine")}
@@ -477,6 +486,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     }
     shop.pick(id);
     if (id != null) {
+      shop.decalTool.open("Paint");
       setCompare(false);
       setMode("customize");
     }
@@ -649,7 +659,7 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
     </div>}
     {choosingExport && <ExportCar car={car} rates={rateChanges} action={choosingExport}
       engine={engine} controls={controls} transmission={transmission} tyreSetup={!!shop.tyreSetup}
-      physicsOnly={(hasRates || !!engine || !!transmission || !!controls || !!shop.tyreSetup) && !shop.painted && !shop.brakes &&
+      physicsOnly={(hasRates || !!engine || !!transmission || !!controls || !!shop.tyreSetup) && !shop.painted && !shop.decals && !shop.brakes &&
         !shop.layers?.sizes && !shop.layers?.rims && !shop.layers?.treads && !hasStance && !kitChanged} stance={hasStance} kit={kit} sizes={shop.sizes} compound={shop.compound != null} brakes={!!shop.brakes?.source}
       busy={busy || saving || !!pending || !!message || alignmentBlocked} physicsUnavailable={physicsUnavailable}
       cancel={() => setChoosingExport(undefined)} confirm={mode => exportCar(choosingExport, mode)}/>}
@@ -664,8 +674,8 @@ function Workshop({view, details, tracks, busy, onDrive, car, donors, installed,
         {!bench && !inspecting && changed && <button disabled={saving} aria-pressed={compare} onClick={() => setCompare(!compare)}>
           {compare ? "Show build" : "Compare stock"}</button>}
       </div>
-      <div className={styles.bottom}>Drag to orbit · Scroll to zoom{!bench && !customizing && " · Pick a piece to inspect"}
-        {customizing && !compare && " · Pick a part to customize"}</div>
+      {!(painting && shop.decaling && !compare) && <div className={styles.bottom}>Drag to orbit · Scroll to zoom{!bench && !customizing && " · Pick a piece to inspect"}
+        {customizing && !compare && " · Pick a part to customize"}</div>}
     </div>, view)}
     {details && !bench && createPortal(<div className={styles.inspector}>
       {suspension && <GarageSuspension ratesPending={ratesPending} tab={tab} show={show} car={car.id} donors={donors} kit={kit} rates={compare ? emptyRates : rates}

@@ -45,7 +45,7 @@ from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapca
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 from track import songpresets  # noqa: E402
-from app import garage, garagebench, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
+from app import garage, garagebench, garagebodydecals, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
 from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -2302,7 +2302,7 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
 
     def do_POST(self):
         if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall",
-                         "/api/garage/caps", "/api/garage/bench", "/api/garage/bench/start", "/api/garage/bench/cancel"):
+                         "/api/garage/decal", "/api/garage/caps", "/api/garage/bench", "/api/garage/bench/start", "/api/garage/bench/cancel"):
             if not self._own_page():
                 return self._send(403, {"error": "Open Garage in Map2Lap"})
             try:
@@ -2318,6 +2318,8 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                         return self._send(409, {"error": "Could not signal the test bench. Press Esc in AC."})
                 if self.path.endswith("/caps"):
                     return self._send(200, garage.cap_preview(settings.ac_path(), body))
+                if self.path.endswith("/decal"):
+                    return self._send(200, garagebodydecals.preview(body), "image/png")
                 if self.path.endswith("/sidewall"):
                     return self._send(200, garagesidewall.preview(body), "image/png")
                 if self.path.endswith("/preview"):

@@ -1,5 +1,5 @@
 import {useId} from "react";
-import {sidewallStyles, symbols, type Cap, type Sidewall} from "../editor/scene/garagePaint";
+import {sidewallStyles, symbols, type Cap, type Artwork, type Sidewall} from "../editor/scene/garagePaint";
 import {GarageColour} from "./GarageColour";
 import {GarageDecals} from "./GarageDecals";
 import styles from "./GarageSidewall.module.css";
@@ -56,11 +56,59 @@ function Swatch({label, color, set, disabled}: {
   </>;
 }
 
+type ArtworkProps = {current:Artwork; name:string; disabled?:boolean; update:(patch:Partial<Artwork>)=>void};
+
+export function LetteringControls({current, name, disabled, update}:ArtworkProps) {
+  return <>
+    <div className={styles.line}>Lettering
+      <Swatch label="Lettering colour" disabled={disabled} color={current.ink} set={ink => update({ink})}/>
+    </div>
+    <input className={styles.text} aria-label={name+" text"} placeholder="Your text" maxLength={32}
+      value={current.text} onChange={e => update({text:e.target.value})}/>
+    {current.text.trim() && <div className={styles.stripe}>
+      <label>Letter height<output>{current.letterHeight ?? 100}%</output>
+        <input type="range" min="50" max="150" value={current.letterHeight ?? 100} aria-label="Letter height"
+          onChange={e => update({letterHeight:e.target.valueAsNumber})}/></label>
+      <label>Letter spacing<output>{current.letterSpacing ?? 0}%</output>
+        <input type="range" min="-10" max="50" value={current.letterSpacing ?? 0} aria-label="Letter spacing"
+          onChange={e => update({letterSpacing:e.target.valueAsNumber})}/></label>
+    </div>}
+  </>;
+}
+
+export function SymbolControls({current,name,update}:ArtworkProps) {
+  const fullColour = current.symbol === "upload" || current.symbol.startsWith("flag-");
+  function choose({symbol, image}: Pick<Sidewall, "symbol" | "image">) {
+    update({symbol, image, symbolInk: undefined});
+  }
+  return <>
+    <div className={styles.options} role="group" aria-label={name+" symbol"}>
+      {(Object.keys(symbols) as (keyof typeof symbols)[]).map(key =>
+        <button key={key} aria-label={symbols[key]} title={symbols[key]} aria-pressed={current.symbol === key}
+          onClick={() => choose({symbol:key})}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={glyphs[key]}/></svg>
+        </button>)}
+    </div>
+    <GarageDecals current={current} select={choose}/>
+    {current.symbol !== "none" && <div className={styles.stripe}>
+      <div className={styles.line}>Symbol colour
+        {current.symbolInk && <Swatch label="Symbol colour" color={current.symbolInk}
+          set={symbolInk => update({symbolInk})}/>}
+      </div>
+      <div className={styles.options} role="group" aria-label="Symbol colour mode">
+        <button aria-pressed={!current.symbolInk} onClick={() => update({symbolInk:undefined})}>
+          {fullColour ? "Original" : name==="Sidewall" ? "Match text" : "Default"}
+        </button>
+        <button aria-pressed={!!current.symbolInk} onClick={() => update({symbolInk:current.symbolInk ?? current.ink})}>Custom</button>
+      </div>
+    </div>}
+  </>;
+}
+
 export function GarageSidewall({design, title, mixed, set}: {
   design?: Sidewall; title: string; mixed: boolean; set: (value?: Sidewall) => void;
 }) {
   const current: Sidewall = design ?? {style:"letters", ...defaults.letters, text:"", symbol:"none", repeat:1};
-  const fullColour = current.symbol === "upload" || current.symbol.startsWith("flag-");
   function update(change: Partial<Sidewall>) {
     const next = {...current, ...change};
     set(next.style === "letters" && !next.text && next.symbol === "none" ? undefined : next);
@@ -69,9 +117,6 @@ export function GarageSidewall({design, title, mixed, set}: {
     const lettering = style === "race" || style === "letters";
     set({...current, style, ...defaults[style], text: design?.text || (lettering && current.symbol === "none" ? "MAP2LAP" : ""),
       repeat: design?.repeat ?? (lettering ? 2 : 1)});
-  }
-  function choose({symbol, image}: Pick<Sidewall, "symbol" | "image">) {
-    update({symbol, image, symbolInk: undefined});
   }
   return <div className={styles.panel}>
     <strong>{title}</strong>
@@ -91,38 +136,9 @@ export function GarageSidewall({design, title, mixed, set}: {
           <input type="range" min="1" max={design.style === "twin" ? 28 : 80} value={design.width}
             aria-label="Stripe width" onChange={e => update({width:e.target.valueAsNumber})}/></label>
       </div>}
-    <div className={styles.line}>Lettering
-      <Swatch label="Lettering colour" disabled={!design} color={current.ink} set={ink => update({ink})}/>
-    </div>
-    <input className={styles.text} aria-label="Sidewall text" placeholder="Your text" maxLength={32}
-      value={current.text} onChange={e => update({text:e.target.value})}/>
-    {current.text.trim() && <div className={styles.stripe}>
-      <label>Letter height<output>{current.letterHeight ?? 100}%</output>
-        <input type="range" min="50" max="150" value={current.letterHeight ?? 100} aria-label="Letter height"
-          onChange={e => update({letterHeight:e.target.valueAsNumber})}/></label>
-      <label>Letter spacing<output>{current.letterSpacing ?? 0}%</output>
-        <input type="range" min="-10" max="50" value={current.letterSpacing ?? 0} aria-label="Letter spacing"
-          onChange={e => update({letterSpacing:e.target.valueAsNumber})}/></label>
-    </div>}
-    <div className={styles.options} role="group" aria-label="Sidewall symbol">
-      {(Object.keys(symbols) as (keyof typeof symbols)[]).map(key =>
-        <button key={key} aria-label={symbols[key]} title={symbols[key]} aria-pressed={current.symbol === key}
-          onClick={() => choose({symbol:key})}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d={glyphs[key]}/></svg>
-        </button>)}
-    </div>
-    <GarageDecals current={current} select={choose}/>
+    <LetteringControls current={current} name="Sidewall" disabled={!design} update={update}/>
+    <SymbolControls current={current} name="Sidewall" update={update}/>
     {current.symbol !== "none" && <div className={styles.stripe}>
-      <div className={styles.line}>Symbol colour
-        {current.symbolInk && <Swatch label="Symbol colour" color={current.symbolInk}
-          set={symbolInk => update({symbolInk})}/>}
-      </div>
-      <div className={styles.options} role="group" aria-label="Symbol colour mode">
-        <button aria-pressed={!current.symbolInk} onClick={() => update({symbolInk:undefined})}>
-          {fullColour ? "Original" : "Match text"}
-        </button>
-        <button aria-pressed={!!current.symbolInk} onClick={() => update({symbolInk:current.symbolInk ?? current.ink})}>Custom</button>
-      </div>
       <label>Size<output>{current.symbolSize ?? 100}%</output>
         <input type="range" min="50" max="150" value={current.symbolSize ?? 100} aria-label="Symbol size"
           onChange={e => update({symbolSize:e.target.valueAsNumber})}/></label>

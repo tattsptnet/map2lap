@@ -11,7 +11,7 @@ import threading
 import uuid
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import (garagebrakes, garagecaps, garagecoats, garagecontrols, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
+from app import (garagebodydecals, garagebrakes, garagecaps, garagecoats, garagecontrols, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
                  garagephysics as physics, garagerims, garagesidewall, garagesize, garagerates, garagesuspension, garagetransmission, garagetread, garagetuning, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
@@ -153,6 +153,7 @@ def _showroom_changes(marker):
         gearbox.get("source"), gearbox.get("clutchSource"), gearbox.get("driveSource"))
     rates = [part for kind in garagerates.KINDS for part in fields(kind).values() if isinstance(part, dict)]
     add("Suspension", rates or recipe.get("stance"), *(part.get("source") for part in rates))
+    add("Decals", recipe.get("decals"))
     add("Tyres", "compound" in recipe or fields("tyreSetup") or fields("treads") or fields("sizes") or fields("sidewalls"),
         fields("compound").get("model"), *fields("treads").values())
     add("Rims", fields("rims") or recipe.get("rimPaint") or fields("caps"), *fields("rims").values())
@@ -576,7 +577,7 @@ def _saved_build(recipe, geometry, revision):
     physics.validate_kit(front,rear,final)
     result = dict(source=recipe["source"],skin=skin,front=front,rear=rear,final=final,revision=revision)
     result.update({k:recipe[k] for k in ("engine","transmission","controls","stance",*garagerates.KINDS) if k in recipe})
-    paint = {k:recipe[k] for k in ("rims","rimPaint","caps","sizes","brakes","sidewalls","compound","tyreSetup","panelVersion") if k in recipe}
+    paint = {k:recipe[k] for k in ("decals","rims","rimPaint","caps","sizes","brakes","sidewalls","compound","tyreSetup","panelVersion") if k in recipe}
     if "treads" in recipe:
         # The receipt's treadSources holds file stamps. The browser stores car IDs there.
         paint["treadSources"] = recipe["treads"]
@@ -678,6 +679,7 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info, number):
 
     shutil.copytree(root, stage, ignore=skip)
     layers = info.get("paint", [])
+    decals = info.get("decals")
     sidewalls = info.get("sidewalls")
     caps = info.get("caps")
     rims = _rim_paths(root, info["rims"]) if info.get("rims") else {}
@@ -686,7 +688,7 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info, number):
     brakes = info.get("brakes")
     brake_source = _main(_brake_source(root, brakes["source"])) if brakes and "source" in brakes else None
     stance = info.get("visualStance", info.get("stance"))
-    custom = layers or sidewalls or rims or caps or sizes or treads or brakes or stance
+    custom = layers or decals or sidewalls or rims or caps or sizes or treads or brakes or stance
     if keys or custom:
         lods = physics.ini(data, "lods")
         models = [_main(root)]
@@ -701,9 +703,10 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info, number):
                 models.append(source)
         if custom:
             aliases = garagepaintwrite.apply(root, stage, skin, models, layers, sidewalls, rims, info.get("rimPaint"),
-                                             caps, sizes, treads, brakes, brake_source, stance)
+                                             caps, sizes, treads, brakes, brake_source, stance, decals)
             garagepaintwrite.bind_lights(data, aliases)
-            if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps) if group for d in group.values()):
+            if any(garagedecals.contains(d["symbol"]) for group in (sidewalls, caps, decals) if group
+                   for d in (group.values() if isinstance(group,dict) else group)):
                 shutil.copyfile(garagedecals.ASSETS / "decals.txt", stage / "map2lap_decals.txt")
         if keys:
             for source in models:
@@ -947,6 +950,9 @@ def install(ac, request, *, bench_model=None, headless=False):
                     if request.get("exportMode") == "physics":
                         garagebrakes.apply_physics(data, read_data(source))
                         recipe["brakePhysics"] = True
+            if "decals" in request["paint"]:
+                recipe["decals"] = garagebodydecals.validate(request["paint"]["decals"])
+                recipe["decalVersion"] = 2  # Continuous projection across adjacent panels.
             if "sidewalls" in request["paint"]:
                 recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
             if "rims" in request["paint"]:

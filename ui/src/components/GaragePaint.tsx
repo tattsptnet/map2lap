@@ -5,6 +5,7 @@ import type {Appearance, Compound} from "../editor/scene/garage";
 import {names, type Assignments, type Role} from "../editor/scene/garageLayout";
 import {panelParts, changeCoats, fittedCoats, matchedCaps, separateCoats, layersOf, presets, readPaint, savedCoats,
   type TyreSetup, type PaintPick, type BrakePart, type Brakes, type Treads, type Coats, type Corner, type Cap, type Caps, type RimPaint, type Rims, type Sidewall, type Sidewalls, type Finish, type PaintRegion, type PaintZone} from "../editor/scene/garagePaint";
+import {bodyTools, GarageBodyDecals, useDecalTool} from "./GarageBodyDecals";
 import {GarageHardware, type HardwareProps} from "./GarageHardware";
 import {GarageBrakes} from "./GarageBrakes";
 import {GarageSource} from "./GarageSource";
@@ -147,6 +148,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   const localIndex = typeof compound === "number" ? compound : info?.compound;
   const nominal = localIndex != null ? info?.compounds?.[localIndex]?.sizes : undefined;
   const sizes = useMemo(()=>fitWidths(active?.sizes ?? originalSizes,nominal),[active?.sizes,nominal]);
+  const decals = active?.decals;
   const sidewalls = active?.sidewalls ?? originalWalls;
   const rims = active?.rims ?? originalRims;
   const zones = useMemo(() => regions.map(({piece, zone, fitted, tint, hardware}) => {
@@ -223,7 +225,7 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
   const treadCorners = [...new Set(ids.flatMap(id => regions[id].tread && regions[id].corner ? [regions[id].corner] : []))];
   const brakes = active?.brakes;
   const painted = !!brakes?.discs || !!brakes?.calipers || [stock, rimPaint, sidewalls, caps].some(group => Object.keys(group).length > 0);
-  const changed = !!tyreSetup || !!brakes || compound != null || !!Object.keys(treads).length || painted || !!Object.keys(sizes).length || !!Object.keys(rims).length;
+  const changed = !!decals || !!tyreSetup || !!brakes || compound != null || !!Object.keys(treads).length || painted || !!Object.keys(sizes).length || !!Object.keys(rims).length;
   function choose(value: Choice) {
     showMiss(false);
     if (typeof value !== "object") setPlaying(false);
@@ -235,15 +237,20 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     setChoice({choice: {zone, wheel: target.wheel, treading: surface === "tread",
       printing: surface === "sidewall", capping: surface === "caps"}, keepView: surface !== "tread" && !target.treading});
   }
-  const settings = {brakes, sidewalls, rims, rimPaint, caps, sizes, treads, compound, tyreSetup};
+  const settings = {decals, brakes, sidewalls, rims, rimPaint, caps, sizes, treads, compound, tyreSetup};
   function store(next: Coats, skin: string, active: boolean, changes: Partial<typeof settings> = {}) {
     const layers = layersOf(next);
     const options = {...settings, ...changes};
-    const hasEdits = options.tyreSetup || options.brakes || layers.length || options.compound != null ||
+    const hasEdits = options.decals || options.tyreSetup || options.brakes || layers.length || options.compound != null ||
       [options.sizes, options.sidewalls, options.rims, options.caps, options.treads].some(group => Object.keys(group).length);
     const {treads:treadSources, ...rest} = options;
     save(hasEdits ? JSON.stringify({version: 1, panelVersion:1, geometry, skin, active, layers, ...rest, treadSources}) : "");
   }
+  const decalTool = useDecalTool(decals ?? [], next=>{
+    if (!info) return;
+    store(stock,info.skin,true,{decals:next.length ? next : undefined});
+    edited();
+  });
   function selectSkin(value: string) {
     if (draft) {
       const {coats, skin, active: wasActive, ...options} = draft;
@@ -350,17 +357,18 @@ export function useGaragePaint(car: string, info: Appearance | undefined, assign
     edited();
   }
   function reset() {
+    decalTool.clear();
     save("");
     choose("all");
     edited();
   }
   const hasBody = [...groups.keys()].some(zone => zone !== "rims" && zone !== "tyres");
-  return {car, report, groups, awaitingParts:regions===pendingRegions, hasBody, materials:info?.materials, paintHardware, ...target, preview, previewSource, playing, setPlaying, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
+  return {decals, decalTool, decaling:decalTool.tab!=="Paint" && !target.wheelZone, car, report, groups, awaitingParts:regions===pendingRegions, hasBody, materials:info?.materials, paintHardware, ...target, preview, previewSource, playing, setPlaying, focus, coats, coat, mixed, corners, sidewalls, mark, rims, rimDesign, rimCorners, fitRims, pick, choose, apply, reset, miss,
     brakes, setBrakes, brakePart, selectBrake, brakePreview, previewBrakes, hideRims, setHideRims,
     treads, treadCorners, setTread, compound, tyreSetup, setTyreSetup, compounds:info?.compounds, defaultCompound:info?.compound, setCompound,
     regions, sizes, resize, showSize, caps: displayedCaps, setCap, switchSurface, keepView: request.keepView, previewIds,
     activePaint:active && sizes!==active.sizes ? {...active,sizes} : active, savedPaint, acceptPaint:save,
-    changed, painted, resetPaint, custom: !!draft, selectSkin, layers: changed ? {geometry, layers: layersOf(stock),
+    changed, painted, resetPaint, custom: !!draft, selectSkin, layers: changed ? {geometry, decals, layers: layersOf(stock),
       brakes, compound, tyreSetup, treads: Object.keys(treads).length ? treads : undefined,
       sizes: Object.keys(sizes).length ? sizes : undefined,
       rimPaint: Object.keys(rimPaint).length ? rimPaint : undefined,
@@ -454,7 +462,16 @@ export function PaintEditor({shop, kit, hardware, disabled, donors, separated}: 
   const local = selectedCompound != null ? shop.compounds?.[selectedCompound] : undefined;
   const donor = typeof shop.compound === "object" ? shop.compound : undefined;
   const catalogue = useTyreCatalogue(treading || (sizing && !!donor));
+  const bodyTabs = !wheelZone && <div className={styles.surface} role="group" aria-label="Body tools">
+    {bodyTools.map(tab=><button key={tab} aria-pressed={shop.decalTool.tab===tab}
+      onClick={()=>shop.decalTool.open(tab)}>{tab}</button>)}
+  </div>;
+  if (shop.decaling) return <fieldset className={styles.editor} disabled={disabled} aria-label={shop.decalTool.tab+" editor"}>
+    {bodyTabs}
+    <GarageBodyDecals tool={shop.decalTool}/>
+  </fieldset>;
   if (shop.zone==="suspension") return <fieldset className={styles.editor} disabled={disabled} aria-label="Paint editor">
+    {bodyTabs}
     <BodyPanels shop={shop}/>
     <GarageHardware hardware={hardware} shop={shop} disabled={disabled}/>
   </fieldset>;
@@ -465,6 +482,7 @@ export function PaintEditor({shop, kit, hardware, disabled, donors, separated}: 
   const tint = !!shop.regions[ids[0]]?.tint;
   const set = (color: string) => apply(rubber ? {...presets.matte, color, cover: undefined} : {color});
   return <fieldset className={styles.editor} disabled={disabled} aria-label="Paint editor">
+    {bodyTabs}
     {!wheelZone && <BodyPanels shop={shop}/>}
     {shop.miss && <p className={styles.note}>This surface has no editable paint. Pick a painted panel, rim or tyre.</p>}
     {wheelZone && <div className={styles.surface} role="group" aria-label="Wheel surface">

@@ -1,0 +1,8 @@
+.layers { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted);
+  padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.layers select { min-width: 0; width: 100%; text-overflow: ellipsis; font-size: 13px; }
+.bar { position: absolute; inset: auto 0 42px; z-index: 2; --help-toggle-width: 0px; color: var(--text); }
+.bar [data-tool-options] > div { column-gap: 8px; }
+.bar [data-tool-options] span b { min-width: 38px; }
+.bar [data-tool-options] button { padding: 0 7px; background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+.bar [data-tool-options] button:enabled:hover { color: var(--accent); border-color: var(--accent); }

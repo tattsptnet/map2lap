@@ -8,6 +8,8 @@ import {oneByOne} from "./taskQueue";
 import {studio, contactPatch} from "./garageStudio";
 import {garageElevation} from "./garageElevation";
 import {TyreTreads, treadGeometry} from "./garageTread";
+import {BodyPrints, anchor} from "./garageBodyDecals";
+import type {BodyDecal, DecalAnchor, DecalDesign} from "./garagePaint";
 import {SidewallPrints} from "./garageSidewall";
 import {tintedPart, Spray} from "./garageSpray";
 import {CentreCaps} from "./garageCaps";
@@ -113,7 +115,9 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   scene.add(car);
   let frame = 0, ready = false, autoFit = true, angle: Angle = "Reset";
   const layout = new PartLayout(), stock = new THREE.Group(), target = new THREE.Vector3();
+  let placeDecal: ((anchor?:DecalAnchor,layer?:number)=>void) | undefined;
   const spray = new Spray(), prints = new SidewallPrints(), hover = new GarageHover();
+  const stickers = new BodyPrints(spray,()=>render());
   const treads = new TyreTreads();
   const caps = new CentreCaps(), sizing = new WheelSizing();
   const hubs = new Map<Wheel["corner"],Wheel>();
@@ -127,7 +131,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   let palette: Coats = {}, pickZone: ((id?: PaintPick) => void) | null = null;
   let previewIds: (id: number) => number[];
   let finishes: (Paint & {weave?:THREE.Texture | null})[] = [];
-  car.add(stock, layout.group, spray.group, hover.group);
+  car.add(stock, layout.group, spray.group, stickers.group, hover.group);
   let inspection: Inspection | null = null, patch: THREE.Mesh | undefined;
   let length = 4.5, focusSize = 0;
   let exploded = false;
@@ -143,6 +147,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       }
       motion?.(time);
       stance.apply(caps.group,[...rotating,layout.group]);
+      stickers.align(inspection ? layout : undefined);
       renderer.render(scene, camera);
       frame = 0;
       if (motion || spin.playing || rig?.moving) render();
@@ -274,20 +279,25 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     render();
   });
   const ray = new THREE.Raycaster(), point = new THREE.Vector2();
-  function hitAt(x: number, y: number) {
+  function hitAt(x: number, y: number): {paint?:PaintPick; piece?:number; point?:THREE.Vector3; offset?:number} {
     const box = canvas.getBoundingClientRect();
     point.set((x-box.left)*2/box.width-1, 1-(y-box.top)*2/box.height);
     ray.setFromCamera(point, camera);
-    if (!inspection) return {paint:spray.pick(ray, stock, stockRims, caps.group)};
+    if (!inspection) return spray.hit(ray, stock, stockRims, caps.group);
     layout.group.updateWorldMatrix(true, true);
     const hit = layout.hit(ray, !!pickZone);
     if (!hit) return {};
-    return {piece:hit.id, paint:spray.resolve(hit.surface,hit.offset,stockRims,hit.point)};
+    return {piece:hit.id, offset:hit.offset, point:hit.point, paint:spray.resolve(hit.surface,hit.offset,stockRims,hit.point)};
+  }
+  function decalAnchor(hit:ReturnType<typeof hitAt>) {
+    const up = new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion).applyQuaternion(car.quaternion.clone().invert());
+    return anchor(spray,hit,up);
   }
   let hoverFrame = 0, hovered: number | undefined;
   function clearHover() {
     cancelAnimationFrame(hoverFrame);
     hoverFrame = 0;
+    stickers.hover();
     if (hovered == null) return;
     hovered = undefined;
     hover.clear();
@@ -300,6 +310,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     hoverFrame = requestAnimationFrame(() => {
       hoverFrame = 0;
       const hit = hitAt(event.clientX, event.clientY);
+      if (placeDecal) return stickers.hover(decalAnchor(hit));
       const id = inspection ? hit.piece : typeof hit.paint === "number" ? hit.paint : undefined;
       if (id === hovered) return;
       hover.clear();
@@ -322,6 +333,13 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     if (point.set(event.clientX, event.clientY).distanceTo(start) > 4) return; // tolerate a slight wobble when tapping a part
     const hit = hitAt(event.clientX, event.clientY);
     if (motion) return;
+    if (placeDecal) {
+      const location = decalAnchor(hit);
+      if (stickers.placing) return placeDecal(location);
+      const layer = location && stickers.pick(ray,location);
+      if (layer!=null) return placeDecal(location,layer);
+      if (hit.paint==null) return;
+    }
     if (pickZone) pickZone(hit.paint);
     else if (diagram) pick(hit.piece, hit.paint);
   }, {signal});
@@ -753,7 +771,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     brakeDesign = brakes;
     if (showStock !== original && (fitted.length || fittedBrakes.length)) layoutDirty = true;
     showStock = original;
-    clearHover();
+    if (!placeDecal) clearHover();
     pickZone = selectZone;
     previewIds = preview;
     palette = coats;
@@ -794,7 +812,13 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   function tread(styles: Treads, coats: Coats) {
     void treads.apply(styles, coats, signal, renderOverlay, error => { treadError = error; status(); });
   }
-  return {select, paint, tread, playback, bench, resizeWheels, fitRims, fitBrakes, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
+  function decals(designs:BodyDecal[], report:(message:string)=>void, place?:(anchor?:DecalAnchor,layer?:number)=>void,
+                  preview?:DecalDesign, index?:number) {
+    if (!!placeDecal !== !!place) clearHover();
+    placeDecal = place;
+    stickers.apply(designs,report,preview,index);
+  }
+  return {decals, select, paint, tread, playback, bench, resizeWheels, fitRims, fitBrakes, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
     abort.abort();
     clearHover();
     cancelAnimationFrame(frame);
@@ -806,6 +830,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     layout.dispose();
     hover.dispose();
     caps.dispose();
+    stickers.dispose();
     prints.dispose();
     treads.dispose();
     clearBrakes();

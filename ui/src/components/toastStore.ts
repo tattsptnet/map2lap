@@ -47,7 +47,13 @@ export class ToastStore {
 
   /** The action and × of the toast as last posted. */
   run(id: string) { this.list.find(t => t.id === id)?.action?.run(); }
-  dismiss(id: string) { this.list.find(t => t.id === id)?.onDismiss?.(); this.dismissed.forEach(listener => listener()); }
+  dismiss(id: string) {
+    const toast = this.list.find(t => t.id === id);
+    if (!toast || toast.dismissible === false) return;
+    if (toast.onDismiss) toast.onDismiss();
+    else this.remove(id);
+    this.dismissed.forEach(listener => listener());
+  }
 
   private emit() { for (const listener of this.listeners) listener(); }
 }
