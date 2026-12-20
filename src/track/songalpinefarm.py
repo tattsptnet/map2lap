@@ -26,6 +26,9 @@ class Site(NamedTuple):
 
 SITES = {"farmhouse": Site(12., (46., 95.), 420., 12), "barn": Site(10.5, (44., 180.), 300., 18),
          "hut": Site(5.5, (60., 320.), 170., 30), "chapel": Site(5.5, (45., 130.), 1100., 3)}
+# What songalpinevillage places, on plots it levels: the radius of each.
+VILLAGE = {"church": 19., "inn": 20., "terminal": 17., "tower": 4.}
+ROOM = {**{model: site.radius for model, site in SITES.items()}, **VILLAGE}
 # The walls reach 2 m into the ground: the meadow under a footprint may fall this far.
 FALL = 1.9
 # A fence bay is the model's length. It stands on the line that stops the cars (songscenery.field_edges), so the limit
@@ -37,12 +40,17 @@ PIT_CLEAR, STAND_CLEAR = 12., 62.
 # Grossglockner road.
 MARKERS = {"post": "road-markers/at-delineator", "snowpost": "road-markers/at-snow-delineator",
            "stone": "road-markers/at-glockner-stone", "mossstone": "road-markers/at-glockner-stone-moss"}
-LIBRARY = {**MARKERS, "bale": "hay-bales/at-round-hay-bale", "bench": "park-benches/park-bench-rustic"}
+CABLEWAY = {"cabin": "cableways/rossbach-cabin", "tower": "cableways/rossbach-tower",
+            "terminal": "cableways/rossbach-upper-terminal"}
+LIBRARY = {**MARKERS, **CABLEWAY, "bale": "hay-bales/at-round-hay-bale", "bench": "park-benches/park-bench-rustic"}
 # Our own small models, and the cows: each pose is one mesh, each breed a painted coat for it.
-PROPS = ("trough", "cross", "signpost", "woodpile", "boulder", "boulderflat", "boulders", "arnica", "daisies", "bells")
+PROPS = ("trough", "cross", "signpost", "woodpile", "boulder", "boulderflat", "boulders", "arnica", "daisies", "bells",
+         "haystack", "beehouse", "tractor")
+# In the air (map2lap_alpineair.lua), and the sheep, each with its painted wool.
+FLYERS, SHEEP = ("glider", "balloon", "buzzard"), ("sheep", "sheepgraze", "lamb")
 POSES, BREEDS = {"graze": .58, "stand": .24, "lie": .18}, ("fleck", "braun", "pinz")
 COWS = {f"cow{pose}{breed}": (pose, breed) for pose in POSES for breed in BREEDS}
-MODELS = (*SITES, "fence", *PROPS, *LIBRARY, *COWS)
+MODELS = (*SITES, "church", "inn", "fence", *PROPS, *LIBRARY, *COWS, *SHEEP, *FLYERS)
 # A herd of HERD cows keeps within HERD_RADIUS of its middle. Cows need COW metres each, about a body length, and ground
 # no steeper than 16 degrees to lie and graze on at ease. Beyond FIELD metres from the road the fence is behind them.
 HERD, HERD_RADIUS, HERD_GAP, COW, FIELD, EASY = (6, 13), 26., 330., 2.6, 41., .29
@@ -67,14 +75,14 @@ def _row(model, position, side, look):
     return [model, *np.round(np.concatenate((position, side, look)).astype(float), 5).tolist()]
 
 
-def homes(x, z, y, clearance, meadow, seed):
+def homes(x, z, y, clearance, meadow, seed, settled=()):
     """Placement rows of the buildings on gentle meadow, each facing the road; a barn joins every farmhouse where the
-    ground allows. Pure.
+    ground allows. settled: rows of what already stands (songalpinevillage.settle). Pure.
 
     x, z, y, clearance: the terrain grid with each vertex's distance from the road. meadow: its meadow layer, 0..1."""
     rng = songorbit._random(seed, "alpine/homes")
     ring = np.stack([np.r_[0., np.cos(np.arange(12)*np.pi/6)], np.r_[0., np.sin(np.arange(12)*np.pi/6)]])
-    rows, taken = [], []
+    rows, taken = [], [(r[1], r[3], ROOM[r[0]]) for r in settled if r[0] in ROOM]
 
     def build(model, px, pz, look=None, behind=0.):
         site = SITES[model]
@@ -136,7 +144,7 @@ def life(x, z, y, clearance, weights, homes, seed):
     meadow, rock, scree, _ = weights
     dz, dx = np.gradient(y, z, x)
     slope = np.hypot(dx, dz)
-    taken = [(r[1], r[3], SITES[r[0]].radius+1.5) for r in homes]
+    taken = [(r[1], r[3], ROOM[r[0]]+1.5) for r in homes if r[0] in ROOM]
     rows = []
 
     def free(px, pz, room):
@@ -216,6 +224,36 @@ def life(x, z, y, clearance, weights, homes, seed):
         put("bench", bx, bz, -out, 1.2, .03)
     for px, pz in spots(beside, 8, 380., 2.):
         put("signpost", px, pz, rng.uniform(0., 2.*np.pi), 1.)
+    # Haymaking: racks in rows across a slope near the road, the tractor beside the first of them.
+    for k, (cx, cz) in enumerate(spots((meadow > .75) & (slope < .42) & (clearance > FIELD+12.) & (clearance < 110.), 5, 420., 9.)):
+        out = away(cx, cz)
+        along = np.cross([0., 1., 0.], out)
+        for row in range(3):
+            for column in range(6):
+                spot = (np.array([cx, 0., cz])+(8.5*(column-2.5)+rng.normal(0., .7))*along+(8.*(row-1)+rng.normal(0., .7))*out)
+                if free(spot[0], spot[2], 1.) and height(x, z, clearance, spot[0], spot[2]) > FIELD+2. and \
+                        height(x, z, slope, spot[0], spot[2]) < .5 and height(x, z, meadow, spot[0], spot[2]) > .6:
+                    put("haystack", spot[0], spot[2], rng.uniform(0., 2.*np.pi), 1., .05)
+        if k < 2:
+            for hand in (-1., 1.):
+                spot = np.array([cx, 0., cz])+hand*30.*along
+                if free(spot[0], spot[2], 4.) and height(x, z, slope, spot[0], spot[2]) < .2 and \
+                        height(x, z, clearance, spot[0], spot[2]) > FIELD+4.:
+                    put("tractor", spot[0], spot[2], along*rng.choice([-1., 1.]), 4.)
+                    break
+    if not any(r[0] == "tractor" for r in rows):
+        for px, pz in spots((meadow > .7) & (slope < .16) & (clearance > FIELD+5.) & (clearance < 110.), 1, 1., 4.):
+            put("tractor", px, pz, np.cross([0., 1., 0.], away(px, pz)), 4.)
+    for px, pz in spots(pasture & (clearance > FIELD+3.) & (clearance < FIELD+22.), 3, 700., 3.5):
+        put("beehouse", px, pz, away(px, pz), 3.5, .1)
+    # Sheep also climb where cows do not: a flock keeps close, its lambs among it.
+    for cx, cz in spots((meadow > .6) & (slope < .62) & (clearance > FIELD+9.) & (clearance < 95.), 8, 340., 8.):
+        heading = rng.uniform(0., 2.*np.pi)
+        for _ in range(int(rng.integers(12, 24))):
+            turn, far = rng.uniform(0., 2.*np.pi), 13.*rng.random()**.6
+            px, pz = cx+far*np.cos(turn), cz+far*np.sin(turn)
+            if free(px, pz, .65) and height(x, z, clearance, px, pz) > FIELD and height(x, z, slope, px, pz) < .7:
+                put(str(rng.choice(SHEEP, p=(.3, .48, .22))), px, pz, heading+rng.normal(0., .9), .65, .02)
     # Blocks lie where they came to rest: most on the meadow under scree and cliffs.
     pitch = max(x[1]-x[0], z[1]-z[0])
     from track import songalpine
@@ -244,7 +282,7 @@ def clear(trees, rows):
     feet = np.array([[t["pos"][0], t["pos"][2]] for t in trees])
     keep = np.ones(len(trees), bool)
     for model, px, _, pz, *_ in rows:
-        room = SITES[model].radius+4. if model in SITES else 4.
+        room = ROOM[model]+4. if model in ROOM else 4.
         keep &= np.hypot(feet[:, 0]-px, feet[:, 1]-pz) > room
     return [t for t, k in zip(trees, keep) if k]
 
@@ -334,17 +372,26 @@ def _marker(model, root, materials, images):
             root.children += nodes
 
 
-def write(ext, rows):
-    """Write the model bank and the placements for map2lap_alpine.lua into the extension folder ext."""
+def write(ext, rows, air=None):
+    """Write the model bank and the placements for map2lap_alpine.lua into the extension folder ext. air: the ways of
+    songalpinevillage.settle for map2lap_alpineair.lua, whose ropes join the bank."""
     from track import songalpinepit
     shop = songalpinepit._Shop("alpine_farm", 0)
     root = kn5.Node(1, "alpine", 1, matrix=tuple(np.eye(4).ravel()))
-    for model in (*SITES, "fence", *PROPS, *COWS):
+    for model in (*SITES, "church", "inn", "fence", *PROPS, *COWS, *SHEEP, *FLYERS):
         pose, breed = COWS.get(model, (None, None))
         for _, key, p, n, uv, triangles in songalpinepit._parts("alpine_cow"+pose if pose else "alpine_"+model):
-            index = shop.get(key) if key != "cow" else shop.picture(
-                model, Path(ROOT, "assets/music", f"alpine_cow{pose}_{breed}.jpg").read_bytes())
+            coat = f"alpine_cow{pose}_{breed}.jpg" if pose else f"alpine_{model}_wool.jpg"
+            index = shop.get(key) if key != "cow" else shop.picture(model, Path(ROOT, "assets/music", coat).read_bytes())
             root.children += songalpinepit._mesh(f"nocol_alpine_{model}_{key}", index, p, uv, triangles, n)
+    if air is not None:
+        if air["up"]:
+            from track import songalpinevillage
+            nodes = obj_to_kn5.mesh_nodes("nocol_alpine_cable_iron", shop.get("iron"), True, *songalpinevillage.strands(air))
+            for node in nodes:
+                node.cast_shadows = 0
+            root.children += nodes
+        (ext/"map2lap_alpineair.json").write_text(json.dumps(air, separators=(",", ":"), allow_nan=False))
     materials, images = list(shop.materials), dict(shop.images)
     for model in LIBRARY:
         _marker(model, root, materials, images)

@@ -7,7 +7,8 @@ local active, pending = {}, {}
 
 -- A building shows across the valley and a herd over its whole pasture; fence rails and marker posts are thinner than a
 -- pixel beyond 350 m, flower heads beyond 110.
-local ranges = {farmhouse=1500,barn=1500,hut=1500,chapel=1500,boulder=700,boulders=700,boulderflat=700,bale=600,
+local ranges = {church=3000,inn=2000,terminal=2500,tower=2000,cable=2500,tractor=700,haystack=550,beehouse=500,
+  sheep=450,sheepgraze=450,lamb=350,farmhouse=1500,barn=1500,hut=1500,chapel=1500,boulder=700,boulders=700,boulderflat=700,bale=600,
   arnica=110,daisies=110,bells=110}
 local function range(row) return ranges[row[1]] or row[1]:sub(1,3)=='cow' and 550 or 350 end
 

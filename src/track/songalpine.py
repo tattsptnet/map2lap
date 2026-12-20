@@ -910,10 +910,12 @@ def landscape(x, z, y, clearance, seed, material, plan=None, verge=None):
         yf = raised_verge(xf, zf, yf, *verge)
     weights = layers(xf, zf, yf, cf, seed, trace["crest"])
     if plan is not None:
-        homes = songalpinefarm.homes(xf, zf, yf, cf, weights[0], seed)
+        from track import songalpinevillage
+        yf, settled, plan["air"] = songalpinevillage.settle(xf, zf, yf, cf, weights, seed, verge and verge[0])
+        homes = settled+songalpinefarm.homes(xf, zf, yf, cf, weights[0], seed, settled)
         homes = homes+songalpinefarm.life(xf, zf, yf, cf, weights, homes, seed)
         plan["homes"], plan["ground"] = homes, (xf, zf, yf)
-        plan["trees"] = songalpinefarm.clear(trees(xf, zf, yf, cf, weights, seed), homes)
+        plan["trees"] = songalpinevillage.cut(songalpinefarm.clear(trees(xf, zf, yf, cf, weights, seed), homes), plan["air"])
     tones = _tones(xf, zf, yf, weights, rng, trace["crest"])
     macro, mask = _macro(xf, zf, tones["colour"], weights), _mask(weights, rng)
     sources = list(dict.fromkeys(STYLES.values()))
@@ -1085,29 +1087,30 @@ def shoulder_material():
                         [("txDiffuse", 0, "alpine_shoulder.dds")]), ("alpine_shoulder.dds", mipped(stream.getvalue(), bc7=True))
 
 
-# The neon deck's self-lit materials and what they are made of on the pass: a photo (source, metres per repeat) or a
+# The neon deck's self-lit materials and what they are made of on the pass: the pit's own paving (songalpinepaving) or a
 # plain colour. White paint as on any mountain circuit, the access rails of weathered wood.
-DAYLIGHT = {"music_pit_asphalt": ROAD, "music_pit_paint": PAINT, "music_grid_magenta": PAINT, "music_grid_cyan": PAINT,
+DAYLIGHT = {"music_pit_asphalt": None, "music_pit_paint": PAINT, "music_grid_magenta": PAINT, "music_grid_cyan": PAINT,
             "music_rail_graphite": (84, 78, 70), "music_rail_ceramic": (142, 128, 110)}
 
 
 def daylight(materials):
     """materials with every neon one in DAYLIGHT replaced by a matt one of the same name, and the images they need:
     (materials, {name: bytes}). Pure."""
+    from track import songalpinepaving
     result, images = [], {}
     for material in materials:
         if material.name not in DAYLIGHT:
             result.append(material)
             continue
-        if DAYLIGHT[material.name] is ROAD:
-            paved, (name, data) = shoulder_material()
-            result.append(replace(paved, name=material.name))
-        else:
-            name, stream = f"alpine_{material.name}.png", io.BytesIO()
-            Image.new("RGB", (4, 4), DAYLIGHT[material.name]).save(stream, "PNG")
-            data = stream.getvalue()
-            result.append(replace(paint_material()[0], name=material.name, maps=[("txDiffuse", 0, name)]))
-        images[name] = data
+        if DAYLIGHT[material.name] is None:
+            paved, pictures = songalpinepaving.material(material.name)
+            result.append(paved)
+            images.update(pictures)
+            continue
+        name, stream = f"alpine_{material.name}.png", io.BytesIO()
+        Image.new("RGB", (4, 4), DAYLIGHT[material.name]).save(stream, "PNG")
+        result.append(replace(paint_material()[0], name=material.name, maps=[("txDiffuse", 0, name)]))
+        images[name] = stream.getvalue()
     return result, images
 
 

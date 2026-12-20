@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from app import version
 from scenery import gates
-from track import kn5, make_track_folder, obj_to_kn5, songalpine, songalpinefarm, songalpinepit, songaquarium, songbarriers, songcassette, songcity, songcourse, songdesert, songfrontages, songjet, songjungle, songline, songmars, songorbit, songpit, songpresets, songrace, songroute, songrunoff, songscenery, songstructures, songtraffic, songwear, songwet
+from track import kn5, make_track_folder, obj_to_kn5, songalpine, songalpinefarm, songalpinepaving, songalpinepit, songaquarium, songbarriers, songcassette, songcity, songcourse, songdesert, songfrontages, songjet, songjungle, songline, songmars, songorbit, songpit, songpresets, songrace, songroute, songrunoff, songscenery, songstructures, songtraffic, songwear, songwet
 
 
 def _frames(rows):
@@ -392,6 +392,7 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             by_name = {m.name: i for i, m in enumerate(materials)}
             if scene == "alpine":
                 fixtures, swatches, garages = songalpinepit.fittings(pit, len(materials), by_name["music_pit_paint"])
+                songalpinepaving.lay(root.children, pit)
             else:
                 fixtures, swatches, garages = songpit.fittings(pit, len(materials), preset,
                     base_material=by_name["music_arch"], line_material=by_name["music_pit_paint"])
@@ -434,8 +435,9 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
                 scripts.extend(("map2lap_magma.lua", "map2lap_embers.lua"))
             if scene == "alpine":
                 say(songalpine.write(folder/"extension", plan))
-                songalpinefarm.write(folder/"extension", songalpinefarm.placements(pit, left, right, plan))
-                scripts.extend(("map2lap_alpine.lua", "map2lap_alpinesky.lua"))
+                songalpinefarm.write(folder/"extension", songalpinefarm.placements(pit, left, right, plan),
+                                     plan.get("air"))
+                scripts.extend(("map2lap_alpine.lua", "map2lap_alpineair.lua", "map2lap_alpinesky.lua"))
                 config += songalpine.CONFIG+songscenery.STANDALONE_BOX_LIGHTING
                 for build in (partial(songalpinepit.grandstand, pit, left, right, title=title),
                               partial(songalpinepit.gates, pit, title, folder/"data")):

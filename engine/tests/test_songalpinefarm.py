@@ -49,9 +49,13 @@ class AlpineFarmTest(unittest.TestCase):
                 ground = songalpinefarm.height(x, z, y, q[0], q[2])
                 self.assertLess(p[1]-2., ground+.05, model)
                 self.assertGreater(p[1]+1.2, ground, model)
-        # The front (-look) of every farmhouse looks towards the nearest road.
+        # The front (-look) of every farmhouse looks towards the nearest road, in the village towards the church.
+        church = next(np.array(r[1:4]) for r in self.rows if r[0] == "church")
         for model, *values in (r for r in self.homes if r[0] == "farmhouse"):
             p, side, look = np.reshape(values, (3, 3))
+            if np.linalg.norm(p-church) < 90.:
+                self.assertLess(np.linalg.norm(p-10.*look-church), np.linalg.norm(p-church)-5.)
+                continue
             self.assertLess(self.road_distance(p-10.*look), self.road_distance(p)-5.)
 
     def test_herds_graze_on_gentle_meadow_behind_the_fence(self):
@@ -152,11 +156,12 @@ class AlpineFarmTest(unittest.TestCase):
 
     def test_library_holds_each_model_once_and_lua_streams_it(self):
         with tempfile.TemporaryDirectory() as folder:
-            songalpinefarm.write(Path(folder), self.rows)
+            songalpinefarm.write(Path(folder), self.rows, self.plan["air"])
             bank = kn5.read(Path(folder)/"map2lap_alpine.kn5")
             names = [n.name for n in bank["root"].children]
-            self.assertEqual({r[0] for r in self.rows}-set(songalpinefarm.MODELS), set())
-            for model in songalpinefarm.MODELS:
+            # Every track's ropes are its own: the one model that no file holds.
+            self.assertEqual({r[0] for r in self.rows}-set(songalpinefarm.MODELS), {"cable"})
+            for model in (*songalpinefarm.MODELS, "cable"):
                 self.assertTrue(any(n.startswith(f"nocol_alpine_{model}_") for n in names), model)
             plan = json.loads((Path(folder)/"map2lap_alpine.json").read_bytes())
             self.assertEqual(len(plan), len(self.rows))

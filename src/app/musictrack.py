@@ -278,7 +278,9 @@ def _own_config(raw):
 def _generated(folder, model):
     """SHA-256 by relative path of the generated files that only a driver's own edit changes.
 
-    Play refreshes extension/map2lap_*, and Content Manager edits the track's details under ui. The AI line has its own check."""
+    Play refreshes extension/map2lap_*, and Content Manager edits the track's details under ui. The AI line has its own check.
+    AC itself bakes shade into the tree models when it loads the track."""
+    from scenery import treefx
     digests = {}
     for path in sorted(folder.rglob("*")):
         name = "model" if path == model else path.relative_to(folder).as_posix()
@@ -286,10 +288,17 @@ def _generated(folder, model):
             continue
         if name == "extension/ext_config.ini":
             digests[name] = hashlib.sha256(_own_config(path.read_bytes())).hexdigest()
+        elif _tree_model(name):
+            digests[name] = treefx.fingerprint(path)
         else:
             with path.open("rb") as stream:
                 digests[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return digests
+
+
+def _tree_model(name):
+    """Whether the file called name within a track is a TreeFX model. Pure."""
+    return name.startswith("extension/trees/") and name.endswith(".bin")
 
 
 def _untouched(folder, made):
@@ -322,6 +331,7 @@ def remove(folder):
 
 def _same_stage(folder, model, previous):
     """Check all newly generated files against the last install, including a renamed model on a name collision."""
+    from scenery import treefx
     config = folder / "extension/ext_config.ini"
     # AC also loads splines in Practice. An unverified extra spline needs a fresh install.
     if (folder/"ai/fast_lane.ai").is_file() != (previous/"ai/fast_lane.ai").is_file():
@@ -335,6 +345,9 @@ def _same_stage(folder, model, previous):
         if source == config:
             # Play adds the managed weather include beside the stage lighting.
             if weather.without_config(source.read_bytes()) != weather.without_config(target.read_bytes()):
+                return False
+        elif _tree_model(source.relative_to(folder).as_posix()):
+            if treefx.fingerprint(source) != treefx.fingerprint(target):
                 return False
         elif not filecmp.cmp(source, target, shallow=False):
             return False
@@ -599,6 +612,8 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
     for library in ("map2lap_barriers", "map2lap_runoff", "map2lap_alpine"):
         if (ext / (library+".json")).is_file() and (ext / (library+".kn5")).is_file():
             names.append(library+".lua")
+    if (ext / "map2lap_alpineair.json").is_file():
+        names.append("map2lap_alpineair.lua")
     if (ext / songalpine.SKY).is_file():
         names.append("map2lap_alpinesky.lua")
     if (ext / "map2lap_medusa.lua").is_file():

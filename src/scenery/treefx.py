@@ -1016,33 +1016,68 @@ def _string(data, o):
     return data[o + 4:o + 4 + n].decode("utf-8"), o + 4 + n
 
 
-VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("rest", "V12")])     # (mesh_bytes' 44 bytes)
+VERTEX = np.dtype([("pos", "<f4", 3), ("normal", "<f4", 3), ("uv", "<f4", 2), ("rest", "u1", 12)])  # (mesh_bytes' 44 bytes)
+# Where CSP keeps the shade it bakes when a track loads: this byte of rest, 255 before. It marks the mesh in byte 4.
+BAKED_SHADE = 8
 
 
 def read_mesh(data, half_width, H):
     """A .mesh's material parts: [{"diffuse", "normal_map": texture names, "indices", "pos" (n by 3, m from the foot), "normals",
-    "uv"}]; a block of extra data (-1, its length, its bytes: the trunk's width) is passed over. Pure."""
+    "uv"}]. Pure."""
+    parts = []
+    for diffuse, normal_map, indices, v in _mesh_parts(data):
+        parts.append({"diffuse": diffuse, "normal_map": normal_map, "indices": indices.astype(np.int64),
+                      "pos": v["pos"].astype(np.float64) * [half_width, H, half_width], "normals": v["normal"].astype(np.float64),
+                      "uv": v["uv"].astype(np.float64)})
+    return parts
+
+
+def mesh_vertices(data):
+    """The VERTEX records of each material part of a .mesh, as views of data: writable in a bytearray. Pure."""
+    return [v for *_, v in _mesh_parts(data)]
+
+
+def _mesh_parts(data):
+    """Yield each material part of a .mesh: (diffuse texture's name, normal map's, indices, VERTEX records), the arrays as
+    views of data. A block of extra data (-1, its length, its bytes: the trunk's width) is passed over. Pure."""
     o, names = 9, []
     for _ in range(struct.unpack_from("<i", data, 5)[0]):
         name, o = _string(data, o + 4)
         names.append(name)
-    parts = []
     while o < len(data):
         diffuse, normal_map = struct.unpack_from("<ii", data, o)
         if diffuse < 0:
             o += 8 + normal_map
             continue
         ni = struct.unpack_from("<i", data, o + 8)[0]
-        indices = np.frombuffer(data, "<u2", ni, o + 12).astype(np.int64)
+        indices = np.frombuffer(data, "<u2", ni, o + 12)
         o += 12 + 2 * ni
         nv = struct.unpack_from("<i", data, o)[0]
         v = np.frombuffer(data, VERTEX, nv, o + 4)
         o += 4 + VERTEX.itemsize * nv
-        parts.append({"diffuse": names[diffuse] if 0 <= diffuse < len(names) else None,
-                      "normal_map": names[normal_map] if 0 <= normal_map < len(names) else None, "indices": indices,
-                      "pos": v["pos"].astype(np.float64) * [half_width, H, half_width], "normals": v["normal"].astype(np.float64),
-                      "uv": v["uv"].astype(np.float64)})
-    return parts
+        yield (names[diffuse] if 0 <= diffuse < len(names) else None,
+               names[normal_map] if 0 <= normal_map < len(names) else None, indices, v)
+
+
+def fingerprint(path):
+    """SHA-256 of a tree model's .bin without what CSP adds when a track loads: it bakes shade into the vertices and packs
+    the file anew. The file's plain SHA-256 when it is no such model."""
+    digest = hashlib.sha256()
+    try:
+        with zipfile.ZipFile(path) as z:
+            files = {name: z.read(name) for name in sorted(z.namelist())}
+        for name, data in files.items():
+            if name.endswith(".mesh"):
+                data = bytearray(data)
+                data[4] = 0
+                for vertices in mesh_vertices(data):
+                    vertices["rest"][:, BAKED_SHADE] = 255
+            digest.update(f"{name}\0{len(data)}\0".encode())
+            digest.update(data)
+    except (IndexError, ValueError, struct.error, zipfile.BadZipFile, UnicodeDecodeError):
+        with open(path, "rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    return digest.hexdigest()
 
 
 def read_bin(path):

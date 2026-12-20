@@ -50,6 +50,9 @@ class AlpinePitTest(unittest.TestCase):
         nodes = list(flat(nodes))
         # The timber houses face the pit lane from its far side, authored for a pit on the right: no mirror.
         houses = positions([n for n in nodes if n.name.startswith("nocol_alpine_pit_")])
+        # (Without the paint on the ground, which also marks the fast lane.)
+        ground = pit.points(-houses[:, 2]*np.hypot(1., .1)-songpit.APPROACH, np.zeros(len(houses)), houses[:, 0]-EDGE)
+        houses = houses[houses[:, 1]-ground[:, 1] > .1]
         right = houses[:, 0]-EDGE
         # Even the eaves stay behind the painted line between the fast lane and the apron.
         self.assertGreater(right.min(), songpit.WORKING_LINES[1])
@@ -65,10 +68,34 @@ class AlpinePitTest(unittest.TestCase):
         self.assertFalse(wall[0].renderable)
         stones = positions([n for n in nodes if n.name.startswith("nocol_alpine_pitwall_")])
         self.assertTrue(np.all((stones[:, 0]-EDGE > 1.2) & (stones[:, 0]-EDGE < 2.3)))
+        # The crews' stands lean over the wall but leave the fast lane and the gate's leg free.
+        stands = positions([n for n in nodes if n.name.startswith("nocol_alpine_pitstand_")])
+        self.assertLess((stands[:, 0]-EDGE).max(), 3.4)
+        self.assertTrue(all(abs(at-songalpinepit.START_AHEAD) > 5. for at in songalpinepit.STANDS))
         # The lanterns carry the box light material that CSP's box lighting lights.
         self.assertIn(songpit.BOX_LIGHT, [m.name for m in mats])
         # Nothing of the space pit.
         self.assertFalse(any(n.name.startswith(("nocol_music_garage", "nocol_music_pitwall")) for n in nodes))
+
+    def test_every_box_is_closed_behind_and_furnished(self):
+        from track import songalpinepit
+        parts = {}
+        for _, key, p, _, _, faces in songalpinepit._parts("alpine_pitlane"):
+            parts.setdefault(key, []).append(p[faces])
+        walls = np.concatenate([np.concatenate(parts[k]) for k in ("plaster", "green", "rubble")])
+        low, high = walls.min(axis=1), walls.max(axis=1)
+        # Daylight showed through slots beside the back walls: rays from each box to the back must all meet one.
+        back = (low[:, 2] > 21.5) & (high[:, 2]-low[:, 2] < .02)
+        for x in np.arange(-95.5, 95.6, .1):
+            for y in (.6, 2.5, 3.9):
+                hit = back & (low[:, 0] <= x) & (high[:, 0] >= x) & (low[:, 1] <= y) & (high[:, 1] >= y)
+                self.assertTrue(hit.any(), (x, y))
+        # Something to work with stands in each of the twenty.
+        steel = np.concatenate(parts["steel"]).mean(axis=1)
+        for k in range(20):
+            x = songpit.BAY*(k-9.5)
+            inside = (abs(steel[:, 0]-x) < 4.5) & (steel[:, 2] > 15.5) & (steel[:, 1] > .05)
+            self.assertGreater(inside.sum(), 100, k)
 
     def test_start_gate_spans_the_road_and_carries_the_start_lights(self):
         from track import songalpinepit

@@ -24,9 +24,9 @@ DEST = os.path.join(HERE, "assets", "textures")
 TEXTURES = ("Asphalt031", "Bricks108A", "Concrete034", "Grass005", "Gravel043", "Ground037", "PaintedPlaster017",
             "PavingStones151", "Plaster001", "RoofingTiles013A")
 # Alpine: meadow, scree and forest floor on the ground; log, plank, rubble stone and lime plaster on the Blender
-# buildings. Its rock and asphalt are SCANS.
+# buildings, cobbles and concrete in its pits. Its rock and asphalt are SCANS.
 ALPINE = ("Grass004", "Ground112", "Ground048", "Planks037A",
-          "Planks023A", "WoodSiding012", "Bricks096", "Bricks113A", "Plaster001")
+          "Planks023A", "WoodSiding012", "Bricks096", "Bricks113A", "Plaster001", "PavingStones151", "Concrete034")
 EXTRA = ("_NormalDX.jpg", "_Displacement.jpg", "_AmbientOcclusion.jpg")
 # Photo scans of real rock faces 7 to 20 m wide, and an even asphalt 2 m wide.
 SCANS = ("marble_cliff_02", "marble_cliff_04", "marble_cliff_05", "marble_cliff_06", "asphalt_pit_lane")

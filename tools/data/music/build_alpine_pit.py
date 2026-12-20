@@ -7,10 +7,11 @@ Parts (default all), each written to assets/music/<name>.glb in glTF axes, metre
   three courses deep, so every roof of the pass shows real overlaps, butt ends and grain.
 - alpine_pitlane: four timber farmhouses of five boxes each along the pit lane, x along the lane (bays every 9.6 m
   around x = 0, songpit.BAY), z metres right of the race edge (fronts from 14 m, back walls at 22.6 m, as
-  songpit.PitLane.width leaves room for). Rubble stone piers, larch lintels with painted bay numbers, folded barn
-  doors, an upper storey of larch boards with shuttered windows and geraniums, balconies on the middle houses, shingle
+  songpit.PitLane.width leaves room for). Rubble stone piers, larch lintels with hanging number boards, folded barn
+  doors, a workshop in every box (alpine_boxes), flags, painted marks on the ground, an upper storey of larch boards with shuttered windows and geraniums, balconies on the middle houses, shingle
   roofs with snow guards, and a clock turret with an onion dome over the start line.
 - alpine_pitwall: an 8 m module of the dry-stone pit wall with its larch coping, centred on the physical divider.
+- alpine_pitstand: a crew's stand with screens on the pit wall (alpine_boxes.stand).
 - alpine_grandstand: a covered larch grandstand of ten rows, its front at z = 0 and rising away from the road, with a
   carved valance, a title board (material banner) and a string of pennants.
 - alpine_gate: the start and finish gate kit across the road (x to the left, y up, z forward along the road, so the
@@ -28,6 +29,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import alpine_boxes as boxes  # noqa: E402
 import alpine_kit as kit  # noqa: E402
 from alpine_kit import Mesh, frame  # noqa: E402
 
@@ -323,13 +325,15 @@ def gable_roof(mesh, x0, x1, z0, z1, wall_top, rng, eave=EAVE, gables=(1., 1.), 
 # ---------------------------------------------------------------- the pit village
 
 PIER = 1.4
+# Where the cars stop (songpit.PitLane.bays), and the thickness of the wall between two boxes.
+STALL, PARTY = 12., .5
 
 
 def pier(mesh, px, rng, plaster):
     """The wall between two boxes at px: rubble stone (or limed, with cut corner stones showing) the depth of the
     boxes, widened at the front into a pier that carries a wall lantern."""
     stone = "plaster" if plaster else "rubble"
-    mesh.box(stone, (px, GROUND/2, (FRONT+BACK)/2), (.5, GROUND, BACK-FRONT), rng=rng)
+    mesh.box(stone, (px, GROUND/2, (FRONT+.7+BACK)/2), (PARTY, GROUND, BACK-FRONT-.7), rng=rng)
     mesh.box(stone, (px, GROUND/2, FRONT+.35), (PIER, GROUND, .7), rng=rng)
     if plaster:
         for k in range(7):
@@ -338,40 +342,31 @@ def pier(mesh, px, rng, plaster):
 
 
 def bay(mesh, x, number, rng):
-    """One garage box of 9.6 m around x between its piers: lintel and bay number, ceiling joists, folded barn doors,
-    bench, tyres and a hanging lamp."""
-    half = BAY/2
+    """One garage box of 9.6 m around x between its piers: lintel, hanging number board, ceiling joists, folded barn
+    doors, limewashed walls, a workshop (alpine_boxes.furnish) and its lamp."""
+    half = BAY/2-PARTY/2
     opening = BAY-PIER
-    # The lintel: one larch beam over the opening, the bay number on a green board above it.
+    back = BACK-.35
     mesh.box("larch", (x, GROUND-.24, FRONT+.1), (opening+.6, .48, .55), grain=0, rng=rng)
-    mesh.box("green", (x, GROUND-.24, FRONT-.19), (1.3, .42, .03))
-    kit.text(mesh, "paint", f"{number:02d}", (x, GROUND-.37, FRONT-.205), -X, Y, .27)
+    boxes.number_board(mesh, x, GROUND-.99, FRONT+.1, number)
     # Ceiling of boards on joists; the joist heads carry the upper storey's overhang.
     mesh.box("greywood", (x, GROUND+.06, (FRONT+BACK)/2), (BAY, .12, BACK-FRONT), rng=rng, skip=((1, 1),))
-    for jx in np.arange(x-half+.6, x+half-.3, .8):
+    for jx in np.arange(x-BAY/2+.6, x+BAY/2-.3, .8):
         mesh.box("larch", (jx, GROUND-.1, (FRONT-JUT-.15+BACK)/2), (.16, .22, BACK-FRONT+JUT+.15), grain=2, rng=rng)
-    # Back wall boards inside, a workbench, a tool board and a stack of tyres.
-    mesh.box("larch", (x, GROUND/2, BACK-.3), (opening, GROUND, .06), rng=rng)
-    mesh.box("larch", (x-2.2, .92, BACK-.75), (2.6, .07, .8), rng=rng)
-    for lx in (-1, 1):
-        for lz in (-1, 1):
-            mesh.box("larch", (x-2.2+lx*1.2, .45, BACK-.75+lz*.32), (.08, .9, .08), grain=1, rng=rng)
-    mesh.box("greywood", (x-2.2, 1.75, BACK-.36), (2.2, 1.0, .04), rng=rng)
-    for k in range(rng.integers(3, 6)):
-        y = .12+k*.24
-        mesh.log("rubber", (x+2.4, y, BACK-1.0), (x+2.4, y+.22, BACK-1.0), .33, 14)
+    boxes.walls(mesh, x, half, GROUND, FRONT+.7, back, rng)
+    boxes.furnish(mesh, x, number, back, rng)
+    boxes.lamps(mesh, x, GROUND, FRONT+1.6, back-1.6)
     # Barn doors folded inward against the side walls: vertical boards on ledges with a diagonal brace.
     for side in (-1, 1):
-        wx = x+side*(half-.28)
+        wx = x+side*(half-.12)
         axes = np.stack((Z, Y, X))
         centre = np.array((wx, 2.0, FRONT+.75+1.95))
         mesh.box("larch", centre, (3.9, 3.9, .06), axes, grain=1, rng=rng)
         for dy in (-1.4, 0., 1.4):
             mesh.box("larch", centre+Y*dy-side*X*.06, (3.8, .16, .05), axes, rng=rng)
-        mesh.beam("larch", centre+Y*-1.4+Z*-1.7-side*X*.06, centre+Y*1.4+Z*1.7-side*X*.06, .05, .16, rng=rng)
-    # A hanging lamp in the box.
-    mesh.box("iron", (x, GROUND-.6, (FRONT+BACK)/2), (.02, .9, .02), grain=1)
-    mesh.box("lamp", (x, GROUND-1.1, (FRONT+BACK)/2), (.5, .1, 1.2))
+        for dy in (-1.4, 1.4):
+            mesh.box("iron", centre+Y*dy-side*X*.09-Z*1.2, (1.4, .07, .015), axes)
+        mesh.beam("larch", centre+Y*-1.4+Z*-1.7-side*X*.062, centre+Y*1.4+Z*1.7-side*X*.062, .045, .16, rng=rng)
 
 
 def house(mesh, first, count, rng, plaster, balcony, raise_roof, gables):
@@ -518,6 +513,13 @@ def pitlane():
         ridges.append(house(mesh, 5*h, 5, rng, plaster, balcony, raised, gables))
     for k in range(21):
         pier(mesh, BAY*(k-10), rng, houses[min(k, 19)//5][0] and k not in (0, 20))
+        boxes.pier_side(mesh, BAY*(k-10), FRONT, k, rng)
+        if k % 2:
+            # The crews' flags: from the balcony's rail, or from the sill of a house without one.
+            balcony = houses[min(k, 19)//5][1]
+            foot = (GROUND+1.15, FRONT-JUT-1.22) if balcony else (GROUND+.35, FRONT-JUT)
+            boxes.flagpole(mesh, (BAY*(k-10)+.5, *foot), k, rng)
+    boxes.markings(mesh, 20, BAY, STALL, FRONT)
     # The race control's name on the railing where the middle balconies meet, below the turret.
     rail = FRONT-JUT-1.15
     mesh.box("green", (0., GROUND+.6, rail-.1), (5.2, .72, .04))
@@ -746,12 +748,14 @@ def main():
         folder = Path(args[args.index("--preview")+1])
         args = [a for a in args if a not in ("--preview", str(folder))]
         folder.mkdir(parents=True, exist_ok=True)
-    parts = args or ["shingles", "alpine_pitlane", "alpine_pitwall", "alpine_grandstand", "alpine_gate"]
+    parts = args or ["shingles", "alpine_pitlane", "alpine_pitwall", "alpine_pitstand", "alpine_grandstand",
+                     "alpine_gate"]
     if "shingles" in parts:
         bake_shingles()
-    builders = {"alpine_pitlane": pitlane, "alpine_pitwall": pitwall, "alpine_grandstand": grandstand}
+    builders = {"alpine_pitlane": pitlane, "alpine_pitwall": pitwall, "alpine_pitstand": boxes.stand,
+                "alpine_grandstand": grandstand}
     views = {"alpine_pitlane": ((-14., 9., -12.), (0., 10., 18.)), "alpine_grandstand": ((-20., 6., -22.), (0., 5., 4.)),
-             "alpine_pitwall": ((-3., 2., -4.), (0., .5, 0.)), "alpine_gate": ((-4., 3., -14.), (3., 4.5, 0.))}
+             "alpine_pitstand": ((-3., 2.4, 5.), (0., 1.5, 0.)), "alpine_pitwall": ((-3., 2., -4.), (0., .5, 0.)), "alpine_gate": ((-4., 3., -14.), (3., 4.5, 0.))}
     for name in parts:
         if name == "shingles":
             continue

@@ -22,19 +22,26 @@ SURFACES = {
     "plaster": ("Plaster001", 3., (1., .98, .94)),
     "green": ("Planks023A", 1.5, (.5, 1.2, .72)),
     "limestone": ("marble_cliff_05", 5., (1.05, 1.02, .96)),
+    "hay": ("Grass004", 1.2, (1.33, 1.03, 1.5)),
 }
 SOLID = {"paint": (232, 228, 214), "red": (168, 26, 22), "geranium": (196, 22, 30), "leaf": (52, 92, 34),
          "iron": (32, 32, 34), "glass": (34, 44, 52), "lamp": (255, 222, 170), "rubber": (24, 24, 25),
          "brass": (150, 112, 48), "gold": (206, 160, 62), "leather": (52, 32, 20), "water": (70, 92, 98),
-         "yellow": (226, 178, 24), "arnica": (236, 170, 18), "bell": (88, 84, 186), "clover": (190, 92, 142)}
+         "yellow": (226, 178, 24), "arnica": (236, 170, 18), "bell": (88, 84, 186), "clover": (190, 92, 142),
+         "steel": (134, 138, 142), "blue": (34, 66, 122), "canvas": (164, 152, 126), "screen": (52, 92, 120), "plumage": (96, 70, 46),
+         "lamp_off": (196, 194, 182)}
 LIGHT = {"ksAmbient": .41, "ksDiffuse": .30, "ksSpecular": .04, "ksSpecularEXP": 12.}
 # Lantern glass at dusk: a warm glow below white-out.
 GLOW = (1.1, .85, .5)
+# The crews' screens on the pit wall shine a little, by day and night.
+SCREEN = (.25, .5, .7)
 # The gate stands this far ahead of the start line (as songjet.boards), in view of the whole grid.
 START_AHEAD = 16.
 # The gate's right leg stands on the pit wall, whose middle is this far from the race edge, narrowed to its width there.
 PIT_WALL, SLIM = 1.75, .7
 SPAN = 2.
+# The crews' stands on the pit wall, metres along the lane from its middle: clear of the gate's leg at START_AHEAD.
+STANDS = (-76.8, -57.6, -38.4, -19.2, 0., 38.4, 57.6, 76.8)
 
 
 def _props(**more):
@@ -116,7 +123,7 @@ class _Shop:
                             dict((colour, normal)))
         stream = io.BytesIO()
         Image.new("RGB", (4, 4), SOLID[key]).save(stream, "PNG")
-        glow = dict(ksEmissive=GLOW) if key == "lamp" else {}
+        glow = dict(ksEmissive=GLOW) if key == "lamp" else dict(ksEmissive=SCREEN) if key == "screen" else {}
         # CSP's box lighting finds the lanterns by this material name.
         return self.add(key, kn5.Material(songpit.BOX_LIGHT if key == "lamp" else name, "ksPerPixel", 0, 0, 0,
                                           _props(**glow), [("txDiffuse", 0, f"alpine_{key}.png")]),
@@ -182,6 +189,7 @@ def fittings(pit, first_material, line_material):
     nodes += _along(pit, "alpine_pitlane", "nocol_alpine_pit", shop)
     nodes += _along(pit, "alpine_pitwall", "nocol_alpine_pitwall", shop,
                     np.arange(-songpit.GARAGE_END+4., songpit.GARAGE_END, 8.), PIT_WALL)
+    nodes += _along(pit, "alpine_pitstand", "nocol_alpine_pitstand", shop, STANDS, PIT_WALL)
     return shop.materials, list(shop.images.items()), nodes
 
 
