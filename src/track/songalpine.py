@@ -29,7 +29,7 @@ LAYERS = {"R": ("Grass004", "alpine_meadow", 3.), "G": ("marble_cliff_05", "alpi
 # mountainside becomes the same speckle. So each photo is evened out: (mean RGB or None to keep it, share of its own hue,
 # contrast of its grain, contrast of what is larger than an eighth of the tile). Rock and gravel become pale limestone,
 # and the lawn a duller alpine meadow.
-GRADE = {"R": ((92, 103, 60), .8, .8, .3), "G": ((168, 161, 148), .3, 1.2, .3), "B": ((167, 159, 145), .3, .7, .15),
+GRADE = {"R": ((92, 103, 60), .8, .8, .3), "G": ((143, 137, 126), .3, 1.2, .3), "B": ((142, 135, 123), .3, .7, .15),
          "A": ((86, 80, 56), .8, .7, .2)}
 SKY = "map2lap_alpine_sky.jpg"
 MASK, MACRO = "alpine_mask.png", "alpine_macro.dds"
@@ -61,6 +61,9 @@ TRACK, POLISH = .8, .05
 # Both periods divide the 16 m atlas, so the dashes continue across its seam. Lines 12 cm wide.
 CENTRE_DASH, LANE_DASH, LINE_WIDTH = (6., 16.), (3., 8.), .12
 PAINT = (236, 236, 230)
+# The road's bumps fade faster than its colour: a few metres away they are finer than a pixel, and what the compression
+# leaves of them there is its own grid of blocks.
+ROAD_CALM = .5
 # AC's asphalt light values (obj_to_kn5.VALUES["asphalt"]).
 ASPHALT = {"ksAmbient": .41, "ksDiffuse": .27, "ksSpecular": .04, "ksSpecularEXP": 12.}
 # Trees keep TREE_CLEAR metres from the road centre: beyond the barrier and the GRAVEL verge, so no crown hangs into the
@@ -103,8 +106,8 @@ FACE_BLOCK, FACE_SIZE, FACE_PAD = 64, 4096, 4
 STYLES = {"bands": "marble_cliff_06", "walls": "marble_cliff_04", "slabs": "marble_cliff_05", "crags": "marble_cliff_02"}
 # Metres per repeat of each scan, its GRADE and its structure's contrast. Scans are enlarged several times: from the road, at
 # 100 m and more, their joints must read as joints and not as grain. Their colour is that of the gentler rock around them.
-CLIFFS = {"marble_cliff_06": (34., ((168, 160, 146), .35, 1.3, 1.2), .13), "marble_cliff_04": (52., ((170, 162, 148), .35, 1.3, 1.2), .14),
-          "marble_cliff_05": (48., ((168, 161, 148), .3, 1.4, 1.1), .12), "marble_cliff_02": (40., ((164, 157, 145), .25, 1.2, 1.), .14)}
+CLIFFS = {"marble_cliff_06": (34., ((143, 136, 124), .35, 1.3, 1.2), .13), "marble_cliff_04": (52., ((144, 138, 126), .35, 1.3, 1.2), .14),
+          "marble_cliff_05": (48., ((143, 137, 126), .3, 1.4, 1.1), .12), "marble_cliff_02": (40., ((139, 133, 123), .25, 1.2, 1.), .14)}
 # A style covers regions of about STYLE_SIZE metres and hands over to the next within about 40.
 STYLE_SIZE = 650.
 # Terrain tiles of TILE x TILE fine cells: CSP culls the mountains tile by tile.
@@ -363,35 +366,47 @@ def styles(xf, zf, seed):
     return weights/weights.sum(axis=0)
 
 
-def _terrace(base, band, level, riser, ledge):
+def _terrace(base, band, level, riser, ledge, least=0., rng=None):
     """Height stepped into bands of band metres: a ledge rising ledge of the band, then a riser over riser of the band's
-    run. level shifts the bands. Returns (height, how much steeper than the slope it stands here, 0..1). Pure."""
+    run. level shifts the bands. least: the height base climbs over the narrowest riser the grid can hold (_structure).
+    rng: each band gets its own thickness, .5 to 1.6 of band; None: all the same.
+    Returns (height, how much steeper than the slope it stands here, 0..1). Pure."""
     t = (base+level)/band
+    if rng is not None:
+        # Bed k reaches from edges[k] to edges[k+1], in bands: t counts beds from here on.
+        edges = np.floor(t.min())-2.+np.r_[0., np.cumsum(rng.uniform(.5, 1.6, int(np.ptp(t)/.5)+8))]
+        count = np.arange(len(edges), dtype=float)
+        t = np.interp(t, edges, count)
+        least = least/np.diff(edges)[np.clip(t.astype(int), 0, len(edges)-2)]
+    riser = np.clip(np.maximum(riser, least/band), 0., .7)
     f = t-np.floor(t)
     s = np.clip((f-(1.-riser))/riser, 0., 1.)
-    stepped = (np.floor(t)+ledge*f+(1.-ledge)*_smooth(s))*band-level
+    stepped = np.floor(t)+ledge*f+(1.-ledge)*_smooth(s)
+    if rng is not None:
+        stepped = np.interp(stepped, count, edges)
+    stepped = stepped*band-level
     return stepped, np.clip((1.-ledge)*30.*s*s*(1.-s)**2/riser/2., 0., 1.)
 
 
-def _bands(X, Z, base, rng):
-    """Bedded limestone: cliff bands of 26 to 56 m that wander along the mountain. The furrows in base already push the
+def _bands(X, Z, base, rng, least=0.):
+    """Bedded limestone: cliff bands of 13 to 90 m, thick and thin ones in turn, that wander along the mountain. The furrows in base already push the
     cliffs out into buttresses and back into gullies. Pure given rng."""
     band = 26.+30.*_noise_at(X, Z, 520., rng)
-    level = band*(1.4*(_noise_at(X, Z, 320., rng)-.5)+.5*(_noise_at(X, Z, 90., rng)-.5)+.16*(_noise_at(X, Z, 28., rng)-.5))
-    stepped, face = _terrace(base, band, level, .10+.12*_noise_at(X, Z, 240., rng), .32)
+    level = band*(1.4*(_noise_at(X, Z, 320., rng)-.5)+.5*(_noise_at(X, Z, 90., rng)-.5)+.16*(_noise_at(X, Z, 50., rng)-.5))
+    stepped, face = _terrace(base, band, level, .10+.12*_noise_at(X, Z, 240., rng), .32, least, rng)
     # A band thins out into the slope and another sets in: unbroken parallel lines would look like a contour map.
     patch = _smooth((_noise_at(X, Z, 190., rng)-.22)/.4)
     return base+patch*(stepped-base), face*patch
 
 
-def _walls(X, Z, base, rng):
-    """Dolomite: walls of 90 to 170 m on short ledges; towers of about 50 m shift each wall's foot. Pure given rng."""
+def _walls(X, Z, base, rng, least=0.):
+    """Dolomite: walls of 90 to 170 m on short ledges; towers of about 80 m shift each wall's foot. Pure given rng."""
     band = 90.+80.*_noise_at(X, Z, 700., rng)
-    level = band*((_noise_at(X, Z, 420., rng)-.5)+.3*(_noise_at(X, Z, 55., rng)-.5)+.06*(_noise_at(X, Z, 20., rng)-.5))
-    return _terrace(base, band, level, .15+.10*_noise_at(X, Z, 300., rng), .10)
+    level = band*((_noise_at(X, Z, 420., rng)-.5)+.3*(_noise_at(X, Z, 85., rng)-.5)+.06*(_noise_at(X, Z, 45., rng)-.5))
+    return _terrace(base, band, level, .15+.10*_noise_at(X, Z, 300., rng), .10, least)
 
 
-def _slabs(X, Z, base, rng):
+def _slabs(X, Z, base, rng, least=0.):
     """Inclined beds: within a band of 50 to 100 m the ground lies in its bedding plane (no ledge of its own), so a flank
     facing the dip is one smooth slab after another and a flank facing away steps in scarps. Pure given rng.
 
@@ -400,14 +415,14 @@ def _slabs(X, Z, base, rng):
     heading, dip = rng.uniform(0., 2.*np.pi), np.tan(np.radians(rng.uniform(18., 27.)))
     tilt = ((X-X.mean())*np.cos(heading)+(Z-Z.mean())*np.sin(heading))*dip
     band = 75.
-    level = band*(1.1*(_noise_at(X, Z, 380., rng)-.5)+.3*(_noise_at(X, Z, 110., rng)-.5)+.08*(_noise_at(X, Z, 30., rng)-.5))
-    stepped, face = _terrace(base+tilt, band, level, .12, .0)
+    level = band*(1.1*(_noise_at(X, Z, 380., rng)-.5)+.3*(_noise_at(X, Z, 110., rng)-.5)+.08*(_noise_at(X, Z, 50., rng)-.5))
+    stepped, face = _terrace(base+tilt, band, level, .12, .0, least)
     # Whole slabs have slid off in places: steps in patches, never one even staircase over a mountain side.
     patch = _smooth((_noise_at(X, Z, 230., rng)-.3)/.3)
     return base+patch*(stepped-tilt-base), face*patch
 
 
-def _crags(X, Z, base, rng):
+def _crags(X, Z, base, rng, least=0.):
     """Crystalline rock: no beds, but sharp ridges and towers, and blocks stepping a few metres against each other where
     the rock broke along joints. Pure given rng."""
     crest = (1.-np.abs(2.*_noise_at(X, Z, 150., rng)-1.))**2+.4*(1.-np.abs(2.*_noise_at(X, Z, 70., rng)-1.))**2
@@ -423,6 +438,10 @@ ROCK_STYLES = {"bands": _bands, "walls": _walls, "slabs": _slabs, "crags": _crag
 STYLE_SLOPE = {"bands": (18., 14., .35), "walls": (8., 12., -.25), "slabs": (15., 12., .15), "crags": (20., 14., .2)}
 
 
+# RISER: the narrowest cliff in metres, seen from above: two cells of the 5 m grid that a long road gets (_fine_step).
+RISER, LEDGE_FURROWS = 10., .3
+
+
 def _structure(xf, zf, base, clearance, seed):
     """Height added to base on the fine grid: each rock style's cliffs blended by styles, then roughness.
     Pure."""
@@ -432,6 +451,10 @@ def _structure(xf, zf, base, clearance, seed):
     smooth = _blur(base, max(1, int(round(12./pitch))))
     gz, gx = np.gradient(smooth, zf, xf)
     angle = np.degrees(np.arctan(np.hypot(gx, gz)))
+    # A riser makes every metre of base five to eight metres of wall: furrows only a few cells wide would crown it with a
+    # comb of spikes. So the steps follow the ground without them, and no riser is narrower than RISER metres.
+    broad = _blur(base, max(1, int(round(RISER/pitch))))
+    least = RISER*np.hypot(gx, gz)
     # Not every mountainside is rock: whole flanks stay steep meadow between those that break into cliffs, as many as
     # the style leaves (STYLE_SLOPE).
     meadow = _noise_at(X, Z, 520., rng)
@@ -445,8 +468,9 @@ def _structure(xf, zf, base, clearance, seed):
         # Each style from its own slope on: Dolomite walls rise straight out of gentle scree and meadow.
         low, span, green = STYLE_SLOPE[name]
         gate = weight*_smooth((angle-low)/span)*_smooth((meadow-green)/.22)
-        height, steep = shape(X, Z, base, songorbit._random(seed, "alpine/style/"+name))
-        delta += np.where(here, gate*(height-base), 0.)
+        height, steep = shape(X, Z, broad, songorbit._random(seed, "alpine/style/"+name), least)
+        # Ledges lie flat in the furrows' way too: they keep LEDGE_FURROWS of the small ones that broad leaves out.
+        delta += np.where(here, gate*(height-base+LEDGE_FURROWS*(base-broad)), 0.)
         face += np.where(here, gate*steep, 0.)
         strength += np.where(here, gate, 0.)
     delta, face, strength = delta*near, face*near, strength*near
@@ -477,12 +501,15 @@ def inside(shape, t, steep):
     return core*(.6+.4*_smooth((_blur(core, 1)-.35)/.6))
 
 
-def meshes(xf, zf, yf, ground, cliffs, rock):
+def meshes(xf, zf, yf, ground, cliffs, rock, clearance, seed):
     """The refined terrain's KN5 nodes, tile by tile, and the layout of its cliff faces: (nodes, faces). Pure.
 
     The ground has the planar mapping of the multilayer material; cliff faces (steeper than CLIFF_ANGLE) are mapped along
-    the face into the shared map that _faces paints. Normals come from the height field, so light runs on across the border.
-    cliffs: the cliff material index per rock texture; rock: the texture of each grid vertex's style (names)."""
+    the face into the shared map that _faces paints, then split finely and carved (songalpinecliffs). The ground's normals
+    come from the height field, and the cliffs' turn into them at the border, so light runs on across it.
+    cliffs: the cliff material index per rock texture; rock: the texture of each grid vertex's style (names); clearance:
+    each grid vertex's metres to the road."""
+    from track import songalpinecliffs
     X, Z = np.meshgrid(xf, zf)
     gz, gx = np.gradient(yf, zf, xf)
     normal = np.stack((-gx, np.ones_like(yf), -gz), axis=-1)
@@ -504,13 +531,20 @@ def meshes(xf, zf, yf, ground, cliffs, rock):
     add("nocol_alpine_terrain", ground, ~steep, points, uv, normal, t[~steep])
     block = row//FACE_BLOCK*(len(xf)//FACE_BLOCK+1)+col//FACE_BLOCK
     faces = _pack(points, t[steep], face[steep], block[steep])
-    style = rock.ravel()[t[steep][:, 0]]
+    carved = songalpinecliffs.carve(points, t[steep], normal, inside(yf.shape, t, steep).ravel(), clearance.ravel(), seed)
+    parent, count = carved["parent"], len(carved["points"])
+    corners = faces["triangles"][parent]
+    face_uv = np.einsum("nck,nkd->ncd", carved["share"], faces["uv"][corners]).reshape(-1, 2)
+    # One vertex per point and chart of the map: charts lie apart in it.
+    keys, first, triangles = np.unique((faces["chart"][corners[:, :1]]*count+carved["triangles"]).ravel(), return_index=True,
+                                       return_inverse=True)
+    triangles, at = triangles.reshape(-1, 3), keys % count
+    style = rock.ravel()[t[steep][:, 0]][parent]
     for name, index in cliffs.items():
         here = style == name
-        chosen = np.flatnonzero(steep)[here]
-        if len(chosen):
-            v = faces["vertex"]
-            add("nocol_alpine_cliff", index, chosen, points[v], faces["uv"], normal[v], faces["triangles"][here])
+        if here.any():
+            add("nocol_alpine_cliff", index, np.flatnonzero(steep)[parent[here]], carved["points"][at], face_uv[first],
+                carved["normal"][at], triangles[here])
     faces["style"] = np.zeros(len(points), "i1")
     for k, name in enumerate(cliffs):
         faces["style"][rock.ravel() == name] = k
@@ -522,7 +556,7 @@ def _pack(points, t, face, block):
 
     Each face takes the vertical plane across its main horizontal direction; u runs to the right as seen from outside (up x
     outward) and rows run down, so the scan stands upright and never mirrors. The faces of one block that look the same way
-    lie in one rectangle; rectangles stand on shelves. Returns vertex (the point of each map vertex), pixel, uv, triangles and scale (pixels per metre, at most 1)."""
+    lie in one rectangle; rectangles stand on shelves. Returns vertex (the point of each map vertex), chart (its rectangle), pixel, uv, triangles and scale (pixels per metre, at most 1)."""
     x_facing = np.abs(face[:, 0]) >= np.abs(face[:, 2])
     side = np.where(x_facing, np.where(face[:, 0] > 0, 0, 1), np.where(face[:, 2] > 0, 2, 3))
     charts, chart = np.unique(block*4+side, return_inverse=True)
@@ -547,7 +581,7 @@ def _pack(points, t, face, block):
     else:
         place = np.zeros((0, 2))
     pixel = np.column_stack(((across-left[own])*scale, (top[own]-q[:, 1])*scale))+place[own]+FACE_PAD
-    return {"vertex": vertex, "pixel": pixel, "uv": pixel/FACE_SIZE*[1., -1.],
+    return {"vertex": vertex, "chart": own, "pixel": pixel, "uv": pixel/FACE_SIZE*[1., -1.],
             "triangles": triangles.reshape(-1, 3), "scale": scale}
 
 
@@ -803,8 +837,8 @@ def _macro(x, z, colour, weights):
                      for channel in colour], axis=-1)
 
 
-def mipped(data, strength=1., bc7=False):
-    """A photo map (image bytes) as BC1 DDS (BC7 with bc7: BC1's ends turn plain grey asphalt blue and orange) whose smaller levels grow calm: each keeps CALM of the contrast that averaging
+def mipped(data, strength=1., bc7=False, calm=CALM):
+    """A photo map (image bytes) as BC1 DDS (BC7 with bc7: BC1's ends turn plain grey asphalt blue and orange) whose smaller levels grow calm: each keeps calm of the contrast that averaging
     leaves, so no grain flickers in the distance. strength: the contrast of the first level. Pure."""
     image = Image.open(io.BytesIO(data)).convert("RGB")
     # Sides that halve down to one pixel: a three-lane road is 1536 wide.
@@ -812,7 +846,7 @@ def mipped(data, strength=1., bc7=False):
     values = np.asarray(image if sides == image.size else image.resize(sides, Image.Resampling.BICUBIC), "f")
     mean, (height, width), levels = values.mean(axis=(0, 1)), values.shape[:2], []
     while True:
-        level = Image.fromarray(np.clip(mean+strength*CALM**len(levels)*(values-mean)+.5, 0., 255.).astype("uint8"))
+        level = Image.fromarray(np.clip(mean+strength*calm**len(levels)*(values-mean)+.5, 0., 255.).astype("uint8"))
         if bc7:
             levels.append(textures._bc7_level(np.asarray(level.convert("RGBA")), textures._bc7_params()))
         else:
@@ -920,7 +954,7 @@ def landscape(x, z, y, clearance, seed, material, plan=None, verge=None):
     macro, mask = _macro(xf, zf, tones["colour"], weights), _mask(weights, rng)
     sources = list(dict.fromkeys(STYLES.values()))
     rock = np.array(list(STYLES.values()))[styles(xf, zf, seed).argmax(axis=0)]
-    nodes, faces = meshes(xf, zf, yf, material, {source: material+1+k for k, source in enumerate(sources)}, rock)
+    nodes, faces = meshes(xf, zf, yf, material, {source: material+1+k for k, source in enumerate(sources)}, rock, cf, seed)
     t, _, steep, _ = steep_faces(xf, zf, yf)
     face_macro, face_mask = _faces(xf, zf, yf, faces, sources, inside(yf.shape, t, steep), tones, (macro, mask), rng)
     stream = io.BytesIO()
@@ -955,9 +989,10 @@ def _graded(data, mean, hue, grain=1., broad=1.):
 
 
 def _wrapped_blur(field, sigma):
-    """Gaussian blur by sigma pixels of an image that wraps. Pure."""
-    v, u = np.fft.fftfreq(field.shape[0])[:, None], np.fft.rfftfreq(field.shape[1])[None, :]
-    return np.fft.irfft2(np.fft.rfft2(field)*np.exp(-2.*(np.pi*sigma)**2*(u*u+v*v)), field.shape).astype("f")
+    """Gaussian blur by sigma pixels, or by a (down, across) pair, of an image that wraps. Pure."""
+    down, over = np.broadcast_to(sigma, 2)
+    v, u = np.fft.fftfreq(field.shape[0])[:, None]*down, np.fft.rfftfreq(field.shape[1])[None, :]*over
+    return np.fft.irfft2(np.fft.rfft2(field)*np.exp(-2.*np.pi**2*(u*u+v*v)), field.shape).astype("f")
 
 
 def finish(base, dx, dz):
@@ -976,29 +1011,32 @@ def finish(base, dx, dz):
 
 
 def _photo_tile(source, suffix, side):
-    """A photo map of source as a side x side pixel array. Pure."""
+    """A photo map of source as an array of side pixels square, or of a (rows, columns) pair. Pure."""
     file = Path(ROOT, "assets/textures", source, f"{source}_2K-JPG_{suffix}.jpg")
     if not file.is_file():
         raise FileNotFoundError(f"{file} is missing: run tools/get_textures.py")
     with Image.open(file) as image:
-        return np.asarray(image.convert("RGB").resize((side, side), Image.Resampling.LANCZOS), dtype="f")
+        return np.asarray(image.convert("RGB").resize(tuple(int(n) for n in np.broadcast_to(side, 2)[::-1]), Image.Resampling.LANCZOS), dtype="f")
 
 
 @lru_cache(maxsize=8)
 def _asphalt(shape, per_metre):
     """Colour and normal map of plain asphalt over shape (rows, columns), which wraps at its edges: float arrays. Pure.
+    per_metre: pixels per metre, or a pair of them (along the rows, across the columns).
 
     Patches about a metre wide from random places of the scan overlap in both directions. Dividing by the root of the
     summed squared weights keeps the grain as strong where they overlap as inside one."""
     source, metres = ROAD
-    side = int(round(per_metre*metres))
+    per_metre = tuple(np.broadcast_to(per_metre, 2).tolist())
+    side = tuple(int(round(n*metres)) for n in per_metre)
+    sigma = tuple(ASPHALT_GRAIN*n for n in per_metre)
     colour, normal = (_photo_tile(source, suffix, side) for suffix in ("Color", "NormalDX"))
     grey = colour.mean(axis=2)
-    grain = (grey-_wrapped_blur(grey, ASPHALT_GRAIN*per_metre))/grey.mean()
-    bumps = np.stack([normal[..., k]-_wrapped_blur(normal[..., k], ASPHALT_GRAIN*per_metre) for k in (0, 1)], axis=-1)/127.5
+    grain = (grey-_wrapped_blur(grey, sigma))/grey.mean()
+    bumps = np.stack([normal[..., k]-_wrapped_blur(normal[..., k], sigma) for k in (0, 1)], axis=-1)/127.5
     detail = np.concatenate((grain[..., None], bumps), axis=2)
     rng = np.random.default_rng(1907)
-    cells = [max(1, int(round(n/per_metre/2.))) for n in shape]
+    cells = [max(1, int(round(n/scale/2.))) for n, scale in zip(shape, per_metre)]
     position = [np.arange(n)*c/n for n, c in zip(shape, cells)]
     rows, columns = (np.arange(n) for n in shape)
     total, power = np.zeros((*shape, 3), "f"), np.zeros(shape, "f")
@@ -1006,10 +1044,10 @@ def _asphalt(shape, per_metre):
         for b in (0., .5):
             v, u = position[0]+a, position[1]+b
             i, j = v.astype(int) % cells[0], u.astype(int) % cells[1]
-            shift = rng.integers(0, side, (2, *cells))
+            shift = [rng.integers(0, n, cells) for n in side]
             weight = np.outer(np.sin(np.pi*(v % 1.))**2, np.sin(np.pi*(u % 1.))**2).astype("f")
             at = np.ix_(i, j)
-            total += weight[..., None]*detail[(rows[:, None]+shift[0][at]) % side, (columns[None, :]+shift[1][at]) % side]
+            total += weight[..., None]*detail[(rows[:, None]+shift[0][at]) % side[0], (columns[None, :]+shift[1][at]) % side[1]]
             power += weight*weight
     total /= np.sqrt(power)[..., None]
     surface = np.clip(1.+.65*total[..., :1], .3, 2.)*np.array(ASPHALT_GREY, "f")
@@ -1026,14 +1064,16 @@ def _dashes(rows, per_metre, dash):
 
 @lru_cache(maxsize=8)
 def road(panels, lane=4., length=16.):
-    """The Alpine deck atlas: asphalt with white lines, as JPEG colour and DirectX normal map bytes. Pure.
+    """The Alpine deck atlas: asphalt with white lines, as PNG colour and DirectX normal map bytes. Pure.
 
-    Same layout as songtrack._neon_panels: panels lanes of lane metres side by side, repeating every length metres.
+    Painted at power-of-two sides: stretched to them afterwards every few columns came out blurred, and JPEG's blocks
+    left a grid in the normal map. Same layout as songtrack._neon_panels: panels lanes of lane metres side by side, repeating every length metres.
     The direction seam (panels // 2) carries the long dashed centre line, the other inner seams shorter lane lines.
     The road's edge lines are separate strips (songscenery), since a lane seam becomes the edge where the road narrows."""
-    per_metre = min(128, 4096//int(panels*lane))
-    shape = (int(length*per_metre), int(panels*lane*per_metre))
-    colour, normal = _asphalt(shape, per_metre)
+    scale = min(128, 4096//int(panels*lane))
+    shape = tuple(1 << (int(metres*scale)-1).bit_length() for metres in (length, panels*lane))
+    along, per_metre = shape[0]/length, shape[1]/(panels*lane)
+    colour, normal = _asphalt(shape, (along, per_metre))
     across = (np.arange(shape[1])+.5)/per_metre
     # The tyres' tracks run the whole length, so they never betray the atlas.
     tracks = sum(np.exp(-.5*((across % lane-lane/2-side*TRACK)/.3)**2) for side in (-1, 1))
@@ -1042,7 +1082,7 @@ def road(panels, lane=4., length=16.):
     for seam in np.arange(1, panels)*lane:
         dash = CENTRE_DASH if seam == panels//2*lane else LANE_DASH
         line = np.clip((LINE_WIDTH/2-abs(across-seam))*per_metre+.5, 0., 1.)
-        paint = np.maximum(paint, line[None, :]*_dashes(shape[0], per_metre, dash)[:, None])
+        paint = np.maximum(paint, line[None, :]*_dashes(shape[0], along, dash)[:, None])
     # Worn paint: the asphalt's own grain shows through, more where tyres cross.
     grain = colour.mean(axis=2)/255.
     cover = paint*np.clip(.72+.5*grain, 0., 1.)
@@ -1051,9 +1091,31 @@ def road(panels, lane=4., length=16.):
     result = []
     for values in (colour, normal):
         stream = io.BytesIO()
-        Image.fromarray(np.clip(values, 0., 255.).astype("uint8")).save(stream, "JPEG", quality=93)
+        Image.fromarray(np.clip(values, 0., 255.).astype("uint8")).save(stream, "PNG", compress_level=1)
         result.append(stream.getvalue())
     return tuple(result)
+
+
+def lay_flat(nodes):
+    """Let the road and the pit lane among the KN5 nodes cast no shadow.
+
+    They lie on the ground, so there is nothing for them to shade but themselves: in daylight AC's shadow maps drew that as
+    curved stripes over the whole asphalt."""
+    for node in nodes:
+        if node.name.startswith(("1ROAD_deck_music", "1PIT_music_lane")):
+            node.cast_shadows = 0
+
+
+def edge_inset(uv, strips, panels, lane=4.):
+    """The deck's texture coordinates with each row's two outer ones moved inward past half a painted line. Pure.
+
+    The road's edge often runs along a lane seam. Half of that seam's dashes would lie beside the raised edge line and
+    show next to it as a second line. uv: rows of strips points across the road; panels, lane: the atlas (road)."""
+    result = np.array(uv, float).reshape(-1, strips, 2)
+    inset = 1.2*LINE_WIDTH/2/(panels*lane)
+    result[:, 0, 0] += inset
+    result[:, -1, 0] -= inset
+    return result.reshape(-1, 2)
 
 
 def road_material(panels):
@@ -1062,7 +1124,7 @@ def road_material(panels):
     props = [(key, value, (0., 0.), (0., 0., 0.), (0., 0., 0., 0.)) for key, value in ASPHALT.items()]
     material = kn5.Material("song_road", "ksPerPixelNM", 0, 0, 0, props,
                             [("txDiffuse", 0, "song_road.dds"), ("txNormal", 1, "song_road_nm.dds")])
-    return material, [("song_road.dds", mipped(colour, bc7=True)), ("song_road_nm.dds", mipped(normal))]
+    return material, [("song_road.dds", mipped(colour, bc7=True)), ("song_road_nm.dds", mipped(normal, bc7=True, calm=ROAD_CALM))]
 
 
 def paint_material():

@@ -339,6 +339,8 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             uv[:,0] = panel_u(width, usual, panels).ravel()
         road_name = "1ROAD_deck_music" if racing else "1ROAD_music_ride"
         surface = _race_surface(vertices, uv) if racing else (vertices, uv, faces)
+        if scene == "alpine":
+            surface = surface[0], songalpine.edge_inset(surface[1], songline.DECK_STRIPS+1, panels), surface[2]
         root.children = obj_to_kn5.mesh_nodes(road_name, 0, True, *surface)
         grid, pit = [], None
         if racing:
@@ -393,6 +395,7 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             if scene == "alpine":
                 fixtures, swatches, garages = songalpinepit.fittings(pit, len(materials), by_name["music_pit_paint"])
                 songalpinepaving.lay(root.children, pit)
+                songalpine.lay_flat(root.children)
             else:
                 fixtures, swatches, garages = songpit.fittings(pit, len(materials), preset,
                     base_material=by_name["music_arch"], line_material=by_name["music_pit_paint"])
@@ -501,7 +504,7 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
                     root.children.extend(songjet.start_lights(folder/"data", materials))
                     scripts.append("map2lap_jet.lua")
                 patches = songwear.write(folder/"extension", vertices.reshape(-1, 3, 3), uv, panels, pitch, d,
-                                         analysis, kind, setting, wet=wet)
+                                         analysis, kind, setting, wet=wet, enamel=scene != "alpine")
                 scripts.append("map2lap_roadwear.lua")
                 say(f"Road wear: {sum(p.kind != 'slow' for p in patches)} patches, "
                     f"{len({p.start for p in patches if p.kind == 'slow'})} SLOW")

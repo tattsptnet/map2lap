@@ -271,10 +271,11 @@ def lettering(marks):
     return image, columns
 
 
-def write(extension, deck, uv, panels, pitch, ride_distance, analysis, kind, setting, *, wet=False):
+def write(extension, deck, uv, panels, pitch, ride_distance, analysis, kind, setting, *, wet=False, enamel=True):
     """Write map2lap_roadwear.png, its lettering and .json for the Space deck into extension; return the patches.
 
     deck: (rows, 3, 3) left, middle and right of each deck row; uv: the deck's UV before the kn5 negates v;
+    enamel: False on a road of plain asphalt, which keeps the lettering only: no scratches, cassettes or stardust.
     pitch: metres per lane; ride_distance: the song frames' distance, without grid approach and runout."""
     rows = np.asarray(uv).reshape(-1, 3, 2)
     distance = rows[:, 0, 1]*16
@@ -288,7 +289,7 @@ def write(extension, deck, uv, panels, pitch, ride_distance, analysis, kind, set
         quiet |= (seconds >= start) & (seconds < end)
     rng = songcourse.Pace(songroute.measured(analysis)).rng()
     lanes = visible_lanes(uv, panels)
-    patches = plan(distance, signed, lanes, quiet, ride, rng)
+    patches = [p for p in plan(distance, signed, lanes, quiet, ride, rng) if enamel or p.kind == "slow"]
     origin = float(np.floor(distance.min()/CASSETTE)*CASSETTE)
     length = float(distance.max() - origin)
     row = row_length(length)

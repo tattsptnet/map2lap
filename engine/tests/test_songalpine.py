@@ -364,6 +364,53 @@ class AlpineTest(unittest.TestCase):
         self.assertEqual(songalpine._fine_step(754*399), 2)
         self.assertEqual(songalpine._fine_step(60_000), songalpine.FINE)
 
+    def test_the_road_atlas_carries_no_stripes_of_its_making(self):
+        from track import songalpine
+        # Five lanes of 2560 pixels stretched to 4096 blurred every third column, and JPEG blocks of 8 pixels showed in
+        # the normal map.
+        for data in songalpine.road(5):
+            image = Image.open(io.BytesIO(data)).convert("RGB")
+            self.assertTrue(all(side & (side-1) == 0 for side in image.size), image.size)
+            grain = np.abs(np.diff(np.asarray(image, "f")[:1024].mean(axis=2), axis=1)).mean(axis=0)
+            wave = np.abs(np.fft.rfft((grain/grain.mean()-1.)*np.hanning(len(grain))))/len(grain)*4
+            self.assertLess(wave[len(grain)//20:].max(), .06)         # every period up to 20 pixels
+
+    def test_the_road_does_not_shade_itself(self):
+        from track import kn5, songalpine
+        # Shadow maps of a flat road in daylight shade it in curved stripes, which wander along while driving.
+        nodes = [kn5.Node(2, name, 1, cast_shadows=1) for name in
+                 ("1ROAD_deck_music", "1ROAD_deck_music_3", "1PIT_music_lane", "nocol_alpine_gate")]
+        songalpine.lay_flat(nodes)
+        self.assertEqual([n.cast_shadows for n in nodes], [0, 0, 0, 1])
+
+    def test_the_road_normal_map_shows_no_compression_blocks(self):
+        from track import songalpine
+        # BC1 kept four pixels square of the grain's normals at a time on one line of colours: a
+        # grid that grew stronger with every smaller level.
+        raw = dict(songalpine.road_material(5)[1])["song_road_nm.dds"]
+        self.assertEqual(raw[84:88], b"DX10")
+        (height, width), offset = np.frombuffer(raw[12:20], "<u4"), 148
+        for level in range(6):
+            header = bytearray(raw[:148])
+            header[12:24] = b"".join(int(n).to_bytes(4, "little") for n in (height, width, width*height))
+            header[28:32] = (1).to_bytes(4, "little")
+            pixels = np.asarray(Image.open(io.BytesIO(bytes(header)+raw[offset:offset+width*height])).convert("RGB"), "f")
+            for axis in (0, 1):
+                step = np.abs(np.diff(pixels[..., :2], axis=axis)).mean(axis=(1-axis, 2))
+                step = step[:len(step)//4*4].reshape(-1, 4).mean(axis=0)
+                self.assertLess(np.ptp(step), 1.2, level)                    # in 8-bit steps of the normal
+            if level == 3:
+                self.assertLess(pixels[..., :2].std(), 2.)                   # far away the road is even
+            offset, height, width = offset+width*height, height//2, width//2
+
+    def test_the_road_edge_shows_no_lane_paint_beside_the_edge_line(self):
+        from track import songalpine
+        uv = np.array([[.2, 0.], [.35, 0.], [.5, 0.], [.65, 0.], [.8, 0.]]*2)
+        inset = songalpine.edge_inset(uv, 5, 5)
+        half = songalpine.LINE_WIDTH/2/(5*4.)
+        self.assertTrue((inset[[0, 5], 0] > .2+half).all() and (inset[[4, 9], 0] < .8-half).all())
+        np.testing.assert_array_equal(inset[[1, 2, 3, 6, 7, 8]], uv[[1, 2, 3, 6, 7, 8]])
+
     def test_a_rock_step_slanting_across_the_grid_is_no_staircase(self):
         from track import songalpine
         x, z = np.arange(0., 1201., 10.), np.arange(0., 1201., 10.)
@@ -380,6 +427,22 @@ class AlpineTest(unittest.TestCase):
         self.assertGreater(wall.mean(), .05)
         turn = np.degrees(np.arctan2(gz, gx)-np.arctan2(.45, .89))[8:-8, 8:-8][wall]
         self.assertLess(turn.std(), 8.)
+
+    def test_cliff_rims_carry_no_comb_of_teeth(self):
+        from track import songalpine
+        # A riser turns every metre of the ground above it into five to eight: the smallest furrows, three grid cells
+        # wide, became rows of spikes 10 to 17 m high along each rim, and the sun drew them as a zigzag.
+        x, z = np.arange(0., 1601., 10.), np.arange(0., 1601., 10.)
+        y = .6*np.meshgrid(x, z)[1]
+        with mock.patch.object(songalpine, "FINE_CELLS", 4*160*160):
+            for seed in ("pass", "b", "c"):
+                xf, zf, yf, _ = songalpine.refine(x, z, y, np.full_like(y, 500.), seed)
+                teeth = np.abs(yf[:, 1:-1]-.5*(yf[:, :-2]+yf[:, 2:]))[20:-20]
+                self.assertLess(np.percentile(teeth, 99), 7.)         # a smooth wall across the grid has some too
+                gz, gx = np.gradient(yf, zf, xf)
+                steep = np.hypot(gx, gz)
+                self.assertGreater((steep > np.tan(np.radians(songalpine.CLIFF_ANGLE))).mean(), .08)     # still cliffs,
+                self.assertGreater(np.percentile(steep, 99.5), np.tan(np.radians(72.)))                # and steep ones
 
     def test_old_trees_stand_alone_on_the_pastures(self):
         from track import songalpine
@@ -452,6 +515,21 @@ class AlpineTest(unittest.TestCase):
         self.assertGreater((angle[massif] < 25.).mean(), .2)
         self.assertEqual(songalpine.refine(x, z, y, clearance, "pass")[2].tobytes(), yf.tobytes())
 
+    def test_beds_differ_in_thickness_up_one_mountainside(self):
+        from track import songalpine
+        # Eight steps of one height above each other read as rice terraces.
+        X, up = np.meshgrid(np.arange(0., 300., 5.), np.arange(0., 700., 2.5))
+        with mock.patch.object(songalpine, "_noise_at", lambda u, v, size, rng: np.full(u.shape, .6)):
+            for seed in range(6):
+                height, _ = songalpine._bands(X, up, up, np.random.default_rng(seed))
+                climb = np.gradient(height, 2.5, axis=0)
+                self.assertGreater(climb.min(), 0.)
+                on = climb[:, 30] > 1.6
+                thick = np.diff(up[1:, 30][on[1:] & ~on[:-1]])
+                self.assertGreater(len(thick), 6)
+                self.assertGreater(thick.std()/thick.mean(), .15)          # .03 with equal beds
+                self.assertGreater(thick.min(), 12.)
+
     def test_each_region_weathers_in_its_own_rock_style(self):
         from track import songalpine, songmars
         pit, sides = mountain_pass(200., -.10)
@@ -508,6 +586,7 @@ class AlpineTest(unittest.TestCase):
         self.assertEqual(len(details), len(cliffs))
         self.assertLessEqual(details, set(dict(images)))
         tested = {k: 0 for k in (*cliffs, ground)}
+        faces = {k: [] for k in cliffs}
         for node in nodes:
             # The runoff banks share the ground material; the terrain tiles are the nocol_alpine_ meshes.
             if node.material not in tested or not node.name.startswith("nocol_alpine_"):
@@ -519,17 +598,23 @@ class AlpineTest(unittest.TestCase):
             area = np.linalg.norm(normal, axis=1)/2.
             up = np.abs(normal[:, 1])/np.maximum(2.*area, 1e-9)
             if node.material in cliffs:
-                # Steep faces, mapped along the face: a metre of rock is close to a metre of the scan.
-                self.assertTrue(np.all(up < np.cos(np.radians(songalpine.CLIFF_ANGLE))+1e-6))
                 repeat = next(q[2] for q in paint[node.material].props if q[0] == "multR")
                 metres = songalpine.CLIFFS[list(songalpine.STYLES.values())[cliffs.index(node.material)]][0]
                 a, b = ((uv[t[:, k]]-uv[t[:, 0]])*repeat*metres for k in (1, 2))
                 stretch = np.abs(a[:, 0]*b[:, 1]-a[:, 1]*b[:, 0])/2./np.maximum(area, 1e-9)
-                self.assertGreater(stretch[area > .01].min(), .5)
-                self.assertLess(stretch[area > .01].max(), 1.05)
+                faces[node.material].append(np.column_stack((area, up, stretch))[area > .01])
             else:
                 self.assertTrue(np.all(up >= np.cos(np.radians(songalpine.CLIFF_ANGLE))-1e-6))
             tested[node.material] += len(t)
+        for parts in faces.values():
+            # Steep faces, mapped along the face: a metre of rock is close to a metre of the scan. The carving tilts single
+            # faces away from the plane they were mapped in, so this holds for a rock's walls as a whole.
+            area, up, stretch = np.concatenate(parts).T
+            self.assertLess(np.average(up, weights=area), np.cos(np.radians(songalpine.CLIFF_ANGLE)))
+            low, middle, high = np.percentile(stretch, [2, 50, 98])
+            self.assertGreater(low, .4)
+            self.assertGreater(middle, .7)
+            self.assertLess(high, 1.2)
         self.assertGreater(min(tested[k] for k in cliffs), 500)
         self.assertGreater(tested[ground], sum(tested[k] for k in cliffs))
 
