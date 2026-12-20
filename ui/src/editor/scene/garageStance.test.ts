@@ -1,7 +1,7 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
 import {StancePreview, readStance} from "./garageStance";
-import {WheelSizing, clearance, measureWheels, originalSize} from "./garageSize";
+import {loadedClearance, WheelSizing, clearance, measureWheels, originalSize} from "./garageSize";
 import type {Wheel} from "./raceCarAssets";
 
 const edit = {height:-30, camber:-3, toe:1};
@@ -58,7 +58,13 @@ test("stock and lowered tyre clearance use the same arch samples with the actual
 
 test("stance drafts reject unsupported keys and out-of-range values", () => {
   expect(readStance(JSON.stringify({F:edit}))).toEqual({F:edit});
-  for (const raw of ["null","oops",'{"LF":{}}',JSON.stringify({R:{...edit,camber:25}})]) expect(readStance(raw)).toEqual({});
+  const aligned = {height:80,camber:-12.25,toe:-2.1};
+  expect(readStance(JSON.stringify({R:aligned}))).toEqual({R:aligned});
+  const locked = {...aligned,camber:-42,target:{camber:-30,toe:0}};
+  expect(readStance(JSON.stringify({F:locked}))).toEqual({F:locked});
+  for (const target of [{camber:31},{toe:null},{height:1},{}])
+    expect(readStance(JSON.stringify({R:{...aligned,target}}))).toEqual({});
+  for (const raw of ["null","oops",'{"LF":{}}',JSON.stringify({R:{...edit,camber:90}})]) expect(readStance(raw)).toEqual({});
 });
 
 test("fitted and re-opened axles rest on the tyre shoulders even with different ride heights",()=>{
@@ -69,11 +75,43 @@ test("fitted and re-opened axles rest on the tyre shoulders even with different 
     geometry.setAttribute("position",new THREE.Float32BufferAttribute([-.8,y,hub.pivot[2],-.6,y,hub.pivot[2]],3));
     sizing.add(geometry,hub as Wheel,true);
   }
-  sizing.ground(car,0,{},true);
+  sizing.ground(car,0);
   expect(car.localToWorld(new THREE.Vector3(-.7,.03,-1)).y).toBeCloseTo(0,5);
   expect(car.localToWorld(new THREE.Vector3(-.7,0,1)).y).toBeCloseTo(0,5);
   sizing.ground(car,0,{F:edit});
   const p = new THREE.Vector3(-.6,.03,-1).sub(new THREE.Vector3(...left.pivot))
     .applyAxisAngle(new THREE.Vector3(0,0,1),-3*Math.PI/180).add(new THREE.Vector3(-.7,.33,-1));
   expect(car.localToWorld(p).y).toBeCloseTo(0,4);
+});
+
+
+test("under load a larger tyre reaches the arch earlier but raises the floor",()=>{
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position",new THREE.Float32BufferAttribute([-.7,.65,-1,0,.065,-1],3));
+  const size = {diameter:600,width:210,rim:16,lip:.21,radius:.3,span:.21,centre:-.7};
+  measureWheels([{geometry},{geometry,wheel:{...left,size}}]);
+  const stance = {height:-5,camber:0,toe:0};
+  const base = loadedClearance(size,originalSize,stance,40);
+  expect(base.arch).toBeCloseTo(5);
+  expect(base.ground).toBeCloseTo(20);
+  const large = loadedClearance(size,{...originalSize,diameter:20},stance,40);
+  expect(large.arch).toBeCloseTo(-5);
+  expect(large.ground).toBeCloseTo(30);
+  expect(loadedClearance(size,originalSize,stance,70).ground).toBeCloseTo(-10);
+});
+
+test("resetting the height of a car opened with an existing lift keeps both axles on the floor",()=>{
+  const sizing = new WheelSizing(), car = new THREE.Group();
+  for (const [corner,z] of [["LF",-1],["LR",1]] as const) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position",new THREE.Float32BufferAttribute([-.7,-.02,z],3));
+    sizing.add(geometry,{...left,corner,pivot:[-.7,.28,z]},true);
+  }
+  const raised={...edit,height:80,camber:0,toe:0};
+  sizing.ground(car,-.06,{F:raised,R:raised});
+  sizing.ground(car,-.06,{R:raised});
+  expect(car.localToWorld(new THREE.Vector3(-.7,-.02,-1)).y).toBeCloseTo(0,5);
+  sizing.ground(car,-.06,{});
+  expect(car.localToWorld(new THREE.Vector3(-.7,-.02,-1)).y).toBeCloseTo(0,5);
+  expect(car.localToWorld(new THREE.Vector3(-.7,-.02,1)).y).toBeCloseTo(0,5);
 });

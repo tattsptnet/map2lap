@@ -140,11 +140,13 @@ def tune(source, front, rear, final):
     mass = _number(basic["TOTALMASS"])
     fraction = _number(chassis["CG_LOCATION"])
     wheelbase = _number(chassis["WHEELBASE"])
-    gears = ini(data, "drivetrain")["GEARS"]
+    drivetrain = ini(data,"drivetrain")
+    gears = drivetrain["GEARS"]
     rpm = _number(ini(data, "engine")["ENGINE_DATA"]["LIMITER"])
     tyres = ini(data, "tyres")
     compound = tyres.getint("COMPOUND_DEFAULT", "INDEX", fallback=0)
-    radius = _number(tyres["REAR_"+str(compound) if compound else "REAR"]["RADIUS"])
+    axle = "FRONT" if drivetrain.get("TRACTION","TYPE",fallback="RWD").upper()=="FWD" else "REAR"
+    radius = _number(tyres[axle+"_"+str(compound) if compound else axle]["RADIUS"])
     ratio = RATIOS[final] or _number(gears["FINAL"])
     ratios = [_number(gears[f"GEAR_{i+1}"]) for i in range(int(gears["COUNT"]))]
     if not ratios or min(mass, wheelbase, rpm, radius, ratio, *ratios) <= 0 or not 0 < fraction < 1:

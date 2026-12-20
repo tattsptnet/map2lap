@@ -10,13 +10,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = 'native/acplugin/plugin.c'
 INPUTS = (SOURCE, 'native/acplugin/green_clock.h', 'native/acplugin/route_json.h',
-          'native/acplugin/rollover.h', 'native/acplugin/spacing.h', 'native/acplugin/probe.h', 'native/acplugin/open_finish.h', 'tools/build_acplugin.py')
+          'native/acplugin/rollover.h', 'native/acplugin/spacing.h', 'native/acplugin/probe.h', 'native/acplugin/open_finish.h', 'native/acplugin/bench.h', 'tools/build_acplugin.py')
 DLL = 'src/bin/map2lap.dll'
 IMPORTS = {
     'kernel32': ('GetModuleHandleW', 'GetModuleFileNameW', 'CreateFileW', 'GetFileSize', 'ReadFile', 'WriteFile',
+                 'OpenFileMappingW', 'MapViewOfFile', 'UnmapViewOfFile', 'GetTickCount64', 'GetSystemTimeAsFileTime',
                  'CloseHandle', 'GetProcessHeap', 'HeapAlloc', 'HeapFree', 'ReadProcessMemory',
                  'GetPrivateProfileStringW', 'VirtualProtect', 'VirtualAlloc',
                  'RtlCaptureStackBackTrace', 'FlushInstructionCache', 'GetCurrentProcess'),
+    'user32': ('PostQuitMessage',),
     'shell32': ('SHGetFolderPathW',),
 }
 

@@ -47,6 +47,74 @@ class GarageRimsTest(unittest.TestCase):
             self.assertEqual(garage.serve(self.ac, batch["finish"]["map"])[0], self.texture)
             self.assertEqual(batch["finish"]["baseColor"], "#FF6347")
 
+    def test_recessed_donor_centre_clears_the_disc_without_moving_beads_or_caps_off_the_hub(self):
+        rim_car(self.donor, True, cap=True)
+        path = self.donor / "donor.kn5"
+        model = kn5.read(path)
+        for wheel in model["root"].children[:2]:
+            for state in wheel.children[2:]:
+                mesh = state.children[0]
+                mesh.vertices = mesh.vertices.copy()
+                mesh.vertices["pos"][32:,0] -= .18 if wheel.name=="WHEEL_LF" else -.18
+        kn5.write(path, [("rim.dds", self.texture)], model["materials"], model["root"])
+        target = self.root / "bmw_m3_e30.kn5"
+        stock = kn5.read(target)
+        for wheel in stock["root"].children[:2]:
+            disc = wheel.children[1]
+            disc.vertices = disc.vertices.copy()
+            disc.vertices["pos"][:,0] += .045 if wheel.name=="WHEEL_LF" else -.045
+        kn5.write(target, [("rim.dds", self.texture)], stock["materials"], stock["root"])
+        self.paint.update(geometry=garage.appearance(self.ac, self.root.name, "red")["geometry"],
+                          rims=dict.fromkeys(("LF","RF"),"donor"),
+                          caps=dict.fromkeys(("LF","RF"),dict(color="#121212", symbol="none", diameter=60)))
+        raw,_ = garage.serve(self.ac, "/api/garage/bmw_m3_e30/rims?LF=donor&RF=donor")
+        length, = struct.unpack_from("<I",raw)
+        offset = 4+length
+        preview = {}
+        for batch in json.loads(raw[4:offset]):
+            points = np.frombuffer(raw,"<f4",count=batch["vertices"]*8,offset=offset).reshape(-1,8)
+            preview[batch["wheel"]["corner"]] = -points[:,0]
+            offset += batch["vertices"]*32 + batch["indices"]*4
+        caps = garage.cap_preview(self.ac,self.request)
+        result = self.root.parent / garage.install(self.ac,self.request)["id"]
+        fitted = kn5.read(result/target.name)
+        for i,(corner,sign) in enumerate((("LF",1),("RF",-1))):
+            wheel = fitted["root"].children[i]
+            disc = wheel.children[1]
+            np.testing.assert_array_equal(disc.vertices,stock["root"].children[i].children[1].vertices)
+            face = wheel.children[2].children[0]
+            x = face.vertices["pos"][:,0]+.01
+            np.testing.assert_allclose(x+sign,preview[corner],atol=1e-6)
+            np.testing.assert_allclose(x,wheel.children[3].children[0].vertices["pos"][:,0]+.01,atol=1e-6)
+            np.testing.assert_allclose([x[:32].min(),x[:32].max()],[-.08,.1],atol=1e-6)
+            self.assertGreater((sign*x[32:]).min(),(sign*disc.vertices["pos"][:,0]).max())
+            self.assertGreater(-sign*caps[corner]["centre"][0]-1,(sign*x[32:]).max()-.003)
+
+    def test_separate_disc_and_upright_hub_can_both_set_the_mounting_depth(self):
+        from app import garagerims
+        rim_car(self.donor, True, cap=True)
+        model = kn5.read(self.root / "bmw_m3_e30.kn5")
+        donor = garagerims._mounts(kn5.read(self.donor / "donor.kn5"))
+        for wheel, prefix, sign in zip(model["root"].children[:2], ("DISC_", "SUSP_"), (1,-1)):
+            parent = deepcopy(wheel)
+            parent.name = prefix+wheel.name[-2:]
+            disc = wheel.children.pop(1)
+            disc.name = "centre"
+            disc.vertices = disc.vertices.copy()
+            disc.vertices["pos"][:,1:] *= .6
+            disc.vertices["pos"][:,0] += .045*sign
+            parent.children = [disc]
+            model["root"].children.append(parent)
+        model["materials"][2].blend = 1
+        targets = garagerims._mounts(model)
+        for corner in ("LF","RF"):
+            source, target = donor[corner,False], targets[corner,False]
+            mesh = source.meshes[0][0]
+            mesh.vertices = mesh.vertices.copy()
+            mesh.vertices["pos"][32:,0] *= .1
+            transform = garagerims._mapping(source,target)
+            self.assertIsNotNone(garagerims._hub_fit(source,target,transform),corner)
+
     def test_install_preserves_tyre_brakes_physics_and_unselected_wheels(self):
         before = [garage._contents(p, "red") for p in (self.root, self.donor)]
         out = garage.install(self.ac, self.request)

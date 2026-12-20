@@ -7,72 +7,130 @@ Map2Lap ships the four original add-ons below. The base car, textures, sounds an
 The Showroom uses the same assembled overview and exploded inspector for every car.
 Customize groups painted panels under Body and the wheel assemblies under Wheels. The Body panels
 and Part selectors share their selection with the 3D picker in both assembled and exploded views.
-A click opens the corresponding body, wheel, brake or suspension controls. The largest panels stay
+A click opens the corresponding body, wheel or brake controls. Suspension hardware opens in Body. The largest panels stay
 individually selectable alongside an expandable group of small pieces. Suspension groups setup controls by axle.
-Each component can expose donor choices and fixed values. An entire suspension kit sets both
-axles. Colour appears only for models with recognised paintable hardware. Tuning and vehicle
+Each component can expose donor choices and fixed values. The suspension source in Stance
+sets both axles and preserves alignment, ride height adjustments and colours. Tuning and vehicle
 analysis require a tuning profile.
 
 ## Stock suspension
 
 [garagesuspension.py](../src/app/garagesuspension.py) reads each axle from `suspensions.ini`.
-The expandable table under Stance describes the original car, including when a draft changes the wheel offset.
-It reports nominal suspension geometry. Rod length affects ride height and the toe offset is a
+The original car supplies the nominal suspension geometry. Rod length affects ride height and the toe offset is a
 steering linkage length. Neither determines the corresponding loaded measurement by itself.
 The optional central heave spring and damper have independent values and controls.
 
-Setup indicators require a matching section in `setup.ini` with increasing limits and a positive
+Adjustable settings require a matching section in `setup.ini` with increasing limits and a positive
 step. Camber, toe, springs and dampers can have separate left and right controls. Anti-roll bars
-and central heave controls apply per axle. A missing indicator means no matching numeric setup
-range was found. The table shows a dash for missing or ambiguous values.
+and central heave controls apply per axle.
 
 ### Stance
 
-The per-car draft stores front and rear deltas independently of the livery. Positive height raises the
-body, negative camber moves the top of the wheel inwards and positive toe moves the leading edge
-outwards. The angles are per wheel. A solid axle offers height only. The limits of 80 mm, 6° of
-camber and 1.5° of toe bound the static preview. Actual suspension travel and setup ranges depend
-on the car.
+Each axle has its own ride height change (±80 mm) and estimated resting angles per wheel.
+Positive height raises the body. Negative camber tilts the top inwards. Positive toe turns the
+leading edge outwards. A solid axle offers height only. Independent suspensions with complete
+geometry offer camber targets up to ±30° and toe targets up to ±5°. These bounds describe
+the editor range. Available travel, clearance and useful angles depend on the car.
+
+[GarageRates.tsx](../ui/src/components/GarageRates.tsx) estimates static compression from the dry
+sprung mass, selected springs, packers and stops. Subtracting the edited rod length gives the
+hub's vertical displacement from the design position. [suspensionGeometry.ts](../ui/src/components/suspensionGeometry.ts)
+solves for its other two coordinates and the orientation of the upright. A double wishbone
+keeps five link lengths fixed. A strut keeps the two lower links and tie rod at fixed lengths
+and lets the tower slide along the strut axis. Wheel offset moves the hub relative to the mounts.
+
+The draft stores selected resting angles under each axle's `target`. Changing height, offset
+or spring settings solves the steering linkage again for the chosen toe, then compensates
+for the resulting camber. Selecting zero fixes that target too. Align to stock selects both
+calculated factory angles. Reset clears the targets and the height change. Other fields,
+including edits in older drafts without targets, keep their original relative corrections.
+The physical corrections can be larger than the requested angles. For example, a raised axle
+at +12° needs a −42° correction to reach −30°. The solver rejects folded or singular linkages.
+An unresolved target displays a dash and blocks export and draft measurement until corrected.
+The test bench records AC's actual wheel readings, including fuel load and dynamic effects.
 
 [garageStance.ts](../ui/src/editor/scene/garageStance.ts) applies a rigid transform about each hub
 after the spin transform. The caliper follows alignment without spinning. The showroom rests each
 axle on the lowest tyre shoulder and samples body vertices in the transformed tyre frame to warn
 about possible overlaps. This check can miss broad triangles, steering lock and suspension movement.
 
-Both export modes set the static KN5 wheel and upright frames. AC animates the wheels from the
+Both export modes set the static KN5 wheel and upright frames using `visualStance`, the change
+from the calculated original pose. The original mesh already has its own alignment.
+AC animates the wheels from the
 suspension during a session, so Visuals only retains stock alignment and ride height while driving.
-Visuals and physics also writes the changes to the copy's `suspensions.ini`. Height changes
+Visuals and physics also writes the corrections in `stance` to the copy's `suspensions.ini`. Height changes
 `ROD_LENGTH` for the load-bearing springs, including the central spring when fitted. Camber changes
 `STATIC_CAMBER`. Toe changes `TOE_OUT` by the difference in steering link lengths after rotating
 the outer joint about the projected steering axis at its height. This is a geometric approximation.
-The adjustment leaves `setup.ini` intact. Loads, travel and steering geometry affect the resulting angles.
+The exported copy drops only the matching `setup.ini` adjusters for a changed rod length,
+camber or toe so the original click ranges cannot clamp these settings. The unedited axle
+and other controls retain their factory adjustments.
 
 ### Suspension kits and individual components
 
 [garagerates.py](../src/app/garagerates.py) reads the installed suspension rates and symmetric
-setup steps on demand. A saved axle choice identifies a local source and an optional zero-based
-step. Omitting the step retains the source’s factory rate, including rates between setup clicks.
-The server recalculates both the preview and the physics export from the local data.
+setup steps on demand. Each axle choice records the local source and either AC click indices
+or normalised positions in `tune`. A component with several fields can use both, one per field.
+Native sliders insert the factory point without changing the saved click indices. Fine tune
+uses the full range and is the default for components with a fixed AC value. Restoring a field
+returns it to the fitted source value. Resetting an axle returns its components to the recipient.
 
-Wheel rate and progressive rate scale by the ratio of recipient to donor sprung axle mass.
-This approximates the same stiffness per kg at equal deflection. The dry calculation uses
-`TOTALMASS` less the unsprung masses, then splits that result by `CG_LOCATION`.
+[garagetuning.py](../src/app/garagetuning.py) derives the ranges and three profiles from dry
+sprung axle mass, linearised fitted rates, installed travel and lift. The ride frequency and
+damping targets approximate quartiles of the installed AC catalogue. They are tuning choices.
+The ranges retain factory values and all native clicks, even where an extreme ride height
+would leave insufficient travel. The load check reports such conflicts.
+
+For the suggestions, the rates endpoint fits the selected compound and sizes in the same
+order as the physics export. With sufficient AC data it estimates longitudinal load transfer
+at ±1 g using the wheelbase and the centre of gravity height inferred from tyre radii,
+`BASEY` and ride height. This reference case helps reserve bump and rebound travel.
+Fast damping also accounts for the unsprung mass and the fitted tyre's vertical `RATE`
+and `DAMP`. Missing inputs leave the dry profiles in place. These refinements preserve
+the manual slider ranges and therefore the meaning of saved positions.
+
+[suspensionTuning.ts](../ui/src/components/suspensionTuning.ts) applies a profile once to both
+axles in Stance or to the selected axle in Setup. It retains each source and compensates for
+the spring-dependent scaling of donor dampers. The result is a normal editable draft.
+Height and alignment targets remain independent. Export and bench resolve positions from
+the same recipient and source data as the preview, before edits to other components.
+
+The first fit scales rates by the ratio of recipient to donor sprung axle mass. The dry
+calculation uses `TOTALMASS` less the unsprung masses, then splits that result by `CG_LOCATION`.
 The [AC physics reference](https://www.scribd.com/document/840676582/Assetto-Corsa-Physics-Pipeline-0-1)
 describes the hub mass conventions. DWB uses each hub, STRUT assigns 80% of each hub to
 unsprung mass and AXLE specifies the complete beam. A central spring replaces the wheel
-spring only on an axle with zero wheel rate. Where the axle has both, Heave controls the parallel central spring and
-damper independently. The recipient retains its suspension layout and attachment points.
+spring only on an axle with zero wheel rate. Where the axle has both, Heave controls the parallel
+central spring and damper independently. The recipient retains its layout and attachment points.
 
-Dampers and anti-roll bars each have their own source per axle. Their rates use the same
-sprung mass ratio as the springs. This preserves force per sprung kg at equal suspension speed
-or bar deflection. It does not match damping ratios for mixed spring and damper sources or
-compensate for differences in roll geometry. Normal and fast bump and rebound retain their
-individual setup steps. The damper switch speeds transfer in m/s without scaling. A zero bar
-rate disables the bar, including where a donor setup explicitly allows zero as a step.
+With native spring clicks, the softest recipient setting defines the floor for donor springs.
+For fixed wheel springs without central hardware the Garage allows softer values if both packer
+range and compression stroke are known. The double-load check below must fit within the lesser
+of the stock packer range and the compression stroke after lowering. If the stock spring already
+uses this allowance, it remains the minimum. Otherwise, for requested extra deflection `x` over
+stock and available reserve `r`, the fitted extra deflection is `r × x / (r + x)`. This tuning
+rule preserves the order of soft donors as they approach the available stroke. Unknown travel
+and central hardware retain the factory floor. With a positive bump stop rate, the wheel spring ceiling is the higher of the stiffest native setting and the stock spring plus the
+stop working in parallel. These bounds are tuning choices. A single scale preserves the spacing of
+the donor clicks where possible. If the range is too wide, the clicks map linearly between bounds.
+Progression follows the fitted factory rate. For example, mass scaling alone takes the front M3 E30
+spring down to 3.49 N/mm on the Abarth 595 SS. The fitted rate is about 10.71 N/mm with
+the front lowered by 12 mm, compared with the original 13 N/mm.
 
-Travel takes the packer range in millimetres and the bump stop rate in N/mm. The packer
-range transfers as a length, while the rate follows the sprung mass ratio. Mechanical travel
-limits stay with the recipient. Ambiguous source values are omitted individually.
+Each donor damper coefficient scales with `sqrt(mass ratio × fitted rate / donor spring rate)`.
+The catalogue pairs each damper with the factory spring from the same donor. The panel and export
+correct for the selected spring and click, including a different spring source. This approximates
+the donor damping ratio in a linear model. Fast transition speeds stay in m/s. Anti-roll bars
+follow the sprung mass ratio. An explicit zero bar rate disables the bar.
+
+Travel maps the longest donor packer setting to the recipient’s maximum, capped at the positive
+compression stroke from `ROD_LENGTH + BUMPSTOP_UP`. Lowering the car shortens that cap.
+Bump stop rates scale with mass and use the native support floor for positive ranges.
+Mechanical limits stay with the recipient. Ambiguous source values are omitted individually.
+
+[Static suspension deflection](../ui/src/components/suspensionLoad.ts) accounts for the central
+spring shared across both sides, packer engagement and the stock compression and rebound limits.
+The standing wheel alignment uses the change in static sag with the selected lift.
 
 A kit sets both axles from the same donor, using the components that both cars support.
 It replaces earlier component choices and leaves unmatched components at stock. Individual
@@ -90,7 +148,8 @@ the resulting loaded height in AC. The static showroom does not simulate spring 
 arm and hub meshes from the KN5 hierarchy and materials. The selection follows connected
 pieces of the original model. A single spring assembly can include a separate damper rod.
 An upright supplies the axle directly. Other pieces use their position along the car.
-The inspector can isolate the selected pieces even when they are hidden behind a wheel.
+Body lists Suspension when the car has separately paintable hardware. The inspector can isolate
+selected components, axles and individual pieces even when they are hidden behind a wheel.
 On dedicated suspension materials without hardware labels, lateral pieces on one side of one axle
 can also identify wishbones. Skinned meshes and brakes stay outside this selection.
 
@@ -160,8 +219,20 @@ The showroom manifest gives each batch its first region ID in `paintStart`. Tyre
 and rim IDs. Additional rim labels such as Cerchione follow the tyre IDs, then named suspension,
 inferred suspension links, dedicated exterior carbon surfaces and grille pieces. This order keeps existing drafts valid.
 
+[garagepanels.py](../src/app/garagepanels.py) subdivides welded body shells along UV seams, shading
+breaks and sharp folds. Smooth mirrored UVs at the centreline stay together. Small bevels follow
+their longest contact with a larger sheet. The roof estimate seeds a minimum cut along nearby
+mesh edges. Crossing the diagonal of a flat quad costs more than following the gutter. A panel
+gap drawn only into the skin supplies no geometric boundary. Livery coverage changes the finish
+independently of these selections.
+
+Additional patches have explicit IDs after the existing detail IDs. Their parent ID carries
+colours from drafts and receipts without `panelVersion`. Where an entire sheet is now roof,
+two legacy ranges can be paired for one selection. The inspector still moves the same rigid
+piece. Showroom and KN5 export share the partition and its original triangle ordering.
+
 Every remaining connected piece outside the brake controls receives a colour region in `details`.
-Its `detailStart` follows all existing IDs, including on shared draws split into wheel and hub sections.
+Its `detailStart` follows the original paint IDs, including on shared draws split into wheel and hub sections.
 These regions stay out of Whole body. They tint diffuse RGB while keeping the original shader,
 alpha and normal maps. On the BMW Z4, front and rear grids share a material and four
 textured spring sleeves share a mesh with the suspension arms. Each can take its own colour.
@@ -183,7 +254,10 @@ A grille printed on one surface has no separately selectable bars.
 
 Carbon uses the original weave in the active detail or diffuse map. Preview and export map the mean
 thread brightness to the selected colour, preserving highlights, dark gaps, alpha and UV scale.
-The diffuse layer above a detail weave retains its decals and shading. On a shared painted shell
+The diffuse layer above a detail weave retains its decals and shading. Enabling **Paint over livery**
+on a separate carbon part applies ordinary paint, including the selected flake size. The export
+suppresses matching carbon normal maps so the weave also disappears from reflections.
+Switching it off restores the original weave with the selected colour. On a shared painted shell
 such as the F138 skin, the colour selection targets the dominant opaque pigment and preserves
 exposed fibres beneath it. Only separate carbon surfaces have their own region IDs.
 
@@ -196,7 +270,8 @@ known wheels. Picking a stock rim piece in 3D selects that piece alone. [garageS
 estimates its label from its extent and distance to the hub in side view.
 
 [GarageSource](../ui/src/components/GarageSource.tsx) keeps rim and tread previews separate from the
-saved donor choices. Confirming a source commits the rim paint reset or default compound once.
+saved donor choices. Enter or leaving the list accepts the preview and commits the rim paint
+reset or default compound once. Escape restores the previous choice.
 [WheelSpin](../ui/src/editor/scene/garageSpin.ts) turns wheel meshes and their paint, tread, sidewall
 and hover copies about the shared hub. Uprights stay fixed. The preview angle lives only in the scene
 and resets when leaving wheel editing.
@@ -213,9 +288,12 @@ the colour for rubber. Export colours both `txDiffuse` and `txBlur` where presen
 the original normal and dirt bindings. Models without a dedicated
 tyre material at a given detail level keep their original rubber there. Tyre physics are unchanged.
 
-Reset paint clears colours, sidewall artwork and custom caps while retaining rim models, axle sizes,
-treads, compound and tuning. Reset car also restores stock wheels and tuning on the current livery. Both leave
-saved colour presets, other cars and installed variants alone.
+Reset paint in Body clears colours, sidewall artwork and custom caps while retaining rim models, axle sizes,
+treads, compound and tuning. On Original, Clear draft removes all local paint and tuning changes for
+the selected car, including a paint draft hidden by selecting another livery. The selected livery,
+colour presets, bench results and installed variants remain available. Reset car on an edited build
+restores the selected variant’s last saved livery, paint, parts and tuning in the working copy.
+It clears only that variant’s local edits and leaves the installed car untouched.
 
 ### Tread and compound
 
@@ -237,12 +315,20 @@ width, radii and rotational inertia for each axle. The original options remain a
 `COMPOUND_DEFAULT.INDEX` selects the requested pair. The size readout and E30 gearing estimate use
 the selected nominal dimensions.
 
-For imported compounds with a reference force, each axle keeps the donor's ratio of `FZ0` to
-vehicle weight. Export multiplies each donor `FZ0` by the finished car's `TOTALMASS` divided by
-the donor's `TOTALMASS`. This includes any installed kit in the exported mass. AC still computes
-instantaneous wheel loads. This mass normalization preserves the donor's grip coefficients, load
+For imported compounds the Garage first fits the donor's original tyre curve to the final
+width of each axle. It then multiplies each available reference force `FZ0` once by the finished
+car's `TOTALMASS` divided by the donor's `TOTALMASS`. This includes any installed kit in the
+exported mass. When widths match, only the mass adjustment applies. AC still computes
+instantaneous wheel loads. Mass normalization preserves the donor's grip coefficients, load
 exponents, stiffness and thermal data. It does not calibrate handling for the receiving suspension
-or weight distribution. Width edits apply separately to local and imported compounds.
+or weight distribution.
+
+The Tread sliders read the fitted pair through `tyre-values`. A `tyreSetup` entry stores only
+the manually set fields per axle. The physics export writes these absolute values after fitting
+width and mass, before the headless bench isolates the selected compound. Resetting a field
+restores automatic fitting. Changing compounds clears both axles' overrides. Visual exports
+omit the overrides and keep the original tyre physics. Gearing suggestions use the edited
+`DX_REF` for each driven axle in their static traction estimate.
 
 ### Wheel size
 
@@ -254,6 +340,15 @@ barrel about the tyre midplane. Positive offset moves them inboard. Both edits k
 bolts and cap at the hub. The spokes blend into the displaced barrel outside the brake area.
 Hardware inside the barrel sets the protected radius, limited to 50–85% of the lip radius to
 cover the bolt circle and leave space for the transition. Large offsets can visibly bend short spokes.
+
+The width slider ends at 445 mm for both axles, using the nominal width of the selected
+local compound. A 135 mm tyre can gain 310 mm, while a 432 mm tyre can gain 13 mm.
+The Garage uses 1 mm steps when 5 mm steps cannot reach the endpoint. Narrowing remains
+limited to 100 mm and half of the smaller of the nominal and model widths. When a different
+compound or an older draft would exceed 445 mm, the editable width is limited to 445 mm.
+On physics export, wider alternative compounds also stop there. A larger original width
+can be retained. Static clearance warnings do not prevent export. The load response has
+its own limits described below.
 
 [garageSize.ts](../ui/src/editor/scene/garageSize.ts) and export use the same measured lip, shoulder
 and width in model space. Mesh measurements and nominal physics dimensions can differ, so both
@@ -273,11 +368,12 @@ leave reference grip coefficients, thermal coefficients, hub mass and rotational
 ### Width and load sensitivity
 
 For V10 Street, Semislick, Semislicks and Hypercar road, the Garage estimates the change in
-load response separately for each edited axle. It uses the receiving car's original width for
-the compound, including when a donor supplies the load curve. The donor mass adjustment then
-scales the resulting reference force once. Zero width change skips the estimate entirely.
-Other compounds retain their load response. In particular the estimate worsened predictions for
-slick tyres compared at the same axle position across cars.
+load response separately for each axle. Each curve uses the tyre width it came with as the
+reference. For a local tyre this is its original width. A donor tyre uses its own original width
+even when the recipient's width slider is untouched. For example, fitting a 235 mm donor tyre
+to a 135 mm car that was widened to 235 mm preserves the donor's width response exactly.
+Visuals only keeps the original physics files. A temporary bench build uses the same calculation
+as the normal physics export.
 
 The estimate uses the [AC load formula](https://www.scribd.com/document/697530032/Assetto-Corsa-Modding-Manual-3-0-0-33revd).
 At wheel load Fz the lateral coefficient is `DY_REF × (Fz / FZ0)^(LS_EXPY − 1)`, with X for
@@ -287,14 +383,36 @@ To reproduce the coefficients, pair narrow and wide axles of the same original c
 with matching names, short names, temperature and wear curves, DX_REF and DY_REF. Count each
 pair of (width, FZ0, LS_EXPX, LS_EXPY) tuples once. For the 62 road pairs, divide the change
 in each of ln(FZ0), LS_EXPX and LS_EXPY by ln(wide width / narrow width) and take the three
-medians. Multiply these slopes by ln(edited width / stock width), limited in magnitude to the
-median log width ratio. For tyres more load sensitive than the sample median, scale the ln(FZ0)
+medians. Multiply these slopes by ln(fitted width / source width), limited in magnitude to
+ln(345 / 185), the largest width ratio among matched tyres on the same axle position across
+cars. A tighter bound applies if either load exponent would leave the interval from 0 to 1.
+For tyres more load sensitive than the sample median, scale the ln(FZ0)
 change by the median of (1 − LS_EXPY) over both axles divided by the tyre's own (1 − LS_EXPY).
 This bounds the contribution of the reference load on unusual tyres. Size shows when the estimate
 reaches its limit. The actual WIDTH field and mesh continue to follow the slider.
 
-These are associations between axles. In every calibration pair the wider tyre was at the rear,
-so the estimate can include differences in axle tuning. It cannot isolate width experimentally.
+To check the transfer across cars, compare front to front or rear to rear using the same matching
+fields. For each distinct narrow/wide curve pair evaluate both at the geometric mean of their
+reference loads. The table shows mean absolute log errors multiplied by 100 for longitudinal
+and lateral coefficients, comparing the original narrow curve with the width-adjusted prediction
+of the wide curve. The 178-car sample has 163 supported compound pairs across 99 cars.
+
+| Compound name | Comparisons | Unchanged X / Y | Width estimate X / Y |
+|---|---:|---:|---:|
+| Street | 636 | 2.32 / 3.87 | 1.16 / 1.97 |
+| Semislicks | 258 | 2.01 / 3.21 | 1.03 / 1.66 |
+| Semislick | 9 | 2.14 / 3.59 | 0.67 / 1.16 |
+| Hypercar road | 19 | 0.96 / 1.58 | 0.50 / 0.83 |
+| Names starting with Slick | 70 | 0.47 / 0.56 | 0.50 / 0.59 |
+
+Slicks retain their original load response because this estimate increases both errors.
+Other unsupported names lack enough comparable curves or show inconsistent results.
+The comparison reuses tyres across pairs and cannot isolate width from axle tuning or car
+mass. In every calibration pair the wider tyre was at the rear. The Abarth 595 SS Street V
+has only one original width at 135 mm, below the calibration sample's 175 mm minimum.
+Applying the general curve to that tyre is an extrapolation even within the observed width
+ratios. For example, at 1600 N wheel load the formula predicts a longitudinal force of
+1673 N at 135 mm and 1793 N at 235 mm before temperature, slip and other AC effects.
 
 ### Offset
 
@@ -329,8 +447,14 @@ The speed-blur mesh takes a uniform finish when all pieces match and otherwise k
 material. Export keeps the rotating parents,
 including their blur state, and uses isolated texture names for the donor’s embedded and common maps.
 A lower detail model without safely separable rims keeps its stock representation. A main model with
-a missing barrel or inseparable brakes cannot be fitted. Fit checks cover the tyre seat only.
-Check spoke and caliper clearance visually.
+a missing barrel or inseparable brakes cannot be fitted.
+
+The fit measures the original rotor face, using remaining wheel and upright hardware when
+there is no separate disc. The inner half of the fitted rim allows 0.5 mm of clearance
+where the model has room. A recessed centre moves outwards and compresses axially
+if needed to stay within the outer envelope. The adjustment fades across the spokes so both
+beads remain seated. Sharp rims, blurred rims and cap seats use the same adjustment. The
+fit uses the original rotor. Check caliper clearance and replacement brake sets visually.
 
 ### Centre caps
 
@@ -432,7 +556,8 @@ retain the original shading when the texture is kept. The showroom and AC use di
 - [Garage.tsx](../ui/src/components/Garage.tsx) keeps the selection in this browser. Comparing with stock
   switches both the fitted parts and the figures. Play uses the installed car ID and skin. The
   Garage's track selector in the Play dialog updates the session modes and opponent limit.
-  An unsaved draft stays in the browser until Save or Export writes the changes to AC.
+  Save or Export installs a persistent copy. The test bench can run the current draft in a
+  separate session copy without saving.
 - [garage.py](../src/app/garage.py) serves the high-detail KN5 and resolves the chosen skin over shared
   and embedded textures. [garage.ts](../ui/src/editor/scene/garage.ts) loads the model once per car
   and swaps materials in place. The GLBs and KN5 use metres, Y up, +Z forward. Apply the same half-turn
@@ -483,20 +608,21 @@ The physics plot uses the positive-speed portion of `power.lut`. At the plotted 
 metric horsepower equals torque in Nm times angular velocity in radians per second divided
 by 735.49875. The line ends at the rev limiter or the end of the data, whichever comes first.
 These are base values. Turbo controllers, hybrid assistance and drivetrain losses affect
-the car on track. The separate Factory plot reads the original display curves in
-`ui/ui_car.json` where available. Neither plot is a dynamometer measurement.
+the car on track. The plot overlays the original, donor and tuned maps. The Factory row
+reports peaks from the selected engine’s unmodified catalogue curves in `ui/ui_car.json`
+where available. The chart and catalogue do not measure power at the wheels.
 
 An engine selection stores a local source ID and optional torque percentages, RPM limit,
 wastegate percentage and clutch choice. Percentages apply to the source. A point override
 replaces the global scale at that RPM. The zero and negative RPM rows keep their original
-values. The editor allows 50–150% torque and bounds the rev limit by the original curve and
+values. The editor allows 50–300% torque and bounds the rev limit by the original curve and
 damage threshold, always retaining the manufacturer's limiter as an option. A single
-wastegate scale preserves the relative settings of multiple turbo sections and respects
+wastegate scale (50–150%) preserves the relative settings of multiple turbo sections and respects
 their individual maximum boost values. The controller files remain active.
 
 A swap transfers the selected `engine.ini`, base map, throttle and coast tables and turbo
 controllers. Sound, meshes, mass, gear ratios and hybrid hardware stay with the recipient.
-The recipient's clutch capacity stays unless the donor capacity is explicitly selected.
+The engine's clutch shortcut fits the corresponding donor capacity. A separate clutch selection in Transmission can override it.
 The clutch warning compares the peak base map value to `CLUTCH.MAX_TORQUE`, so additional
 boost or electrical torque can cause slip even in the absence of a warning.
 
@@ -505,14 +631,218 @@ rev limits. This is an experimental adaptation. A swap or a changed limit remove
 recipient's engine limiter setup override from the copy. Engine edits also clear stale
 factory performance claims and display curves in the exported car's UI card.
 
+## Transmission
+
+[garagetransmission.py](../src/app/garagetransmission.py) reads the original car's
+`drivetrain.ini` alongside its engine curves. Engine, gearbox, drive layout and clutch capacity
+are independent choices. Selecting another gearbox replaces all forward ratios,
+reverse, final drive, inertia, shifter support, shift times and the associated assist
+profiles. A gearbox swap preserves the current driven axles and differential.
+
+The Drive tab combines layout and differential adjustments. Selecting the original
+layout restores the recipient's differential. For a different layout the Garage
+prefers a matching engine donor, then a matching gearbox donor. Otherwise it uses
+the first compatible installed source, favouring a conventional AWD differential
+with an adjustable split over a coupling. The saved source ID keeps that choice
+stable when other cars are installed. Reset drive preserves the gearbox and clutch.
+
+A separate `driveSource` replaces `TRACTION.TYPE`, the differential sections and the
+associated single-lock and AWD controllers. A missing referenced table disqualifies
+only the drive source. Controller tables use isolated filenames in the copy.
+FWD and RWD use a single differential. AWD exposes front torque share and three
+differentials. AWD2 uses a centre coupling with ramp and maximum torque.
+Changing drive source resets differential overrides. The recipient retains mass,
+tyre dimensions, electronic brake-based differential control and hybrid hardware.
+
+The physics export applies the engine first. Automatic shift points follow the selected
+limiter, using the gearbox donor's limiter as the reference when replacing its shift
+map. Manually entered RPM values stay fixed until reset.
+
+A separate `clutchSource` reads only `CLUTCH.MAX_TORQUE` from the chosen local car.
+The manual Nm setting overrides that value. Changing clutch source clears the
+manual override. Gearbox changes preserve both the clutch source and the manual
+setting. Older builds with the engine clutch shortcut show that engine's donor
+as the current clutch source. The staged copy drops conflicting setup
+sections for replaced gears, final drive and individual differential adjustments.
+The receipt stores both sources and overrides so an edited car can be reopened.
+
+The chart uses the unloaded driven tyre circumference (rear for AWD), engine limit,
+individual gear ratios and final drive. It shows theoretical speed in each gear at
+the limiter. Actual speeds depend on slip, rolling radius, available power and drag.
+
+[Auto Tune Gearing](../ui/src/components/gearTune.ts) compares lower gear ratios for the
+0–100 and 80–160 acceleration ranges. It retains the highest ratio by gear number and
+the final drive. The search uses the tuned base torque map, clutch capacity, gear limits,
+inertia, tyre diameter, static grip when available and shift points. The automatic shift
+map is a reference for the calculation. Switching Auto Tune on immediately sets normal
+gear ratios for both manual and automatic driving when the comparison finds a gain.
+The browser remembers the previous ratios per car. Switching off restores them while
+the gearbox source and fitted ratios still match the recommendation. Manually changing
+a gear leaves the edited ratios in control. The comparison omits dynamic load transfer, drag,
+boost control and hybrid deployment. Validate a proposal on the AC test bench.
+
+## Driver controls
+
+[garagecontrols.py](../src/app/garagecontrols.py) writes optional driver controls after fitting
+the motor and gearbox. Original uses the recipient’s electronics and Donor uses the
+chosen engine’s car. A motor swap selects the new donor’s available aids and drops
+the previous motor’s sources. An older independent source appears as On and keeps its
+original settings when switched off and back on.
+
+For a new retrofit, On installs a standalone aid. The receipt stores `true` for that aid in place of
+a local source ID. This also works when the car has no `electronics.ini`. The presets
+use the most common single-threshold configurations in the stock AC cars. TC uses
+10% slip at 180 Hz from 30 km/h. ABS uses 11% at 250 Hz. A motor swap preserves
+these independent settings. Explicitly fitting engine donor aids replaces them.
+
+The installed `electronics.ini` supplies presence, base slip, rate, TC minimum speed and a
+local curve when specified. The copy enables the selected aid, isolates its curve under a new
+name and preserves unrelated sections. ABS and ABS_V2 are mutually exclusive in the
+copy. ABS_V2 retains the donor’s channel count. An explicit Off sets both `PRESENT`
+and `ACTIVE` to zero in the copy while the recipe retains the selected source.
+AC session settings can also affect the available assists.
+
+Per-assist setup can override the control rate in Hz and, for TC, the activation
+speed in km/h. These keep the source’s adjustable levels. A fixed slip threshold
+clears the curve reference and sets `SLIP_RATIO_LIMIT` as a fraction (8% becomes
+0.08). Resetting setup recovers the source curve. The rate and slip ranges reflect
+the installed AC data, with TC speed adjustable down to zero for launch experiments.
+Changing source discards the previous aid’s overrides.
+
+The original pedal maps follow the engine. A custom curve fixes the output at half pedal
+and samples a power function through zero and full throttle in 10% pedal increments.
+Both throttle tables use that curve on engines with a second RPM-dependent response.
+This changes part-throttle control and leaves the full-pedal torque curve intact.
+
+Each forward gear can scale the tuned base map, including individual RPM edits. Gearbox
+changes clear these limits. Any percentage below 100 requires active
+[CSP extended car physics](https://cup.acstuff.club/docs/csp/cars/enabling-extended-physics).
+The exported [physics script](https://cup.acstuff.club/docs/csp/cars/physics-scripts)
+reads the fitted `power.lut` every physics step. The physics gear index starts at 2 for
+first gear. Reverse, neutral and unrestricted gears release the torque override. Boost and
+hybrid assistance are separate from base torque. The exporter refuses to overwrite an existing
+physics script. Removing the limits restores the original physics header on the next save.
+
+## Test bench
+
+The Garage launches a solo offline Practice on the installed Kunos `ks_drag/drag2000`
+layout. Stock, saved and draft cars use dry weather at 13:00, zero wind,
+20 °C air, 26 °C road and Optimum grip. The temporary Play session restores `race.ini`
+on exit. Build tests the current draft or installed variant. Stock uses the original car data,
+even when it has its own local draft. The browser keeps the latest completed result per model,
+test and driving mode. Stock results are shared by all builds of the original. A build result
+must match the installed receipt revision and any unsaved settings.
+
+An optional `build` on `POST /api/garage/bench/start` uses the Garage exporter with an
+explicit `physics` or `visual` export mode and the original model and skin as inputs.
+Save and replace directives are rejected. Only AC and the session controller use the
+temporary car ID, which also keys the packed data and sound bank. POST and GET keep the
+selected car ID. The session copy stays out of the Garage list and build numbering.
+Before handing off to Play the launcher cleans up failed exports. Afterwards the
+detached session cleanup restores the previous session and removes the temporary car
+even without browser polling. A changed receipt or changed files prevent deletion.
+
+Auto uses CSP headless Practice from build 3465 (0.2.11). A private car copy
+runs [physics.lua](../src/acapp/Map2LapBench/physics.lua) and the shared
+[bench driver](../src/acapp/Map2LapBench/Map2LapBench.lua) with extended physics.
+An existing per-gear torque script runs first. Headless AC can reselect Street after
+loading the default compound, so only the selected tyre pair and its thermal sections
+are offered in this copy. The session owns a temporary override in CSP's
+`cfg/extension/general.ini`. Cleanup removes the marked block and retains unrelated edits.
+The [ACP plugin](ac-plugins.md) verifies a single-use token before enabling inputs,
+drains physics frames and closes Practice on completion, cancellation or timeout.
+
+Manual and older CSP builds use the visible Lua app with CSP Lua apps enabled.
+Both paths require a matching solo Practice, a driving mode and a measurement.
+The selection uses
+`POST /api/garage/bench/start` so older servers reject it. The original
+`POST /api/garage/bench` defaults to an automatic full run.
+
+| Test | Target | Required measurement |
+|---|---:|---|
+| 0–100 + braking (`full`) | 100 km/h | 0–100 km/h time and 80–0 km/h distance |
+| 0–100 | 100 km/h | Time from rest to 100 km/h |
+| 40–80 | 80 km/h | Time between the two upward speed crossings |
+| 0–200 | 200 km/h | Time from rest to 200 km/h |
+| 80–160 | 160 km/h | Time between the two upward speed crossings |
+| 80–0 | 90 km/h | Distance under braking from 80 km/h to rest |
+
+Both modes enter Practice and close AC after the measurement. Manual never obtains
+a controls override. The driver accelerates to the target, then for 0–100 + braking or 80–0
+applies the brake above 80 km/h and holds it until the car stops. The acceleration-only
+tests end immediately at the target in Manual. Auto holds steering straight and brakes
+to rest in every test. In headless mode it writes the pedal and gear inputs on the
+car physics thread. Visible Auto uses `ac.overrideCarControls(0)`. AC's configured
+assists remain in effect. Cancel run stops either mode. Esc and pause also cancel
+visible tests. Errors appear once as a Garage toast when the run finishes.
+
+Headless Auto guides the body along the horizontal launch line. A lateral force at
+the centre of mass and a yaw torque resist sideways movement and rotation. The guide
+leaves longitudinal and vertical motion, pitch, roll, steering inputs and wheel speeds
+free. AC still computes tyre forces and suspension travel. A guided time measures
+straight-line performance and cannot establish stability in free driving.
+
+On the 2 km layout the car must reach its target within 1,500 m of launch and stop
+by 1,900 m when braking is required. Auto also allows at most 60 s to accelerate and
+15 s to stop. A slow or short-geared car can run out of distance before reaching 200 km/h.
+The bench rejects the run without extrapolating a time.
+
+The automatic driver feeds in the clutch over half a second and raises throttle by two full
+pedal travels per second. When AC's driven-wheel speed exceeds road speed by more
+than the greater of 4 km/h and 15% of road speed, throttle decreases by five pedal
+travels per second. The gearbox's `AUTO_SHIFTER.UP` sets the shift point. If absent
+or at or above the rev limit, the driver uses 95% of the limiter RPM. AC handles
+shifts when its automatic shifting assist is active. Otherwise the script holds
+the clutch open and throttle closed through `CHANGE_UP_TIME` and until
+`engagedGear` confirms the next ratio. `gear` can already indicate the next
+selection while the gearbox is still in neutral.
+
+[garagebench.py](../src/app/garagebench.py) uses the timestamps of distinct live
+physics snapshots. Headless uses accumulated physics step time and records each tick.
+Visible sessions sample the car timestamp on each graphics update. The speed chart retains
+fewer samples for long runs.
+
+- Live telemetry uses AC's throttle and brake fractions, longitudinal acceleration
+  in g, boost in bar for turbo cars and tyre core temperatures in °C. The last
+  temperatures remain visible with the result. Clutch slip is the absolute RPM
+  difference between the engine and gearbox input. Convert drivetrain angular
+  velocity with the current final drive, gear ratio and 30/π. Both speeds must
+  come from the same CSP snapshot because the physics tick can be ahead of it.
+  Neutral, an open clutch or missing gearbox telemetry leaves the reading blank.
+- The four signed longitudinal slip ratios come from AC. Positive indicates wheelspin
+  and negative indicates slower wheel rotation under braking. Below 5 km/h the ratio
+  becomes unstable near rest, so those samples are excluded. Peak slip retains the
+  signed value with greatest magnitude per wheel, including the automatic stop.
+  TC and ABS interventions remain visible for half a second between polls. The result
+  records whether each aid intervened at any point in the run.
+- Live readings show wheel loads in N, camber and toe-in in degrees, and
+  suspension travel in mm. A second at rest and the first frame reaching 100 km/h
+  each capture all four corners. Positive toe-in is the opposite of the Garage toe-out edit.
+- The last stationary sample before moving starts both 0–100 and 0–200 km/h. The standing threshold
+  is 0.1 km/h to ignore suspension jitter. The 40, 80, 100, 160 and 200 km/h crossings are
+  interpolated between consecutive samples.
+- At the target the automatic driver lifts off and opens the clutch. Full braking starts after
+  250 ms or a speed drop of 5 km/h, whichever comes first. The recorder sums horizontal distances
+  between car positions from the downward 80 km/h crossing through to rest.
+- A release of the brake before stopping, a collision, a teleport, departure from
+  the launch line or excessive yaw invalidates the run. The toast identifies the specific
+  trigger. A sampling gap over 250 ms invalidates an unfinished measurement. A gap during
+  the automatic stop after a sprint preserves the completed time.
+  Only a completed measurement for the selected test can replace a saved result.
+- The four wheel speeds are CSP's `angularSpeed` in FL, FR, RL, RR order. The
+  driven-wheel speed `poweredWheelsSpeed` is a separate AC speedometer value in km/h.
+
+Launch technique, shifts, setup, assists and tyre temperatures can affect the result.
+Use the same settings for each pass and repeat the original to gauge the spread.
+
 ## Local export
 
-Wheel sizing, compound selection, brake swaps, suspension changes, engine changes and tuning offer a choice at export.
+Wheel sizing, compound selection, brake swaps, suspension changes, engine changes, transmission and tuning offer a choice at export.
 Export and Save as start with **Visuals only**. Save asks for an explicit choice because restoring
 factory physics can remove a previous engine swap. In visual mode the server validates the visual edits and writes the same KN5 meshes and textures
 with the original car's complete physics data and specification card values. Visual tyre dimensions
 and offset can therefore differ from the simulated contact points. The recipe records `visualOnly`
-and omits the compound, final drive changes, engine edits and suspension rates. The original
+and omits the compound, final drive changes, engine edits, transmission edits, driver controls and suspension rates. The original
 car's browser draft keeps all selections.
 
 **Visuals and physics** also applies the experimental adjustments described above. Requests from
@@ -526,6 +856,10 @@ Paint alone keeps the original physics data. The ID is `m2l_e30_<digest>` for th
 `m2l_paint_<digest>` for other cars and depends on the source, parts, paint, skin, physics and assets.
 An identical export reuses a matching copy. A changed or unrelated destination is left untouched.
 The `map2lap_garage.json` receipt separates installed variants under Edited from the cars under Original.
+The receipt stores a display number per original car outside the recipe. Save retains that number,
+Save as takes the first free one. Older copies receive available numbers in receipt date order
+for display in the Garage without rewriting the installed files. The single exported skin appears
+as Custom in the Showroom and retains its AC folder ID for driving.
 Each tab remembers its last car. Export switches to Edited and selects the installed car.
 
 Customize on an installed variant reads the saved settings from its receipt. Paint region IDs
@@ -540,8 +874,10 @@ its folder name. The server verifies the receipt revision and installed files be
 again before publishing. It stages the replacement in full, moves the previous folder aside and
 restores it on a failed rename. If a normal export needs an ID now occupied by an updated build,
 it tries a second deterministic ID. Save as always installs a separate copy with a fresh ID.
-A successful save clears the variant's browser draft and selects the result. The original car
-and its own browser draft stay intact.
+An in-place Save returns the edited settings and revision from the staged receipt. Customize
+keeps the active view and uses those settings as its new baseline. Compare stock still uses the
+original car. Save as selects the new copy in Showroom. Both clear the old variant's browser
+draft and leave the original car and its own draft intact.
 
 Deleting a copy requires confirmation and AC to be closed. The server checks its folder, receipt,
 content fingerprint and skin list before removing it. The original car and its draft stay in place.

@@ -1,6 +1,7 @@
 """Visual tyre bands and the car's own choice of physics compound."""
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlencode
 import struct
 import json
 import sys
@@ -12,7 +13,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from garage_fixture import make_e30, rim_car
-from app import garage, garagephysics, garagetread
+from app import garage, garagephysics, garagesize, garagetread
 from track import kn5
 
 
@@ -44,6 +45,62 @@ class GarageTreadTest(unittest.TestCase):
         self.assertEqual(garage.read_data(target)["tyres.ini"], original.replace(b"INDEX=1", b"INDEX=0"))
         self.assertEqual(garage.read_data(self.root)["tyres.ini"], original)
         self.assertEqual(garage._main(target).read_bytes(), garage._main(self.root).read_bytes())
+
+    def test_manual_tyre_values_round_trip_on_only_the_fitted_pair_and_bench(self):
+        path = self.root / "data/tyres.ini"
+        curve = "FZ0=2492\nDX_REF=1.26\nDY_REF=1.23\nLS_EXPX=.9001\nLS_EXPY=.8351"
+        path.write_text("[HEADER]\nVERSION=10\n" + path.read_text().replace("DY0=1.2", curve))
+        car = self.root / "data/car.ini"
+        car.write_text("[HEADER]\nVERSION=1\n" + car.read_text())
+        original = path.read_bytes()
+        edits = {"F":{"FZ0":3100, "DX_REF":1.52, "LS_EXPY":.8234}, "R":{"DY_REF":1.65, "LS_EXPX":.7345}}
+        self.paint["tyreSetup"] = edits
+        self.request["exportMode"] = "physics"
+        target = self.install()
+        tyres = garagephysics.ini(garage.read_data(target), "tyres")
+        self.assertEqual(garage._draft(target)["paint"]["tyreSetup"], edits)
+        for axle, name in garagesize.AXLES.items():
+            for key, value in edits[axle].items():
+                self.assertEqual(tyres.getfloat(name+"_1", key), value)
+                self.assertNotEqual(tyres.getfloat(name, key), value)
+        self.assertEqual(tyres.getfloat("REAR_1","FZ0"), 2492)
+        bench = garage.install(self.ac, self.request, bench_model=self.root.name, headless=True)
+        fitted = garagephysics.ini(garage.read_data(self.root.parent/bench["id"]), "tyres")
+        self.assertEqual(fitted.getfloat("FRONT", "DX_REF"), 1.52)
+        self.assertEqual(fitted.getfloat("REAR", "LS_EXPX"), .7345)
+        self.assertEqual(path.read_bytes(), original)
+        self.request["exportMode"] = "visual"
+        visual = self.install()
+        self.assertEqual(garage.read_data(visual)["tyres.ini"], original)
+        self.assertNotIn("tyreSetup", garage._draft(visual).get("paint", {}))
+
+    def test_manual_values_override_only_selected_donor_fields_after_mass_and_width(self):
+        original = self.root / "data/tyres.ini"
+        original.write_text("[HEADER]\nVERSION=10\n" + original.read_text())
+        donor = self.make_donor()
+        (donor/"car.ini").write_text("[BASIC]\nTOTALMASS=1500\n")
+        path = donor/"tyres.ini"
+        path.write_text(path.read_text().replace("DY0=", "FZ0=3000\nDX_REF=1.4\nLS_EXPX=.9\nLS_EXPY=.8\nDY_REF="))
+        self.paint.update(compound={"model":"donor","index":0}, sizes={"F":dict(rim=0,width=15,diameter=0,offset=0)})
+        query = urlencode({k:json.dumps(self.paint[k]) for k in ("compound","sizes")})
+        base,_ = garage.serve(self.ac, f"/api/garage/{self.root.name}/tyre-values?{query}")
+        self.assertNotEqual(base["F"]["FZ0"], 3000)
+        self.assertNotEqual(base["F"]["LS_EXPX"], .9)
+        self.paint["tyreSetup"] = {"F":{"FZ0":3200,"LS_EXPY":.88},"R":{"DX_REF":1.25}}
+        tyres = garagephysics.ini(garage.read_data(self.install()), "tyres")
+        for axle, name in garagesize.AXLES.items():
+            for key, value in (base[axle] | self.paint["tyreSetup"][axle]).items():
+                self.assertEqual(tyres.getfloat(name+"_2", key),value)
+
+    def test_tyre_setup_rejects_unknown_missing_and_invalid_channels(self):
+        path = self.root / "data/tyres.ini"
+        path.write_text(path.read_text().replace("DY0=1.2", "FZ0=2500\nLS_EXPX=.8"))
+        self.paint["compound"] = 0
+        for edits in ([], {}, {"L":{"FZ0":2000}}, {"F":{}}, {"F":{"WIDTH":1}}, {"R":{"DX_REF":1}},
+                      {"F":{"FZ0":0}}, {"F":{"FZ0":True}}, {"F":{"LS_EXPX":1.2}}, {"F":{"LS_EXPX":float("nan")}}):
+            self.paint["tyreSetup"] = edits
+            with self.subTest(edits=edits), self.assertRaises(ValueError):
+                self.install()
 
     def test_tread_replaces_the_contact_band_with_a_seam_on_only_one_wheel(self):
         self.make_donor()
@@ -180,11 +237,14 @@ class GarageTreadTest(unittest.TestCase):
         self.paint["compound"] = {"model":"donor","index":1}
         for wing, mass in (("stock",1275), ("gt",1280.8)):
             self.request["rear"] = wing
+            query = urlencode(dict(rear=wing,compound=json.dumps(self.paint["compound"])))
+            preview,_ = garage.serve(self.ac, f"/api/garage/{self.root.name}/tyre-loads?{query}")
             files = garage.read_data(self.install())
             tyres = garagephysics.ini(files,"tyres")
             for axle, load, grip in (("FRONT",3000,1.65), ("REAR",3600,1.78)):
                 self.assertEqual(tyres.getfloat(axle,"FZ0"),2492)
                 self.assertAlmostEqual(tyres.getfloat(axle+"_2","FZ0"),load*mass/1500)
+                self.assertEqual(preview[axle[0]],tyres.getfloat(axle+"_2","FZ0"))
                 self.assertEqual(tyres.getfloat(axle+"_2","DY_REF"),grip)
                 self.assertEqual(tyres.getfloat(axle+"_2","ANGULAR_INERTIA"),1.02)
         (donor/"car.ini").write_text("[BASIC]\nTOTALMASS=0\n")
@@ -234,31 +294,85 @@ class GarageTreadTest(unittest.TestCase):
             for key in ("DX_REF", "DY_REF"):
                 self.assertEqual(tyres["FRONT"][key], original["FRONT"][key])
             loads[width] = [tyres.getfloat("FRONT",k) for k in ("FZ0","LS_EXPX","LS_EXPY")]
+            query = urlencode(dict(compound=0,sizes=json.dumps(self.paint["sizes"])))
+            preview,_ = garage.serve(self.ac, f"/api/garage/{self.root.name}/tyre-loads?{query}")
+            self.assertEqual(preview,{"F":loads[width][0],"R":2492})
             if not width:
                 self.assertEqual(files["tyres.ini"], raw)
         for narrow, stock, wide in zip(loads[-20], loads[0], loads[20]):
             self.assertLess(narrow, stock)
             self.assertGreater(wide, stock)
-        self.assertEqual(loads[60], loads[100])
+        for wide, wider in zip(loads[60], loads[100]):
+            self.assertGreater(wider, wide)
         self.assertEqual(source.read_bytes(), raw)
 
-    def test_width_uses_recipient_width_and_combines_with_donor_mass_once(self):
+    def test_narrow_street_tyres_follow_the_full_width_change_on_each_axle(self):
+        source = self.root/"data/tyres.ini"
+        curve = "FZ0=1587\nLS_EXPX=.4629\nLS_EXPY=.4529\nDX_REF=1.05\nDY_REF=1.05"
+        source.write_text("[HEADER]\nVERSION=10\n" + source.read_text().replace("DY0=1.2", curve)
+                          .replace("WIDTH=0.210","WIDTH=0.135"))
+        raw = source.read_bytes()
+        for axle, section, fixed in (("F","FRONT","REAR"), ("R","REAR","FRONT")):
+            previous = np.zeros(2)
+            for width in range(0,101,5):
+                self.paint["sizes"] = {axle:dict(rim=0, width=width, diameter=0, offset=0)}
+                data = garage._selection(self.ac,self.request)[2]
+                cfg = garagephysics.ini(data,"tyres")
+                row = cfg[section]
+                self.assertAlmostEqual(float(row["WIDTH"]), (135+width)/1000)
+                self.assertEqual(float(cfg[fixed]["FZ0"]),1587)
+                self.assertLess(float(row["LS_EXPX"]),1)
+                forces = np.array([1600*float(row["D"+axis+"_REF"])*(1600/float(row["FZ0"]))**(
+                    float(row["LS_EXP"+axis])-1) for axis in "XY"])
+                self.assertTrue(np.all(forces > previous))
+                previous = forces
+            for width in (125,310):
+                self.paint["sizes"][axle]["width"] = width
+                row = garagephysics.ini(garage._selection(self.ac,self.request)[2], "tyres")[section]
+                self.assertAlmostEqual(float(row["WIDTH"]), (135+width)/1000)
+                response = [row[k] for k in ("FZ0","LS_EXPX","LS_EXPY")]
+                if width == 125:
+                    capped = response
+                else:
+                    self.assertEqual(response, capped)
+        self.assertAlmostEqual(previous[0],1794,delta=1)
+        self.assertEqual(source.read_bytes(),raw)
+
+    def test_width_exponents_remain_in_the_open_interval_after_serialization(self):
+        source = self.root/"data/tyres.ini"
+        curve = "FZ0=4161\nLS_EXPX=.9752\nLS_EXPY=.9291\nDX_REF=1.26\nDY_REF=1.23"
+        raw = "[HEADER]\nVERSION=10\n" + source.read_text().replace("DY0=1.2",curve).replace("WIDTH=0.210","WIDTH=0.345")
+        for delta, exponent in ((100,".9752"),(-100,".0248")):
+            data = {"tyres.ini":raw.replace(".9752",exponent).encode()}
+            garagesize.adjust(data, {"R":dict(rim=0,width=delta,diameter=0,offset=0)})
+            cfg = garagephysics.ini(data,"tyres")
+            self.assertGreater(garagesize._width_limit(cfg,"REAR_1"),0)
+            self.assertTrue(0 < np.float32(cfg["REAR_1"]["LS_EXPX"]) < 1)
+            self.assertAlmostEqual(cfg.getfloat("REAR_1","WIDTH"),(345+delta)/1000)
+
+    def test_width_uses_the_donor_curve_at_its_own_width_and_combines_with_mass_once(self):
+        original = self.root / "data/tyres.ini"
+        original.write_text("[HEADER]\nVERSION=10\n" + original.read_text())
         donor = self.make_donor()
         (donor/"car.ini").write_text("[BASIC]\nTOTALMASS=1500\n")
         path = donor/"tyres.ini"
-        path.write_text(path.read_text().replace("ANGULAR_INERTIA=", "FZ0=3000\nLS_EXPX=.89\nLS_EXPY=.82\n"
+        path.write_text(path.read_text().replace("WIDTH=0.315","WIDTH=0.235")
+                        .replace("ANGULAR_INERTIA=", "FZ0=3000\nLS_EXPX=.89\nLS_EXPY=.82\n"
                                                  "DX_REF=1.26\nDY_REF=1.23\nANGULAR_INERTIA="))
         source = self.root/"data/tyres.ini"
         source.write_text("[HEADER]\nVERSION=10\n"+source.read_text())
         self.paint["compound"] = {"model":"donor","index":0}
-        self.paint["sizes"] = {"R":dict(rim=0, width=20, diameter=0, offset=0)}
-        tyres = garagephysics.ini(garage.read_data(self.install()), "tyres")
-        self.assertEqual(tyres.getfloat("FRONT_2","FZ0"), 2550)
-        self.assertAlmostEqual(tyres.getfloat("REAR_2","WIDTH"), .230)
-        self.assertAlmostEqual(tyres.getfloat("REAR_2","FZ0"), 2550*(230/210)**(.90109765*.1593/.18), places=4)
-        self.assertGreater(tyres.getfloat("REAR_2","LS_EXPY"), .82)
-        self.assertEqual(tyres.getfloat("REAR_2","DX_REF"), 1.26)
-        self.assertEqual(tyres.getfloat("FRONT_2","LS_EXPY"), .82)
+        for delta in (0,20,25,50):
+            if delta:
+                self.paint["sizes"] = {"R":dict(rim=0, width=delta, diameter=0, offset=0)}
+            tyres = garagephysics.ini(garage.read_data(self.install()), "tyres")
+            for section, width in (("FRONT_2",210), ("REAR_2",210+delta)):
+                self.assertAlmostEqual(tyres.getfloat(section,"WIDTH"),width/1000)
+                self.assertAlmostEqual(tyres.getfloat(section,"FZ0"),2550*(width/235)**(.90109765*.1593/.18),places=4)
+                self.assertEqual(tyres.getfloat(section,"DX_REF"),1.26)
+                if width==235:
+                    self.assertEqual(tyres.getfloat(section,"LS_EXPY"),.82)
+                    self.assertEqual(tyres.getfloat(section,"LS_EXPX"),.89)
 
     def test_donor_requires_an_original_car_a_pair_and_local_curves(self):
         donor = self.make_donor()

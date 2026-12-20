@@ -126,15 +126,10 @@ def geometry(path, *, showroom, hints=True, sizes=None):
         from app import garageassemblies, garagebrakes, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread
         rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
-        paint = garagepaint.regions(groups, layout, model["materials"], rims, nodes)
-        details = garagepaint.details(groups, layout, model["materials"], paint, pivots)
+        paint, details, starts = garagepaint.partition(groups, layout, model["materials"], rims, nodes, pivots)
         sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
         seats = garagesize.profiles(groups, pivots, model["materials"], rims, sidewalls) if sizes else {}
         textures = {name.casefold(): raw for name, _, raw in model["textures"]}
-        starts, cursor = {}, 0
-        for key, entries in paint.items():
-            starts[key] = cursor
-            cursor += len(entries)
     ground = 0. if showroom else min(v[:, 1].min() for group in groups.values() for v, _, _ in group)
     wheels = {}
     for corner, pivot in pivots.items():

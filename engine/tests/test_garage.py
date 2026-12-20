@@ -110,6 +110,22 @@ class GarageTest(unittest.TestCase):
                         force += .5 * 1.2 * (result["reference"] / 3.6)**2 * area * float(curve["0"]) * float(wing[axis+"_GAIN"])
                     self.assertAlmostEqual(result[key], force)
 
+    def test_showroom_lists_only_installed_changes_and_groups_donors(self):
+        copy = garage.install(self.ac, self.choice)["id"]
+        path = self.root.parent / copy / "map2lap_garage.json"
+        receipt = json.loads(path.read_bytes())
+        axle = {"F":{"source":"coupe"}, "R":{"source":"coupe"}}
+        receipt["recipe"].update(engine={"source":"turbo"}, transmission={"source":"manual"},
+                                 springs=axle, bars=axle, rims={"LF":"one","RF":"two"},
+                                 treads={"LF":"sport"}, compound={"model":"sport","index":1},
+                                 brakes={"source":"gt"}, paint=[{"ids":[42]}])
+        path.write_text(json.dumps(receipt))
+        desc = garage.appearance(self.ac, copy, "")
+        self.assertEqual(desc["changes"], {"Engine":["turbo"],"Transmission":["manual"],
+                         "Suspension":["coupe"],"Tyres":["sport"],"Rims":["one","two"],
+                         "Brakes":["gt"],"Aero":[],"Paint":[]})
+        self.assertNotIn("changes", garage.appearance(self.ac, self.root.name, "red"))
+
     def test_export_is_new_and_matches_preview(self):
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         out = garage.install(self.ac, self.choice)
@@ -152,7 +168,13 @@ class GarageTest(unittest.TestCase):
         request = changed | dict(replace=name, revision=draft["revision"])
         updated = garage.install(self.ac, request)
         self.assertEqual(updated["id"], name)
-        self.assertNotEqual(updated["name"], first["name"])
+        self.assertEqual(updated["draft"], garage.serve(self.ac, url)[0])
+        self.assertEqual(first["source"], self.root.name)
+        self.assertEqual(first["revision"], draft["revision"])
+        self.assertEqual(updated["revision"], updated["draft"]["revision"])
+        self.assertNotEqual(updated["draft"]["revision"], draft["revision"])
+        self.assertEqual(updated["name"], first["name"])
+        self.assertEqual(updated["name"], "BMW M3 E30 · Custom 01")
         folder = self.root.parent/name
         self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
         self.assertEqual(garage.read_data(folder), physics.tune(self.data, "race", "gt", "short")[0])
@@ -164,8 +186,28 @@ class GarageTest(unittest.TestCase):
         self.assertEqual(garage.install(self.ac, self.choice), again)
         copy = garage.install(self.ac, self.choice | dict(saveAs=True))
         self.assertNotIn(copy["id"], (name,again["id"]))
+        self.assertEqual(again["name"], "BMW M3 E30 · Custom 02")
+        self.assertEqual(copy["name"], "BMW M3 E30 · Custom 03")
         self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
         self.assertEqual(garage.read_data(self.root), self.data)
+
+    def test_old_builds_get_short_display_names_without_mutating_the_car(self):
+        first = garage.install(self.ac, self.choice)
+        folder = self.root.parent/first["id"]
+        path = folder/"map2lap_garage.json"
+        receipt = json.loads(path.read_text())
+        receipt.pop("number", None)
+        path.write_text(json.dumps(receipt))
+        card = folder/"ui/ui_car.json"
+        old = "BMW M3 E30 · Club / GT / 3.73 / Gloss #123456 / Springs / red"
+        card.write_text(json.dumps({"name": old}))
+        before = path.read_bytes()
+        titles = garage.build_titles(self.root.parent)
+        self.assertEqual(titles[first["id"]], "BMW M3 E30 · Custom 01")
+        self.assertEqual(json.loads(card.read_text())["name"], old)
+        second = garage.install(self.ac, self.choice | dict(saveAs=True))
+        self.assertEqual(second["name"], "BMW M3 E30 · Custom 02")
+        self.assertEqual(path.read_bytes(), before)
 
     def test_save_rejects_foreign_or_changed_target_and_rolls_back_a_failed_publish(self):
         name = garage.install(self.ac, self.choice)["id"]
@@ -279,6 +321,31 @@ class GarageTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 garage.install(self.ac, self.choice | edit)
         self.assertEqual(list(self.root.parent.iterdir()), [self.root])
+
+    def test_opaque_placeholder_takes_its_shade_from_the_material(self):
+        mat = kn5.Material("Frame", "ksPerPixelReflection", 0, 0, 0,
+                           [("ksAmbient", .025), ("ksDiffuse", .025)], [("txDiffuse", 0, "NULL.dds")])
+        textures = {"null.dds": ("main", "v1")}
+        self.assertEqual(garage._finish(self.root, "", textures, mat)["stockTint"], "#0d0d0d")
+        mat.props = [("ksAmbient", .01), ("ksDiffuse", .005), ("ksSpecular", 0.)]
+        self.assertTrue(garage._finish(self.root, "", textures, mat)["mattePlaceholder"])
+        self.assertEqual(garage._finish(self.root, "", textures, mat)["stockTint"], "#040404")
+        self.assertNotIn("stockTint", garage._finish(self.root, "red", {"null.dds": ("skin", "v2")}, mat))
+        mat.blend = 1
+        self.assertNotIn("stockTint", garage._finish(self.root, "", textures, mat))
+
+    def test_opaque_detail_mask_is_not_a_cutout_but_alpha_test_shaders_still_are(self):
+        mat = kn5.Material("Leather", "ksPerPixelMultiMap_NMDetail", 0, 1, 0,
+                           [("ksAlphaRef", 0.), ("useDetail", 1.)],
+                           [("txDiffuse", 0, "int.dds"), ("txDetail", 3, "grain.dds")])
+        textures = {name: ("main", "v1") for name in ("int.dds", "grain.dds")}
+        for mat.shader in ("ksPerPixelMultiMap", "ksPerPixelMultiMap_NMDetail"):
+            self.assertEqual(garage._finish(self.root, "", textures, mat)["cutoff"], 0)
+        mat.shader = "ksPerPixelMultiMap_AT_NMDetail"
+        self.assertEqual(garage._finish(self.root, "", textures, mat)["cutoff"], .5)
+        mat.shader = "ksPerPixelMultiMap"
+        mat.props[0] = ("ksAlphaRef", .3)
+        self.assertEqual(garage._finish(self.root, "", textures, mat)["cutoff"], .3)
 
     def test_car_paint_retains_both_the_livery_mask_and_per_skin_detail(self):
         main = self.root / "bmw_m3_e30.kn5"

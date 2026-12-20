@@ -124,10 +124,12 @@ def _ring(v, faces, lip):
 def _seat(target, donor, sign, diameter):
     """Measure the foremost centre surface and infer a cap radius, even with no badge. Pure."""
     mapping = garagerims._mapping(donor, target) if donor is not target else np.eye(4)
+    hub = garagerims._hub_fit(donor, target, mapping)
     lip = target.seat()[0]
     points, badges, rings = [], [], []
     for mesh, frame in donor.meshes:
         frame = frame @ mapping
+        mesh = garagerims._seated(mesh, frame, hub)
         v = mesh.vertices["pos"] @ frame[:3, :3] + frame[3, :3] - target.pivot
         points.append(v)
         yz = v[:, 1:]

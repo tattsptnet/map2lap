@@ -134,3 +134,11 @@ test("grille slats can be selected as a set without either surround", () => {
   }));
   expect(panelParts(regions.map(r=>r.piece),regions)).toEqual({large:[0,3], small:[1,2,4,5]});
 });
+
+test("older coats extend across new panel seams until the first independent edit", () => {
+  const regions: PaintRegion[] = [{piece:0,zone:"body",material:0}, {piece:0,zone:"body",material:0,parent:0}];
+  const draft = {version:1,geometry:"car",layers:layersOf({0:blue})};
+  const load = (data:object) => readPaint(JSON.stringify(data),"car",2,"red",["red"],regions)?.coats;
+  expect(load(draft)).toEqual({0:blue,1:blue});
+  expect(load({...draft,panelVersion:1})).toEqual({0:blue});
+});

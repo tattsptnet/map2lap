@@ -7,14 +7,29 @@ export type Axle = "F" | "R";
 export type SizeChange = {rim: number; width: number; diameter: number; offset: number};
 export type Sizes = Partial<Record<Axle, SizeChange>>;
 export type Dimensions = {rim: number; width: number; diameter: number; lip: number; span: number;
-  radius: number; centre: number; track?: number; guard?: number; samples?: number[]; arch?:number[]; centreOffset?:number; brake?: number};
+  radius: number; centre: number; track?: number; guard?: number; samples?: number[]; arch?:number[]; centreOffset?:number; brake?: number; underside?:number};
 export const originalSize: SizeChange = {rim:0, width:0, diameter:0, offset:0};
+// Width is capped in nominal millimetres. The narrowing limit stays relative to stock.
+const maxWidth = 445;
 export const limits = {rim:4, width:100, diameter:100, offset:60};
 
 export function validSizes(value: Sizes) {
   return typeof value === "object" && !Array.isArray(value) && Object.entries(value).every(([axle, edit]) =>
     (axle === "F" || axle === "R") && edit && Object.keys(edit).length === 4 &&
-    (Object.keys(limits) as (keyof SizeChange)[]).every(k => Number.isInteger(edit[k]) && Math.abs(edit[k]) <= limits[k]));
+    (Object.keys(limits) as (keyof SizeChange)[]).every(k => Number.isInteger(edit[k]) &&
+      edit[k]>=-limits[k] && (k==="width" ? edit[k]<maxWidth : edit[k]<=limits[k])));
+}
+
+/** Limit saved width deltas against the active local compound, including older drafts. Pure. */
+export function fitWidths(sizes: Sizes, nominal?: Partial<Record<Axle,{width:number}>>) {
+  let result = sizes;
+  for (const axle of ["F","R"] as const) {
+    const source = nominal?.[axle], edit = sizes[axle];
+    if (!source || !edit) continue;
+    const width = Math.max(0,maxWidth-source.width);
+    if (edit.width>width) result = {...result,[axle]:{...edit,width}};
+  }
+  return result;
 }
 
 export function tyreLabel(size: Dimensions, change: SizeChange) {
@@ -33,10 +48,12 @@ export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wh
     const size = wheel.size;
     measured.set(wheel.corner, size);
     const [,y,z] = wheel.pivot;
+    let underside = Infinity;
     const samples: number[] = [], arch:number[] = [];
     size.centreOffset = (size.centre-wheel.pivot[0])*Math.sign(size.centre);
     // Include a hand's breadth beyond full travel for reporting free space.
-    const reach = size.span/2+(limits.width/2+limits.offset+100)/1000;
+    const widening = Math.max(0,maxWidth-size.width);
+    const reach = size.span/2+(widening/2+limits.offset+100)/1000;
     const outer = size.radius+(limits.diameter/2+100)/1000;
     for (const part of parts) {
       const brake = part.wheel && part.wheel.corner === wheel.corner && !part.rim &&
@@ -44,6 +61,10 @@ export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wh
       if (part.wheel && !brake) continue;
       const p = part.geometry.attributes.position;
       for (let i=0; i<p.count; i++) {
+        // Use the entire width of the body within one tyre radius of
+        // this axle. Overhangs and the area between axles are not measured.
+        if (!part.wheel && !part.upright && Math.abs(p.getZ(i)-z)<=size.radius)
+          underside = Math.min(underside,p.getY(i)-y);
         const x = (p.getX(i)-size.centre)*Math.sign(size.centre);
         if (Math.abs(x)>reach) continue;
         const r = Math.hypot(p.getY(i)-y,p.getZ(i)-z);
@@ -54,6 +75,7 @@ export function measureWheels(parts: {geometry: THREE.BufferGeometry; wheel?: Wh
         }
       }
     }
+    if (Number.isFinite(underside)) size.underside = underside;
     size.samples = samples;
     size.arch = arch;
   }
@@ -86,16 +108,28 @@ export function clearance(size: Dimensions, change: SizeChange, stance?: Adjustm
   return gap*1000;
 }
 
+/** Static geometry translated by the predicted extra compression in mm. Pure. */
+export function loadedClearance(size:Dimensions, change:SizeChange, stance:Adjustment, compression:number) {
+  const height = stance.height-compression;
+  const arch = clearance(size,change,{...stance,height});
+  const ground = size.underside==null ? undefined : (size.radius+size.underside)*1000+change.diameter/2+height;
+  return {arch,ground};
+}
+
 /** Reserve some visible rubber outside both the model lip and the AC flange. Pure. */
 export function sizeRange(key: keyof SizeChange, seats: Dimensions[], edit: SizeChange) {
   const size = seats[0];
   const height = Math.min((size.diameter-(size.rim+1)*25.4)/2, ...seats.map(s => (s.radius-s.lip)*1000));
-  const step = key === "diameter" || key === "width" ? 5 : 1;
+  // A 432 mm tyre needs a 13 mm change to reach the same endpoint as a 135.
+  const step = key === "diameter" || (key === "width" && size.width%5===0 && edit.width%5===0) ? 5 : 1;
   let min = -limits[key], max = limits[key];
   // Leave 10 mm of shoulder between the flange and tread to avoid collapsing the sidewall.
   if (key === "rim") max = Math.min(max, Math.floor((height+edit.diameter/2-10)/12.7));
   if (key === "diameter") min = Math.max(min, Math.ceil((10+edit.rim*12.7-height)*2/step)*step);
-  if (key === "width") min = Math.max(min, -Math.floor(Math.min(size.width,...seats.map(s => s.span*1000))/2/step)*step);
+  if (key === "width") {
+    min = Math.max(min, -Math.floor(Math.min(size.width,...seats.map(s => s.span*1000))/2/step)*step);
+    max = Math.max(0,maxWidth-size.width);
+  }
   return {min:Math.min(min,edit[key]), max:Math.max(max,edit[key]), step};
 }
 
@@ -156,7 +190,9 @@ export class WheelSizing {
     this.wheels.set(wheel.corner,wheel);
     if (rubber) this.tyres.push({wheel,geometry});
     if (!wheel.size) return;
-    this.stock.push(resizer(geometry,wheel,rubber));
+    const resize=resizer(geometry,wheel,rubber);
+    this.stock.push(resize);
+    resize(this.sizes);
   }
 
   replace(inserts: {mesh: THREE.Mesh; corner: Wheel["corner"]}[]) {
@@ -184,11 +220,12 @@ export class WheelSizing {
   }
 
   /** Measure the lowest tyre shoulder after resizing and camber, including baked copies. */
-  private lift(axle:Axle, stance:Stance, height:number, installed:boolean) {
+  private lift(axle:Axle, stance:Stance, height:number) {
     const edit = stance[axle];
     const travel = (edit?.height ?? 0)/1000;
     let low = Infinity;
-    if (installed || edit) for (const {wheel,geometry} of this.tyres) {
+    // A reset removes the axle edit. Its contact point still comes from the tyre in car space.
+    for (const {wheel,geometry} of this.tyres) {
       if (wheel.corner[1] !== axle) continue;
       const [x,y] = wheel.pivot;
       const angle = (edit?.camber ?? 0)*Math.PI/180*(wheel.corner[0] === "L" ? 1 : -1);
@@ -199,9 +236,9 @@ export class WheelSizing {
   }
 
   /** Pitch the car about the contact patches when the two axle lifts differ. */
-  ground(car: THREE.Group, height: number, stance:Stance = {}, installed = false) {
+  ground(car: THREE.Group, height: number, stance:Stance = {}) {
     const front = this.wheels.get("LF")?.pivot[2], rear = this.wheels.get("LR")?.pivot[2];
-    const f = this.lift("F",stance,height,installed), r = this.lift("R",stance,height,installed);
+    const f = this.lift("F",stance,height), r = this.lift("R",stance,height);
     const pitch = front != null && rear != null && rear>front ? (f-r)/(rear-front) : 0;
     car.rotation.x = Math.atan(pitch);
     car.position.y = pitch ? (f+pitch*front!)*Math.cos(car.rotation.x) : Math.max(f,r);

@@ -52,9 +52,9 @@ def _detail_key(key, material):
     return ("detail", key[:2], material.name.casefold(), material.shader, diffuse)
 
 
-def _details(groups, layout, materials, zones, pivots, choices, result, samples, layer_count):
+def _details(groups, layout, materials, details, choices, result, samples, layer_count):
     """Map new inspector IDs to source faces without renumbering older drafts. Pure."""
-    for key, (first, rows) in garagepaint.details(groups, layout, materials, zones, pivots).items():
+    for key, (first, rows) in details.items():
         if not any(first+i in choices for i in range(len(rows))):
             continue
         labels = np.zeros(len(layout[key][0]), dtype=np.int32)
@@ -80,18 +80,18 @@ def _details(groups, layout, materials, zones, pivots, choices, result, samples,
 def _original(groups, materials, layers, rims, nodes, pivots):
     """Material labels per source face plus the surface samples shared by the remaining LODs. Pure."""
     layout = garageassemblies.analyse(groups, materials)
-    zones = garagepaint.regions(groups, layout, materials, rims, nodes)
+    zones, details, starts = garagepaint.partition(groups, layout, materials, rims, nodes, pivots)
     choices = {idx: i+1 for i, layer in enumerate(layers) for idx in layer["ids"]}
-    result, samples, cursor, rim_coats = {}, {}, 0, {}
+    result, samples, rim_coats = {}, {}, {}
     for key, entries in zones.items():
         labels = np.zeros(len(layout[key][0]), dtype=np.int32)
-        for _, zone, runs, *_ in entries:
-            layer = choices.pop(cursor, 0)
+        for idx, row in enumerate(entries, starts[key]):
+            _, zone, runs, *_ = row
+            layer = choices.pop(row[5].get("id",idx) if len(row) > 5 else idx, 0)
             if zone == "rims" and key[0] and key[0] not in rim_coats:
                 rim_coats[key[0]] = layers[layer-1]["coat"] if layer else None
             for start, count in zip(runs[::2], runs[1::2]):
                 labels[start//3:(start+count)//3] = layer
-            cursor += 1
         kind = garagepaint.material_kind(materials[key[2]])
         result[key] = []
         start = 0
@@ -108,7 +108,7 @@ def _original(groups, materials, layers, rims, nodes, pivots):
                 samples.setdefault(surface, []).append((vertices[faces, :3].mean(axis=1), native))
             start += len(faces)
     if choices:
-        _details(groups,layout,materials,zones,pivots,choices,result,samples,len(layers))
+        _details(groups,layout,materials,details,choices,result,samples,len(layers))
     if choices:
         raise ValueError("Selected paint surface is not on this car")
     reference = {kind: (np.vstack([p for p, _ in rows]), np.concatenate([v for _, v in rows]))

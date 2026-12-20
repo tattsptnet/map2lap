@@ -1,11 +1,12 @@
 {
-  "native/acplugin/plugin.c": "af5c22df69bb823bd62779173e321038411f9826cc317347bab6f892f0c261ea",
+  "native/acplugin/plugin.c": "d0767bc9688aa6c8828acdd827c41405b333a7572acd9620d7cdd8b710f84ed9",
   "native/acplugin/green_clock.h": "e53be82129bf5c01a164d9f617fc18c4da4637ff06f7b286cf9cb6cf99b05312",
   "native/acplugin/route_json.h": "eaa3f12c905f27cf7c421e100b592553d439ea6e712c204767a6189a58ea7b9f",
   "native/acplugin/rollover.h": "5c125fb4483a5e4bd5c61de63f555d07c99afb5dff45bf8267a44a124fbcddf9",
   "native/acplugin/spacing.h": "323e88f7be6991ba06139e0929870daf28b07cff5f9c4eb0303b5e6675adb8e1",
   "native/acplugin/probe.h": "e24baccdf4e936caaa7fba215edca96e6a537c114e3368588281d25db1a51be9",
   "native/acplugin/open_finish.h": "7b77620223d30f7c870b501e6966f9446bb7edd604a6e8da65bc488306b61a25",
-  "tools/build_acplugin.py": "df4262709e27feb29447194bef2ed250c80fd1aa17c5cbeef8d1e8a58b8c69ab",
-  "src/bin/map2lap.dll": "b2cb07ee632da4817ac5b14041b0a58ee8345b461b3e4416ea3d190dddd7bbe2"
+  "native/acplugin/bench.h": "5871a8a01760ba15a21eab44514e79ab4bc673ae55b9ff8a3549a1c664b3201a",
+  "tools/build_acplugin.py": "d24b9d103a8ae60ec92b46c961da99f02058cafc44e0fd2d12a19c30c78cdffe",
+  "src/bin/map2lap.dll": "6dde1ca765967ac9612a1d63a2af74b2a0d68a9aca232b2d65c39f292fae5fda"
 }

@@ -227,13 +227,17 @@ export class Spray {
     if (!rows?.length && !details) return;
     if (details) source.userData.paintDetail = true;
     if (wheel) this.wheels.set(wheel.corner, wheel);
-    const collect = (entries:PaintRange[], first:number, tint:boolean) => entries.map(([piece, zone, runs, hardware, axle], i) => {
-      const id = first+i;
+    const collect = (entries:PaintRange[], first:number, tint:boolean) => entries.map(([piece, zone, runs, hardware, axle, panel], i) => {
+      const id = panel?.id ?? first+i;
       const box = regionBounds(source.geometry, runs);
       this.boxes[id] = box;
-      this.regions[id] = {piece: pieces+piece, zone, hardware, axle, material, tint,
+      this.regions[id] = {piece: pieces+piece, zone, hardware:hardware ?? undefined, axle:axle ?? undefined, material, tint, parent:panel?.parent,
         span:box.min.distanceTo(box.max), centreX:(box.min.x+box.max.x)/2, corner: wheel?.corner, size: wheel?.size, area: wheel && rimArea(box, wheel),
         sidewall: zone === "tyres" && !!wheel?.sidewall};
+      if (panel?.paired) {
+        this.regions[id-1].peer = id;
+        this.regions[id].peer = id-1;
+      }
       if (zone === "grille") {
         // Upright bars are tall and narrow in front view, unlike the surrounding rings.
         this.regions[id].slat = box.max.y-box.min.y > 2*(box.max.x-box.min.x);
@@ -389,7 +393,7 @@ export class Spray {
         if (!this.finishes.has(key)) {
           const spec = paints[material], base = source.material;
           const finish = tint ? tintedPart(base,coat.color,spec)
-            : this.regions[id].zone === "carbon" && base.map && spec?.baseColor
+            : !coat.cover && this.regions[id].zone === "carbon" && base.map && spec?.baseColor
             ? carbonCoat(base.map,coat,spec.baseColor,spec.weave,spec.repeat)
             : !coat.cover && spec?.pigment && base.map ? skinCoat(base,coat,spec.pigment)
             : lacquer(coat,base.map,insert?.masked ?? !!spec?.detail,spec?.shader === "ksTyres",base.alphaTest);

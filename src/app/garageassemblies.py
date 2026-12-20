@@ -4,8 +4,8 @@ import re
 import numpy as np
 
 
-def connected(positions, faces):
-    """Face permutation and offsets of edge-connected islands in one source mesh. Pure."""
+def shared_edges(positions, faces):
+    """Pairs of matching directed sides as flat corner indices, ignoring vertex seams. Pure."""
     # KN5 splits positions at UV and shading seams. A 10 µm grid tolerates single-precision
     # round-off at car scale. A shared point alone must never link two otherwise separate panels.
     xyz = np.ascontiguousarray(np.rint(positions * 1e5), dtype=np.int64)
@@ -16,10 +16,14 @@ def connected(positions, faces):
     order = np.argsort(edges.ravel(), kind="stable")
     edge = edges.ravel()[order]
     shared = (edge[1:] == edge[:-1]) & ((corners != other).ravel()[order[1:]])
-    left, right = order[1:][shared] // 3, order[:-1][shared] // 3
+    return order[1:][shared], order[:-1][shared]
+
+
+def islands(count, left, right):
+    """First triangle ID of each face's component, given adjacent face pairs. Pure."""
     # Hook larger roots to smaller roots and compress each tree. The first face of each
     # island gives a stable order even on non-manifold edges with more than two neighbours.
-    roots = np.arange(len(faces))
+    roots = np.arange(count)
     while len(left):
         np.minimum.at(roots, np.maximum(left, right), np.minimum(left, right))
         while not np.array_equal(roots[roots], roots):
@@ -27,6 +31,13 @@ def connected(positions, faces):
         left, right = roots[left], roots[right]
         keep = left != right
         left, right = left[keep], right[keep]
+    return roots
+
+
+def connected(positions, faces):
+    """Face permutation and offsets of edge-connected islands in one source mesh. Pure."""
+    left, right = shared_edges(positions, faces)
+    roots = islands(len(faces), left // 3, right // 3)
     order = np.argsort(roots, kind="stable")
     return order, np.r_[0, np.flatnonzero(np.diff(roots[order])) + 1]
 

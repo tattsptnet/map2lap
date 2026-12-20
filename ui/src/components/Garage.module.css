@@ -1,10 +1,9 @@
 .panel { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 12px; }
 .scroll { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; }
-.heading { display: flex; align-items: center; justify-content: space-between; }
 .car { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
 .car button[aria-selected=true] { color: var(--accent); }
 .car small { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
-.mode { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--line); }
+.mode { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-bottom: 1px solid var(--line); }
 .submode { font-size: 13px; }
 .submode button[aria-pressed=true] { color: var(--accent); }
 .panel .mode button { padding-inline: 5px; font-size: 14px; }
@@ -22,8 +21,17 @@
 .choices button:hover { color: var(--text); background: var(--panel); }
 .choices button[aria-pressed=true], .primary { color: var(--accent-ink); background: var(--accent); font-weight: 650; }
 .actions { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.driveActions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
+.driveActions:empty { display: none; }
+.changes h3 { margin: 0 0 6px; font-size: 14px; font-weight: 650; }
+.changes dl { margin: 0; font-size: 13px; }
+.changes dl div { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 12px;
+  padding: 8px 0; border-top: 1px solid var(--line); }
+.changes dt { color: var(--muted); }
+.changes dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-weight: 550; }
 .saveActions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .saveActions button { border-radius: 9px; font-weight: 650; }
+.saveActions .primary:disabled { background: var(--raised); color: var(--muted); }
 .saveActions button:not(.primary) { background: var(--raised); border: 1px solid var(--line); color: var(--text); }
 .saveActions button:not(.primary):enabled:hover { border-color: var(--accent); }
 .play { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--ok);
@@ -31,10 +39,11 @@
 .play:enabled:hover { background: var(--ok); color: var(--ok-ink); border-color: var(--ok); }
 .primary { padding: 11px 6px; border: 0; border-radius: 9px; }
 .primary:enabled:hover { filter: brightness(1.09); }
-.reset { font-size: 13px; font-weight: 600; color: var(--accent); border: none; background: transparent; }
-.hint, .success, .error { margin: 0; font-size: 13px; color: var(--muted); }
+.reset { font-size: 14px; font-weight: 600; padding: 9px; color: var(--text); border-radius: 9px;
+  border: 1px solid var(--line); background: var(--raised); }
+.reset:enabled:hover { border-color: var(--accent); }
+.hint, .error { margin: 0; font-size: 13px; color: var(--muted); }
 .error { color: var(--error); }
-.success { color: var(--ok); overflow-wrap: anywhere; }
 .stage { position: absolute; inset: 0; min-width: 0; min-height: 0; overflow: hidden;
          background: #101517; color: #f0f6f7; container-type: size; }
 .canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
@@ -138,6 +147,8 @@
 .sections button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0;
   background: transparent; padding: 10px; color: var(--text); font-size: 14px; font-weight: 580; border-radius: 7px; }
 .sections svg { flex: none; color: var(--muted); }
+.clutchBadge { flex: none; border-radius: 50%; width: 15px; font-size: 12px; line-height: 15px; text-align: center;
+  font-weight: 800; background: var(--warn); color: var(--panel); }
 .sections span { margin-left: auto; font-size: 12px; font-weight: 450; color: var(--muted); text-align: right; }
 .sections button:hover { background: var(--raised); }
 .sections button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
@@ -145,3 +156,8 @@
 @media (max-height: 790px) {
   .sections button { padding: 6px 8px; }
 }
+.autoTune { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.autoTune strong { width: 100%; font-size: 14px; }
+.autoTune button { flex: 1; background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.autoTune button:hover, .autoTune button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }

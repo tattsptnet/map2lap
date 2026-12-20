@@ -48,6 +48,43 @@ async function openTuning(page: import("@playwright/test").Page) {
   await page.getByRole("button", {name: "Tuning", exact: true}).click();
 }
 
+test("Garage car arrows preview the highlighted car before confirming or cancelling", async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.route("**/api/cars", route=>route.fulfill({json:{cars:[
+    {id:"bmw_m3_e30",name:"BMW M3 E30"},{id:"car_b",name:"Touring car B"},
+  ]}}));
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const field=page.getByLabel("Garage car");
+  const menu=page.getByRole("listbox",{name:"Available cars"});
+  const view=page.getByTestId("garage-view");
+  await field.click();
+  await expect(menu).toBeFocused({timeout:2000});
+  await page.keyboard.press("ArrowDown");
+  await expect(view).toHaveAttribute("aria-label","Touring car B 3D preview");
+  await expect(view).toHaveAttribute("aria-busy","false");
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toHaveValue("bmw_m3_e30");
+  await expect(view).toHaveAttribute("aria-label","BMW M3 E30 3D preview");
+  await field.press("ArrowDown");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(menu).toHaveCount(0);
+  await expect(field).toHaveValue("car_b");
+  await page.reload();
+  await expect(field).toHaveValue("car_b");
+  await field.click();
+  await page.keyboard.press("ArrowUp");
+  await expect(view).toHaveAttribute("aria-label","BMW M3 E30 3D preview");
+  await view.click({position:{x:120,y:220}});
+  await expect(menu).toHaveCount(0);
+  await expect(field).toHaveValue("bmw_m3_e30",{timeout:1500});
+  await page.reload();
+  await expect(field).toHaveValue("bmw_m3_e30");
+});
+
 test("the first original is the default even when an E30 kit is available", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.route("**/api/cars", route => route.fulfill({json: {cars: [
@@ -97,6 +134,9 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(original).toHaveAttribute("aria-selected", "true");
   await expect(edited).toBeDisabled();
   await expect(car.locator("option")).toHaveCount(3);
+  const livery = page.getByLabel("Paint & livery");
+  await livery.selectOption("red");
+  await expect(livery.locator("option:checked")).toHaveText("red");
   await button("Customize").click();
   await button("Metallic").click();
   await expect(edited).toBeDisabled();
@@ -112,6 +152,9 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(car.locator("option")).toHaveCount(1);
   await expect(car).toHaveValue(/^m2l_e30_/);
   await expect(button("Test drive")).toBeEnabled();
+  await expect(livery).toHaveCount(0,{timeout:2000});
+  const changes = page.getByRole("region",{name:"Changes"});
+  await expect(changes).toContainText("Paint");
   await expect(page.getByRole("heading", {name: "Edited model"})).toBeVisible();
   await button("Exploded").click();
   await expect(page.getByRole("heading", {name: "Edited model"})).toBeVisible();
@@ -137,6 +180,224 @@ test("Original and Edited separate installed cars, follow exports and remember e
   await expect(car).toHaveValue("bmw_m3_e30");
   await edited.click();
   await expect(car).toHaveValue(copy);
+  await expect(livery).toHaveCount(0);
+  await expect(changes).toContainText("Paint");
+  await expect(changes).not.toContainText("Aero");
+});
+
+test("Original car keeps its livery selector in every Garage view",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const skin=page.getByLabel("Paint & livery");
+  await skin.selectOption("blue");
+  for (const name of ["Customize","Suspension","Showroom","Exploded","Test bench"]) {
+    await page.getByRole("button",{name,exact:true}).click();
+    await expect(skin).toBeVisible({timeout:2000});
+    await expect(skin).toHaveValue("blue");
+  }
+});
+
+test("Garage updates one saving toast after the server confirms the write",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  const toast = page.getByTestId("toast-garage-save");
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await action(name).click();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Wheels","Rims","Colour #048CDC"]) await action(name).click();
+  let release!:()=>void;
+  const pending = new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/api/garage/export",async route=>{
+    await pending;
+    await route.continue();
+  },{times:1});
+  await action("Save").click();
+  try {
+    await expect(toast).toContainText("Saving…",{timeout:3000});
+    await expect(toast.getByRole("progressbar")).toBeVisible();
+    await expect(toast.getByRole("button")).toHaveCount(0);
+  } finally { release(); }
+  await expect(toast).toContainText("Saved ·");
+  await expect(toast.getByRole("progressbar")).toHaveCount(0);
+  await toast.getByRole("button",{name:"Dismiss notification"}).click();
+  await expect(toast).toHaveCount(0);
+  await action("Colour #06704F").click();
+  await backend.post("/__test/ac-running",{running:true});
+  await action("Save").click();
+  await expect(toast).toContainText("Close Assetto Corsa before saving.",{timeout:2500});
+  await expect(toast).toContainText("Save failed");
+  await expect(toast.getByRole("progressbar")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(1);
+  await expect(action("Save")).toBeEnabled();
+  await action("Save as").click();
+  await expect(toast).toContainText("Close Assetto Corsa before saving a copy.");
+  await expect(toast).toContainText("Save as failed");
+  await toast.getByRole("button",{name:"Dismiss notification"}).click();
+  await expect(toast).toHaveCount(0);
+});
+
+test("Save keeps the wheel and camera, and updates the revision for the next edit",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await action(name).click();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  const toast = page.getByTestId("toast-garage-save");
+  await toast.getByRole("button",{name:"Dismiss notification"}).click();
+  for (const name of ["Customize","Wheels","Rims"]) await action(name).click();
+  const wheel = page.getByRole("combobox",{name:"Wheel",exact:true});
+  await wheel.selectOption("LF");
+  await action("Caps").click();
+  await action("Rims").click();
+  const view = page.getByTestId("garage-view");
+  await view.hover();
+  await page.mouse.wheel(0,-95);
+  for (const color of ["#048CDC","#06704F"]) {
+    await action("Colour "+color).click();
+    await expect(action("Save")).toBeEnabled();
+    await page.mouse.move(0,0);
+    const before = await settledView(view);
+    await action("Save").click();
+    await expect(toast).toContainText("Saved ·",{timeout:4000});
+    await toast.getByRole("button",{name:"Dismiss notification"}).click();
+    await expect(action("Rims")).toHaveAttribute("aria-pressed","true",{timeout:1500});
+    await expect(wheel).toHaveValue("LF");
+    await expect(action("Save")).toBeDisabled();
+    await expect(page.getByLabel("Hex colour")).toHaveValue(color);
+    await page.mouse.move(0,0);
+    expect((await settledView(view)).equals(before)).toBe(true);
+  }
+});
+
+test("Reset car restores the latest Save including wheel size, paint, kit and engine across reload", async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  const car=page.getByLabel("Garage car");
+  const width=page.getByRole("group",{name:"Rear axle"}).getByRole("slider",{name:"Tyre width"});
+  const source=page.getByRole("combobox",{name:"Engine source"});
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await action(name).click();
+  await expect(car).toHaveValue(/^m2l_e30_/);
+  const copy=await car.inputValue();
+  for (const name of ["Customize","Wheels","Rims","Colour #048CDC","Size"]) await action(name).click();
+  await width.fill("130");
+  for (const name of ["Tuning","Club","GT","Engine"]) await action(name).click();
+  await source.selectOption("car_b");
+  await action("Save").click();
+  const dialog=page.getByRole("dialog");
+  await dialog.getByRole("radio",{name:/Visuals and physics/}).check();
+  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  await expect(action("Save")).toBeDisabled();
+  await source.selectOption("");
+  for (const name of ["Tuning","Race","Sport","Wheels","Size"]) await action(name).click();
+  await width.fill("20");
+  await page.getByLabel("Paint & livery").selectOption("blue");
+  await action("Reset car").click();
+  await expect(width).toHaveAttribute("aria-valuetext","390 mm");
+  await expect(action("Save")).toBeDisabled();
+  await expect(car).toHaveValue(copy);
+  await page.reload();
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+  await expect(width).toHaveAttribute("aria-valuetext","390 mm");
+  await action("Rims").click();
+  await expect(page.getByLabel("Hex colour")).toHaveValue("#048CDC");
+  await action("Tuning").click();
+  for (const name of ["Club","GT"]) await expect(action(name)).toHaveAttribute("aria-pressed","true");
+  await action("Engine").click();
+  await expect(source).toHaveValue("car_b");
+  await expect(action("Save")).toBeDisabled();
+});
+
+test("Reset car is available after removing the last saved modification", async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action=(name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await action(name).click();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Wheels","Rims","Restore"]) await action(name).click();
+  await expect(page.getByRole("group",{name:"Car actions"}).getByRole("button",{name:"Reset car"})).toBeVisible({timeout:2000});
+  await action("Reset car").click();
+  await action("Rims").click();
+  await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
+  await expect(action("Save")).toBeDisabled();
+});
+
+test("Test bench and Customize ignore an old Reset car after reselecting a saved car",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action=(name:string)=>page.getByRole("button",{name,exact:true});
+  const car=page.getByLabel("Garage car");
+  await page.route("**/api/garage/bench/start",route=>route.fulfill({json:{error:"Test intercepted"}}));
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+  const width=page.getByRole("group",{name:"Rear axle"}).getByRole("slider",{name:"Tyre width"});
+  await width.fill("130");
+  await action("Export to AC").click();
+  await confirmPhysics(page);
+  await expect(car).toHaveValue(/^m2l_e30_/);
+  const id=await car.inputValue();
+  const prefix="map2lap.variant."+id+".";
+  await page.evaluate(prefix=>{
+    for (const k of ["paint","stance","engine","controls","transmission","springs","dampers","travel","heave","bars"])
+      localStorage.setItem(prefix+k,"");
+    for (const k of ["front","rear","final"]) localStorage.setItem(prefix+"garageKit."+k,"stock");
+  },prefix);
+  async function checkBench() {
+    await page.reload();
+    await page.getByRole("tab",{name:"Original"}).click();
+    await page.getByRole("tab",{name:"Edited"}).click();
+    await expect(car).toHaveValue(id);
+    await action("Test bench").click();
+    const launch=page.waitForRequest("**/api/garage/bench/start");
+    await action("Start").click();
+    const data=(await launch).postDataJSON();
+    expect(data.model).toBe(id);
+    expect(data.build).toBeUndefined();
+    await expect(page.getByRole("alert")).toContainText("Test intercepted");
+    for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+    await expect(width).toHaveAttribute("aria-valuetext","390 mm");
+    await expect(action("Save")).toBeDisabled();
+    expect(await page.evaluate(prefix=>Object.keys(localStorage).filter(k=>k.startsWith(prefix)),prefix)).toEqual([]);
+  }
+  await checkBench();
+  await width.fill("15");
+  await action("Reset car").click();
+  await checkBench();
+});
+
+test("Visuals only updates the open engine panel to the saved stock physics",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Engine"]) await action(name).click();
+  const source = page.getByRole("combobox",{name:"Engine source"});
+  await source.selectOption("car_b");
+  await action("Export to AC").click();
+  await confirmPhysics(page);
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  const changes=page.getByRole("region",{name:"Changes"});
+  await expect(changes).toContainText("Engine");
+  await expect(changes).toContainText("Turbo B");
+  for (const name of ["Customize","Wheels","Rims","Colour #048CDC","Engine"]) await action(name).click();
+  await expect(source).toHaveValue("car_b");
+  await action("Save").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio",{name:/Visuals only/}).check();
+  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  await expect(page.getByText(/^Saved ·/)).toBeVisible();
+  await expect(source).toHaveValue("");
+  await expect(action("Save")).toBeDisabled();
+  await source.selectOption("car_b");
+  await expect(action("Save")).toBeEnabled();
+  await action("Showroom").click();
+  await expect(changes).toContainText("Paint");
+  await expect(changes).not.toContainText("Engine");
 });
 
 test("Customize resumes the selected export separately from the original draft and saves a new version", async ({page,backend})=>{
@@ -150,6 +411,7 @@ test("Customize resumes the selected export separately from the original draft a
   const hex = page.getByLabel("Hex colour");
   await action("Customize").click();
   await action("Wheels").click();
+  await action("Rims").click();
   await action("Colour #048CDC").click();
   await action("Engine").click();
   await source.selectOption("car_b");
@@ -159,7 +421,7 @@ test("Customize resumes the selected export separately from the original draft a
   await expect(car).toHaveValue(/^m2l_e30_/);
   const first = await car.inputValue();
   await page.getByRole("tab",{name:"Original"}).click();
-  await action("Reset car").click();
+  await action("Clear draft").click();
   await page.getByRole("tab",{name:"Edited"}).click();
   await page.reload();
   await expect(action("Customize")).toBeEnabled({timeout:3000});
@@ -168,11 +430,15 @@ test("Customize resumes the selected export separately from the original draft a
   await expect(source).toHaveValue("car_b");
   await expect(clutch).toBeChecked();
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(hex).toHaveValue("#048CDC");
+  await expect(action("Save")).toBeDisabled({timeout:1500});
+  await expect(action("Save as")).toBeEnabled();
   await action("Colour #CA1325").click();
   await page.reload();
   await action("Customize").click();
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(hex).toHaveValue("#CA1325");
   await expect(action("Export to AC")).toHaveCount(0);
   await expect(action("Save")).toBeEnabled();
@@ -186,12 +452,15 @@ test("Customize resumes the selected export separately from the original draft a
   await dialog.getByRole("button",{name:"Save as",exact:true}).click();
   expect((await req).postDataJSON()).toMatchObject({model:"bmw_m3_e30",saveAs:true,engine:{source:"car_b",clutch:true}});
   await expect(car).not.toHaveValue(first);
+  await expect(page.getByTestId("toast-garage-save")).toContainText("Saved ·");
   await expect(car.locator("option")).toHaveCount(2);
   await car.selectOption(first);
   await action("Customize").click();
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(hex).toHaveValue("#048CDC");
   await action("Colour #06704F").click();
+  const canvas = await page.getByTestId("garage-view").elementHandle();
   await action("Save").click();
   await expect(dialog.getByRole("button",{name:"Save",exact:true})).toBeDisabled();
   const update = page.waitForRequest("**/api/garage/export");
@@ -201,9 +470,21 @@ test("Customize resumes the selected export separately from the original draft a
   await expect(page.getByText(/^Saved ·/)).toBeVisible();
   await expect(car).toHaveValue(first);
   await expect(car.locator("option")).toHaveCount(2);
+  await expect(action("Customize")).toHaveAttribute("aria-pressed","true");
+  await expect(action("Rims")).toHaveAttribute("aria-pressed","true");
+  expect(await canvas!.evaluate(el=>el.isConnected)).toBe(true);
+  await expect(hex).toHaveValue("#06704F");
+  await expect(action("Save")).toBeDisabled();
+  await action("Colour #CA1325").click();
+  await expect(action("Save")).toBeEnabled();
+  await action("Colour #06704F").click();
+  await expect(action("Save")).toBeDisabled();
+  await action("Showroom").click();
   await action("Customize").click();
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(hex).toHaveValue("#06704F");
+  await expect(action("Save")).toBeDisabled();
   await page.getByRole("tab",{name:"Original"}).click();
   await action("Customize").click();
   await action("Engine").click();
@@ -237,11 +518,11 @@ test("export waits for AC to close and protects later edits to the copy", async 
   await backend.post("/__test/ac-running", {running: true});
   await save.click();
   await confirmPhysics(page);
-  await expect(page.getByRole("alert")).toContainText("Close Assetto Corsa");
+  await expect(page.getByTestId("toast-garage-save")).toContainText("Close Assetto Corsa before exporting.",{timeout:2500});
   await backend.post("/__test/ac-running", {running: false});
   await save.click();
   await confirmPhysics(page);
-  await expect(page.getByRole("button", {name: "Test drive"})).toBeVisible();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
   await backend.post("/__test/garage-edit");
   await page.reload();
   await page.getByRole("tab", {name: "Original"}).click();
@@ -258,7 +539,7 @@ test("gearing follows the selected final drive and the Garage remembers the fitt
   await openTuning(page);
   await page.getByRole("button", {name: "Race", exact: true}).click();
   await page.getByRole("button", {name: "Short", exact: true}).click();
-  await expect(page.getByRole("button", {name: "Gearing"})).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", {name: "Gearing", exact:true})).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Vehicle analysis")).toContainText("3.73");
   await page.reload();
   await openTuning(page);
@@ -270,9 +551,388 @@ test("gearing follows the selected final drive and the Garage remembers the fitt
   await expect(page.getByText(/Change the finish in Paint|Choose the original BMW M3 E30/)).toHaveCount(0);
   await expect(page.getByRole("button", {name: "Export to AC"})).toHaveCount(0);
   await page.getByLabel("Garage car").selectOption("bmw_m3_e30");
-  await page.getByRole("button", {name: "Reset car"}).click();
+  await page.getByRole("button", {name: "Clear draft"}).click();
   await openTuning(page);
   await expect(page.getByTestId("garage-mass")).toContainText("1275");
+});
+
+test("Test bench opens in the showroom and leaves the selected car untouched",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  const car = page.getByLabel("Garage car");
+  await expect(car).toHaveValue("bmw_m3_e30");
+  const bench = action("Test bench");
+  await expect(bench).toBeVisible({timeout:2000});
+  await bench.click();
+  const panel = page.getByRole("region",{name:"Test bench"});
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("0 km/h wind");
+  const readings=page.getByRole("complementary",{name:"Garage inspector"});
+  await expect(readings).toContainText("0–100 km/h");
+  await expect(readings).toContainText("80–0 km/h");
+  await expect(readings).toContainText("Driven wheels");
+  const telemetry=readings.getByRole("region",{name:"Live telemetry"});
+  for (const label of ["Throttle","Brake","Accel.","Boost","Clutch slip"]) await expect(telemetry).toContainText(label);
+  const slip=readings.getByRole("region",{name:"Longitudinal slip"});
+  for (const label of ["TC —","ABS —","FL","FR","RL","RR"]) await expect(slip).toContainText(label);
+  await expect(slip.getByTitle("Tyre core temperature",{exact:true})).toHaveCount(4);
+  await expect(readings.getByRole("img",{name:"Vehicle speed over time"})).toBeVisible();
+  const wheels=readings.getByRole("region",{name:"Wheel readings"});
+  await expect(wheels.getByRole("cell",{name:"—"})).toHaveCount(16);
+  await expect(wheels.getByText("Camber · °")).toBeVisible();
+  await expect(readings.locator("summary")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(car).toHaveValue("bmw_m3_e30");
+  await action("Customize").click();
+  await expect(bench).toBeVisible();
+  await bench.click();
+  await expect(bench).toHaveAttribute("aria-pressed","true");
+  for (const name of ["Showroom","Customize"]) await expect(action(name)).toHaveAttribute("aria-pressed","false");
+  await expect(panel).toBeVisible();
+  await action("Customize").click();
+  await expect(panel).toHaveCount(0);
+  await expect(action("Customize")).toHaveAttribute("aria-pressed","true");
+  await expect(action("Export to AC")).toHaveCount(0);
+});
+
+test("Test bench shows failures in one dismissible toast outside the panel",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  let launches=0, polls=0;
+  const message="Yaw rate exceeded 5°/s for 0.1 s while braking at 79.7 km/h.";
+  await page.route("**/api/garage/bench**",route=>{
+    if (route.request().method()==="POST")
+      return route.fulfill({json:++launches===1 ? {error:"Enable CSP"} : {token:"test"}});
+    return route.fulfill({json:{model:"bmw_m3_e30",status:polls++?"empty":"driving",phase:"failed",
+      message,speed:80,rpm:3500,spin:[],trace:[],wheels:[]}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  await page.getByRole("button",{name:"Test bench",exact:true}).click();
+  const panel=page.getByRole("region",{name:"Test bench"});
+  const start=panel.getByRole("button",{name:"Start",exact:true});
+  const toast=page.getByTestId("toast-garage-bench");
+  await start.click();
+  await expect(toast).toContainText("Enable CSP");
+  await expect(panel).not.toContainText("Enable CSP");
+  await start.click();
+  await expect(toast).toContainText(message);
+  await expect(panel).not.toContainText(message);
+  await expect(page.getByText(message,{exact:true})).toHaveCount(1);
+  await toast.getByRole("button",{name:"Dismiss notification"}).click();
+  await expect(toast).toHaveCount(0);
+  await expect(start).toBeEnabled();
+});
+
+test("Automatic test bench shows the AC phase and cancels only the active run",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  let cancelled=false, waiting=true;
+  await page.route("**/api/garage/bench**",route=>{
+    const req=route.request();
+    if (req.url().endsWith("/cancel")) {
+      expect(req.postDataJSON()).toEqual({token:"active"});
+      cancelled=true;
+      return route.fulfill({json:{ok:true}});
+    }
+    if (req.method()==="POST") return route.fulfill({json:{token:"active"}});
+    if (waiting) return route.fulfill({json:{model:"bmw_m3_e30",status:"starting",phase:"starting",
+      message:"Waiting for CSP.",speed:0,rpm:0,spin:[],poweredSpeed:0,trace:[],wheels:[]}});
+    return route.fulfill({json:{model:"bmw_m3_e30",status:cancelled?"empty":"driving",
+      phase:cancelled?"cancelled":"accelerating",message:cancelled?"Run cancelled.":undefined,
+      pedals:[.75,.05],longitudinalG:.87,boostBar:1.24,clutchSlipRpm:127,tyreCoreC:[60,61,72.3,73],
+      slip:[.014,-.06,.165,.31],tc:"active",abs:"ready",
+      speed:40,rpm:1500,gear:2,spin:[],poweredSpeed:42,trace:[],wheels:[],liveWheels:Array(4).fill({load:2200,toe:.2,camber:3.47,travel:40})}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action=(name:string)=>page.getByRole("button",{name,exact:true});
+  await action("Test bench").click();
+  const panel=page.getByRole("region",{name:"Test bench"});
+  await expect(panel.getByLabel("Mode")).toHaveValue("auto");
+  await expect(panel.getByLabel("Test",{exact:true})).toHaveValue("full");
+  await expect(action("Replay")).toHaveCount(0);
+  await action("Start").click();
+  await expect(panel).toContainText("Waiting for CSP.",{timeout:4000});
+  waiting=false;
+  await expect(panel).toContainText("Accelerating");
+  const readings=page.getByRole("complementary",{name:"Garage inspector"});
+  const grip=readings.getByRole("region",{name:"Longitudinal slip"});
+  await expect(grip).toContainText("+16.5%");
+  await expect(grip).toContainText("−6.0%");
+  await expect(grip).toContainText("TC active");
+  await expect(grip).toContainText("ABS ready");
+  await expect(grip).toContainText("72.3°C");
+  const instruments=readings.getByRole("region",{name:"Live telemetry"});
+  for (const text of ["75%","5%","+0.87 g","1.24 bar","127 rpm"]) await expect(instruments).toContainText(text);
+  await expect(readings.getByRole("region",{name:"Wheel readings"})).toBeVisible();
+  await expect(readings).toContainText("3.47");
+  await expect(panel.getByLabel("Mode")).toBeDisabled();
+  await expect(panel.getByLabel("Test",{exact:true})).toBeDisabled();
+  await expect(action("Customize")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await action("Cancel run").click();
+  await expect(page.getByTestId("toast-garage-bench")).toContainText("Run cancelled.");
+  await expect(panel).not.toContainText("Run cancelled.");
+  await expect(action("Customize")).toBeEnabled();
+  await expect(action("Start")).toBeEnabled();
+  await expect(instruments).toBeVisible();
+  await expect(instruments).not.toContainText("127 rpm");
+  await expect(readings.getByRole("region",{name:"Wheel readings"}).getByRole("cell",{name:"—"})).toHaveCount(16);
+});
+
+test("Test bench runs the selected test and keeps manual and automatic results apart",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  const calls:{mode:string;test:string}[]=[];
+  await page.route("**/api/garage/bench**",route=>{
+    const req=route.request();
+    if (req.method()==="POST") {
+      expect(req.url()).toMatch(/garage\/bench\/start$/);
+      const {mode,test}=req.postDataJSON();
+      calls.push({mode,test});
+      return route.fulfill({json:{token:"abc"}});
+    }
+    const trace=[0,90,0].map((speed,time)=>({time,speed,rpm:1200,spin:[],poweredSpeed:speed}));
+    return route.fulfill({json:{...calls.at(-1),model:"bmw_m3_e30",status:"ready",speed:0,gear:0,spin:[],rpm:900,
+      trace,zeroTo200:16.73,eightyTo160:7.39,brake80:26.4,topSpeed:90,poweredSpeed:0,wheels:[]}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  await page.getByRole("button",{name:"Test bench",exact:true}).click();
+  const panel=page.getByRole("region",{name:"Test bench"});
+  const readings=page.getByRole("complementary",{name:"Garage inspector"});
+  const mode=panel.getByLabel("Mode"), selection=panel.getByLabel("Test",{exact:true});
+  await expect(selection.locator("option")).toHaveText(["0–100 + braking","0–100 km/h","0–200 km/h","40–80 km/h","80–160 km/h","80–0 km/h"]);
+  const measurements=readings.getByRole("table").filter({hasText:"Measurement"});
+  await expect(measurements).not.toContainText(/0–200|80–160/);
+  for (const drivingMode of ["auto","manual"]) {
+    await mode.selectOption(drivingMode);
+    for (const [test,label,result] of [["zeroTo200","0–200 km/h","16.73 s"],["eightyTo160","80–160 km/h","7.39 s"]]) {
+      await selection.selectOption(test);
+      await panel.getByRole("button",{name:"Start",exact:true}).click();
+      await expect(readings.getByRole("row").filter({hasText:label})).toContainText(result);
+      await expect(measurements).not.toContainText(/0–100|80–0/);
+      expect(calls.at(-1)).toEqual({mode:drivingMode,test});
+    }
+  }
+  await selection.selectOption("brake80");
+  await expect(panel).toContainText("90 km/h");
+  await expect(panel).not.toContainText("Keep clear");
+  await panel.getByRole("button",{name:"Start",exact:true}).click();
+  await expect(readings).toContainText("26.4 m");
+  expect(calls.at(-1)).toEqual({mode:"manual",test:"brake80"});
+  await expect(measurements).not.toContainText("0–100");
+  await mode.selectOption("auto");
+  await expect(readings).not.toContainText("26.4 m");
+  await selection.selectOption("fortyTo80");
+  await mode.selectOption("manual");
+  await expect(readings).not.toContainText("26.4 m");
+  await selection.selectOption("brake80");
+  await expect(readings).toContainText("26.4 m");
+  await page.reload();
+  await page.getByRole("button",{name:"Test bench",exact:true}).click();
+  await expect(mode).toHaveValue("manual");
+  await expect(selection).toHaveValue("brake80");
+  await expect(readings).toContainText("26.4 m");
+});
+
+test("Test bench runs the current suspension draft without overwriting the installed car",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  const height=page.getByRole("group",{name:"Rear axle"}).getByRole("slider",{name:"Ride height"});
+  const car=page.getByLabel("Garage car");
+  await page.route("**/api/garage/bench/start",route=>route.fulfill({json:{error:"Test intercepted"}}));
+  async function check(id:string,value:number) {
+    await button("Test bench").click();
+    const inspector=page.getByRole("complementary",{name:"Garage inspector"});
+    await expect(inspector.getByRole("button",{name:"Close test bench"})).toHaveCount(0,{timeout:1500});
+    const request=page.waitForRequest("**/api/garage/bench/start");
+    await expect(inspector.getByRole("button",{name:"Start",exact:true})).toHaveCount(0,{timeout:1000});
+    await page.getByRole("region",{name:"Test bench"}).getByRole("button",{name:"Start",exact:true}).click();
+    const data=(await request).postDataJSON();
+    expect(data.model).toBe(id);
+    expect(data.build).toMatchObject({model:"bmw_m3_e30",exportMode:"physics",stance:{R:{height:value}}});
+    expect(data.build.replace).toBeUndefined();
+    await expect(page.getByRole("alert")).toContainText("Test intercepted");
+    await button("Customize").click();
+    await button("Suspension").click();
+    await expect(height).toHaveValue(String(value));
+  }
+  await button("Customize").click();
+  await button("Suspension").click();
+  await height.fill("45");
+  await check("bmw_m3_e30",45);
+  await button("Export to AC").click();
+  await confirmPhysics(page);
+  await expect(car).toHaveValue(/^m2l_e30_/);
+  const id=await car.inputValue();
+  await button("Customize").click();
+  await button("Suspension").click();
+  await height.fill("18");
+  await check(id,18);
+  await expect(button("Save")).toBeEnabled();
+  await page.reload();
+  await check(id,18);
+  await expect(button("Save")).toBeEnabled();
+  await expect(car.locator("option")).toHaveCount(1);
+});
+
+test("Test bench restores a draft result when the suspension response arrives after the model",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  const inspector=page.getByRole("complementary",{name:"Garage inspector"});
+  await page.route("**/api/garage/bench**",route=>{
+    if (route.request().method()==="POST") return route.fulfill({json:{token:"fixture"}});
+    const trace=[0,100,0].map((speed,time)=>({time,speed,rpm:1200,spin:[],poweredSpeed:speed}));
+    return route.fulfill({json:{model:"bmw_m3_e30",status:"ready",speed:0,gear:0,spin:[],rpm:900,
+      trace,zeroTo100:6.25,brake80:26.4,topSpeed:100,poweredSpeed:0,wheels:[]}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  await button("Customize").click();
+  await button("Suspension").click();
+  const front=page.getByRole("group",{name:"Front axle"});
+  await front.getByRole("slider",{name:"Ride height"}).fill("40");
+  await front.getByRole("slider",{name:"Camber"}).fill("-2");
+  await button("Test bench").click();
+  await button("Start").click();
+  await expect(inspector).toContainText("6.25 s");
+  const gate=Promise.withResolvers<void>();
+  await page.route("**/bmw_m3_e30/rates?*",async route=>{await gate.promise; await route.continue();});
+  await page.reload();
+  await button("Test bench").click();
+  try {
+    await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy","false");
+    await expect(button("Start")).toBeDisabled();
+  } finally { gate.resolve(); }
+  await expect(button("Start")).toBeEnabled();
+  await expect(inspector).toContainText("6.25 s",{timeout:2000});
+});
+
+test("Test bench saves a stock run beside a draft and reuses it on the installed build",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  const inspector=page.getByRole("complementary",{name:"Garage inspector"});
+  const bench=page.getByRole("region",{name:"Test bench"});
+  const model="bmw_m3_e30";
+  let selected="", stock=false;
+  await page.route("**/api/garage/bench**",route=>{
+    const req=route.request();
+    if (req.method()==="POST") {
+      const body=req.postDataJSON();
+      selected=body.model;
+      stock=selected===model && !body.build;
+      return route.fulfill({json:{token:"recording"}});
+    }
+    const trace=[0,100,0].map((speed,time)=>({time,speed,rpm:1200,spin:[],poweredSpeed:speed}));
+    return route.fulfill({json:{model:selected,status:"ready",speed:0,gear:0,spin:[],rpm:900,
+      trace,zeroTo100:stock?6.55:4.25,brake80:26.4,topSpeed:100,poweredSpeed:0,wheels:[]}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Test bench"]) await button(name).click();
+  const build=bench.getByRole("button",{name:"Build",exact:true});
+  const original=bench.getByRole("button",{name:"Stock",exact:true});
+  await expect(build).toHaveAttribute("aria-pressed","true",{timeout:3000});
+  await button("Start").click();
+  await expect(inspector).toContainText("4.25 s");
+  await original.click();
+  await button("Start").click();
+  const row=inspector.getByRole("row").filter({hasText:"0–100 km/h"});
+  await expect(row.getByRole("cell")).toHaveText(["6.55 s","4.25 s"]);
+  await page.reload();
+  await button("Test bench").click();
+  await expect(row.getByRole("cell")).toHaveText(["6.55 s","4.25 s"]);
+  await button("Customize").click();
+  await button("Export to AC").click();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  await button("Test bench").click();
+  await expect(row.getByRole("cell")).toHaveText(["6.55 s","—"]);
+  await original.click();
+  const request=page.waitForRequest("**/api/garage/bench/start");
+  await button("Start").click();
+  expect((await request).postDataJSON()).toEqual({model,mode:"auto",test:"full",skin:expect.any(String)});
+  await build.click();
+  await button("Start").click();
+  await expect(row.getByRole("cell")).toHaveText(["6.55 s","4.25 s"]);
+});
+
+test("The test bench records AC measurements and compares only the current variant",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  const car = page.getByLabel("Garage car");
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await button(name).click();
+  await expect(car).toHaveValue(/^m2l_e30_/);
+  const copy = await car.inputValue();
+  const model = "bmw_m3_e30";
+  let revision = "first";
+  await page.route("**/api/cars",route=>route.fulfill({json:{cars:[
+    {id:model,name:"BMW M3 E30",edited:false},{id:copy,name:"E30 build",source:model,edited:true,revision},
+  ]}}));
+  const requests:string[] = [];
+  let reads=0;
+  await page.route("**/api/garage/bench**",route=>{
+    const req = route.request();
+    if (req.method()==="POST") {
+      const body = req.postDataJSON();
+      requests.push(body.model);
+      expect(body).toMatchObject({model:body.model,mode:"auto",test:"full",skin:expect.any(String)});
+      reads=0;
+      return route.fulfill({json:{token:"abc"}});
+    }
+    const selected = requests.at(-1);
+    const trace = [0,20,45,65,84,105,82,45,0].map((speed,time)=>({
+      time,speed,rpm:speed*46+900,spin:Array(4).fill(speed/.99),poweredSpeed:speed+1,
+    }));
+    return route.fulfill({json:{status:reads++ ? "ready":"driving",model:selected,trace,speed:0,gear:0,spin:[],rpm:900,
+      zeroTo100:selected===model?6.55:4.25,fortyTo80:2.28,brake80:26.4,topSpeed:105,poweredSpeed:0,
+      peakSlip:[-.13,-.11,.22,.21],tc:"ready",abs:"ready",tcUsed:true,absUsed:false,
+      wheels:Array(4).fill({load:2200,toe:.2,camber:-1,travel:40}),
+      wheelsAt100:Array(4).fill({load:2222,toe:.25,camber:-1.85,travel:42})}});
+  });
+  await page.reload();
+  await page.getByRole("tab",{name:"Original"}).click();
+  await button("Clear draft").click();
+  await button("Test bench").click();
+  const panel = page.getByRole("complementary",{name:"Garage inspector"});
+  await button("Start").click();
+  await expect(panel).toContainText("6.55",{timeout:5000});
+  await expect(button("Start")).toBeEnabled();
+  await page.getByRole("tab",{name:"Edited"}).click();
+  await expect(car).toHaveValue(copy);
+  await button("Test bench").click();
+  await button("Start").click();
+  await expect(panel).toContainText("4.25",{timeout:5000});
+  await expect(panel).toContainText("6.55");
+  await expect(panel).toContainText("26.4");
+  const traction = panel.getByRole("region",{name:"Longitudinal slip"});
+  for (const text of ["Peak slip","TC used","ABS idle","−13.0%","+22.0%"]) await expect(traction).toContainText(text);
+  await expect(button("Start")).toBeEnabled();
+  expect(requests).toEqual([model,copy]);
+  await expect(panel.getByRole("region",{name:"Live telemetry"})).toBeVisible();
+  await expect(panel.getByRole("region",{name:"Wheel readings"})).toBeVisible();
+  await expect(panel).toContainText("-1.00");
+  await button("100 km/h").click();
+  await expect(panel).toContainText("-1.85");
+  await expect(panel).toContainText("2222");
+  await button("At rest").click();
+  await expect(panel).toContainText("2200");
+  await expect(button("Replay")).toHaveCount(0);
+  await expect(button("Start")).toBeEnabled();
+  await page.reload();
+  await button("Test bench").click();
+  await expect(panel).toContainText("4.25");
+  revision="second";
+  await page.reload();
+  await button("Test bench").click();
+  await expect(panel).not.toContainText("4.25");
+  await expect(panel).toContainText("6.55");
 });
 
 test("the Garage play button opens track selection and keeps the selected car and skin", async ({page}) => {
@@ -342,7 +1002,7 @@ test("Showroom switches assembly views and keeps the inspector out of Customize"
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
   const tabs = page.getByRole("group", {name: "Garage view"});
-  await expect(tabs.getByRole("button")).toHaveText(["Showroom", "Customize"]);
+  await expect(tabs.getByRole("button")).toHaveText(["Showroom", "Customize", "Test bench"]);
   await expect(action("Assembled")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Vehicle overview")).toBeVisible();
   await expect(action("GT")).toHaveCount(0);
@@ -373,7 +1033,7 @@ test("Exploded keeps the fitted wheels, cap, paint and tyre dimensions in the cu
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
   const view = page.getByTestId("garage-view");
-  for (const name of ["Customize","Wheels"]) await action(name).click();
+  for (const name of ["Customize","Wheels", "Rims"]) await action(name).click();
   await page.getByLabel("Rim design").selectOption("car_b");
   await expect(action("Export to AC")).toBeEnabled();
   for (const name of ["Colour #CA1325","Caps","Plain cap","Size"]) await action(name).click();
@@ -624,7 +1284,9 @@ test("the paint booth edits fine colours and finishes live and exports with the 
   await expect(page.getByRole("combobox",{name:"Body panels"})).toBeVisible();
   await expect(action("Body")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Paint surfaces")).toHaveCount(0);
-  await expect(page.getByLabel("Paint over livery")).not.toBeChecked();
+  const cover = page.getByRole("switch", {name:"Paint over livery"});
+  await expect(cover).toBeInViewport({timeout:3000});
+  await expect(cover).not.toBeChecked();
   const surfaces = page.getByRole("complementary",{name:"Garage inspector"}).getByRole("combobox", {name: "Body panels"});
   const overflow = await surfaces.evaluate(list => {
     let extra = 0;
@@ -766,7 +1428,7 @@ test("Custom remembers its base livery while stock colours remain selectable", a
     paint: {layers: [{coat: {color: "#147BE1", finish: "satin"}}]}});
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("tab", {name: "Original"})).toHaveAttribute("aria-selected", "true");
-  await button("Reset paint").click();
+  await page.getByRole("group",{name:"Paint editor"}).getByRole("button",{name:"Reset paint"}).click({timeout:2000});
   await expect(livery).toHaveValue("team_blue");
   await expect(livery.locator("option")).toHaveCount(2);
   await expect(hex).toHaveValue("#0000FF");
@@ -793,6 +1455,10 @@ test("Delete confirms one edited car and returns to the original after the last 
   await expect(car).toHaveValue(/^m2l_e30_/);
   const second = await car.inputValue();
   expect(second).not.toEqual(first);
+  await expect(button("Test drive")).toBeVisible();
+  const remove=(await button("Delete").boundingBox())!, play=(await button("Test drive").boundingBox())!;
+  expect(remove.x+remove.width).toBeLessThan(play.x);
+  expect(Math.abs(remove.y-play.y)).toBeLessThan(2);
   await button("Delete").click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText(await car.locator("option:checked").innerText());
@@ -802,7 +1468,7 @@ test("Delete confirms one edited car and returns to the original after the last 
   await button("Delete").click();
   const confirm = dialog.getByRole("button", {name: "Delete", exact: true});
   await confirm.click();
-  await expect(dialog.getByRole("alert")).toContainText("Close Assetto Corsa");
+  await expect(dialog.getByTestId("toast-garage-delete")).toContainText("Close Assetto Corsa before deleting.",{timeout:2500});
   await backend.post("/__test/ac-running", {running: false});
   await confirm.click();
   await expect(dialog).toHaveCount(0);
@@ -876,6 +1542,7 @@ test("rim paint skips the Part list and frames the whole wheel or a picked piece
   await expect(surfaces.getByRole("button", {name: "Wheels"})).toContainText("4 wheels");
   await expect(surfaces.getByRole("button", {name: /Rims|Tyres/})).toHaveCount(0);
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(action("Rims")).toHaveAttribute("aria-pressed", "true");
   const inspector = page.getByRole("complementary", {name: "Garage inspector"});
   const wheel = inspector.getByRole("combobox", {name: "Wheel", exact: true});
@@ -891,7 +1558,7 @@ test("rim paint skips the Part list and frames the whole wheel or a picked piece
   await action("Reset").click();
   await page.mouse.move(0, 0);
   await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
-  const cover = page.getByLabel("Paint over livery");
+  const cover = page.getByRole("switch", {name:"Paint over livery"});
   await expect(cover).toBeChecked();
   await action("Matte").click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("all");
@@ -899,7 +1566,7 @@ test("rim paint skips the Part list and frames the whole wheel or a picked piece
   await expect(part).toHaveCount(0);
   await view.click();
   await expect(inspector.getByText(/Piece 2/)).toBeVisible();
-  await cover.uncheck();
+  await cover.click();
   await action("Solid").click();
   await expect(cover).not.toBeChecked();
   await expect(page.getByText(/If the original texture hides/)).toBeVisible();
@@ -917,7 +1584,9 @@ test("Wheels keeps the main tab selected and uses only the saved colour on rubbe
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
   for (const name of ["Customize", "Wheels"]) await action(name).click();
-  await expect(page.getByRole("group", {name:"Wheel surface"}).getByRole("button")).toHaveText(["Size", "Rims", "Rubber", "Brakes"]);
+  await expect(action("Rubber")).toHaveAttribute("aria-pressed","true",{timeout:1500});
+  await expect(page.getByRole("group",{name:"Rubber options"}).getByRole("button")).toHaveText(["Sidewall","Color"]);
+  await action("Rims").click();
   await expect(action("Sidewall")).toHaveCount(0);
   for (const name of ["Colour #CA1325", "Metallic", "Save colour", "Restore", "Caps"]) await action(name).click();
   await expect(action("Rims")).toHaveAttribute("aria-pressed", "true");
@@ -927,7 +1596,7 @@ test("Wheels keeps the main tab selected and uses only the saved colour on rubbe
   await action("Sidewall").click();
   await expect(action("Rubber")).toHaveAttribute("aria-pressed", "true");
   await expect(action("Sidewall")).toHaveAttribute("aria-pressed", "true");
-  await action("Colour").click();
+  await action("Color").click();
   await action("Use saved #CA1325").click();
   await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
   const request = page.waitForRequest("**/api/garage/export");
@@ -947,7 +1616,7 @@ test("rubber can be painted on one tyre independently of the rims", async ({page
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await action("Rubber").click();
   await expect(page.getByRole("combobox", {name: "Wheel", exact: true})).toHaveValue("LF");
-  await expect(action("Colour")).toHaveAttribute("aria-pressed", "true");
+  await expect(action("Color")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("heading", {name: "Finish"})).toHaveCount(0);
   await expect(action("Gloss")).toHaveCount(0);
   await expect(page.getByRole("slider", {name: "Clear coat"})).toHaveCount(0);
@@ -1055,7 +1724,7 @@ test("Wheels keeps Sidewall active and skips unsupported wheels without changing
   await expect(action("Sidewall")).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("all");
   await action("Pinstripe").click();
-  await action("Colour").click();
+  await action("Color").click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("RF");
   await expect(action("Sidewall")).not.toBeEnabled();
   const request = page.waitForRequest("**/api/garage/export");
@@ -1120,7 +1789,7 @@ test("hover previews just the pointed piece in Customize and Exploded without se
     await page.mouse.move(0, 0);
     await expect.poll(async () => (await view.screenshot()).equals(original)).toBe(true);
   }
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await page.getByRole("combobox", {name: "Wheel", exact: true}).selectOption("LF");
   await checkHover();
   await expect(action("Reset paint")).toHaveCount(0);
@@ -1128,6 +1797,8 @@ test("hover previews just the pointed piece in Customize and Exploded without se
   await action("Colour #CA1325").click();
   await checkHover();
   await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
+  // Compare the hover colour against a stationary frame, including on slow WebGL renderers.
+  await page.emulateMedia({reducedMotion:"reduce"});
   await action("Showroom").click();
   await action("Exploded").click();
   await page.getByRole("slider", {name:"Exploded view"}).fill("0");
@@ -1211,7 +1882,7 @@ test("wheel playback turns the selected tyre and pauses without editing the car"
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
-  for (const name of ["Customize","Wheels"]) await action(name).click();
+  for (const name of ["Customize","Wheels", "Rims"]) await action(name).click();
   await page.getByRole("combobox",{name:"Wheel",exact:true}).selectOption("LF");
   await page.getByLabel("Rim design").selectOption("car_b");
   await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy","false");
@@ -1249,10 +1920,7 @@ for (const label of ["Rim design", "Tread source"]) {
     const action = (name:string) => page.getByRole("button",{name,exact:true});
     for (const name of ["Customize","Wheels"]) await action(name).click();
     await page.getByRole("combobox", {name:"Wheel", exact:true}).selectOption("LF");
-    if (label === "Tread source") {
-      await action("Rubber").click();
-      await action("Tread").click();
-    }
+    if (label === "Rim design") await action("Rims").click();
     const picker = page.getByLabel(label);
     await expect(picker.locator('option[value="car_b"]')).toHaveCount(1);
     const view = page.getByTestId("garage-view");
@@ -1290,6 +1958,12 @@ for (const label of ["Rim design", "Tread source"]) {
     await page.getByRole("listbox",{name:"Available cars"}).getByRole("option",{name:/Original/}).click();
     await expect(picker).toHaveValue("");
     expect(await draft()).toBeFalsy();
+    await picker.press("ArrowDown");
+    await expect(picker).toHaveValue("car_b");
+    await view.click({position:{x:28,y:box.height-70}});
+    await expect(page.getByRole("listbox",{name:"Available cars"})).toHaveCount(0);
+    await expect(picker).toHaveValue("car_b",{timeout:1500});
+    expect(JSON.parse((await draft())!)).toEqual(saved);
   });
 }
 
@@ -1298,7 +1972,7 @@ test("fitted rims follow the wheel dropdown and export without a rubber change",
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact: true});
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   const wheel = page.getByRole("combobox", {name: "Wheel", exact: true}), rim = page.getByLabel("Rim design");
   await wheel.selectOption("LF");
   await expect(rim).toHaveValue("");
@@ -1331,7 +2005,7 @@ test("fitted rims follow the wheel dropdown and export without a rubber change",
   await action("Rubber").click();
   await expect(rim).toHaveCount(0);
   await page.reload();
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await wheel.selectOption("LF");
   await expect(rim).toHaveValue("car_b");
   const request = page.waitForRequest("**/api/garage/export");
@@ -1349,7 +2023,7 @@ test("fitted rim islands keep separate paint and accept a custom centre cap", as
   const action = (name: string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
   const view = page.getByTestId("garage-view");
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await wheel.selectOption("LF");
   await Promise.all([page.waitForResponse("**/bmw_m3_e30/rims?*"), page.getByLabel("Rim design").selectOption("car_b")]);
   await expect(action("Export to AC")).toBeEnabled();
@@ -1372,7 +2046,7 @@ test("fitted rim islands keep separate paint and accept a custom centre cap", as
   expect((await preview).ok()).toBe(true);
   await page.getByLabel("Cap diameter").fill("72");
   await page.reload();
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await wheel.selectOption("LF");
   await expect(action("Export to AC")).toBeEnabled();
   await action("Caps").click();
@@ -1399,7 +2073,7 @@ test("the centre of an unmarked rim opens Caps, leaving the rest of the rim pain
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await page.getByRole("combobox", {name:"Wheel", exact:true}).selectOption("LF");
   await expect(page.getByTestId("garage-view")).toHaveAttribute("aria-busy", "false");
   const view = page.getByTestId("garage-view");
@@ -1424,7 +2098,7 @@ test("caps follow each rim or centre colour until a custom colour is chosen", as
   await page.getByTestId("nav-garage").click();
   const action = (name: string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
-  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  for (const name of ["Customize", "Wheels", "Rims"]) await action(name).click();
   await wheel.selectOption("LF");
   await action("Colour #CA1325").click();
   await wheel.selectOption("all");
@@ -1487,8 +2161,12 @@ test("Size edits each axle separately, keeps the rolling diameter and follows a 
   await expect(rear).not.toContainText("Estimated load response");
   await action("Rims").click();
   await action("Colour #CA1325").click();
-  await action("Reset paint").click();
-  await expect(action("Reset paint")).toHaveCount(0);
+  for (const name of ["Rubber","Size","Brakes","Rims"]) {
+    await action(name).click();
+    await expect(action("Reset paint")).toHaveCount(0,{timeout:1000});
+  }
+  await action("Restore").click();
+  await expect(action("Rims")).toHaveAttribute("aria-pressed","true");
   const request = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
   await confirmPhysics(page);
@@ -1498,23 +2176,64 @@ test("Size edits each axle separately, keeps the rolling diameter and follows a 
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
 });
 
-test("Size reports a capped estimate and follows the selected donor compound", async ({page, backend}) => {
+test("Size covers wide conversions and follows the selected donor compound", async ({page, backend}) => {
   await backend.post("/__test/garage-rims");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button", {name,exact:true});
   for (const name of ["Customize","Wheels","Size"]) await action(name).click();
   const front = page.getByRole("group",{name:"Front axle"});
-  await front.getByRole("slider",{name:"Tyre width"}).press("End");
-  await expect(front).toContainText("Estimated load response capped");
+  const width = front.getByRole("slider",{name:"Tyre width"});
+  await width.fill("100");
+  await expect(front).not.toContainText("Estimated load response capped");
+  await width.press("End");
+  await expect(width).toHaveAttribute("aria-valuetext","445 mm");
+  await expect(front).toContainText("Estimated load response capped at 392 mm");
+  await page.reload();
+  for (const name of ["Customize","Wheels","Size"]) await action(name).click();
+  await expect(width).toHaveAttribute("aria-valuetext","445 mm");
   await action("Rubber").click();
   await action("Tread").click();
   await page.getByLabel("Tread source").selectOption("car_b");
   await action("Size").click();
+  await expect(width).toHaveAttribute("aria-valuetext","445 mm",{timeout:1500});
   await expect(front).toContainText("Width leaves the load response unchanged");
 });
 
-test("Reset car in Customize restores the current livery, both axles and the full kit across reload", async ({page, backend}) => {
+test("Clear draft on Original removes hidden custom paint and tuning but preserves Edited",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  const car=page.getByLabel("Garage car");
+  const skin=page.getByLabel("Paint & livery");
+  for (const name of ["Customize","Wheels","Rims","Colour #CA1325","Export to AC"]) await button(name).click();
+  await expect(car).toHaveValue(/^m2l_e30_/);
+  const copy=await car.inputValue();
+  await expect(button("Clear draft")).toHaveCount(0);
+  await page.getByRole("tab",{name:"Original"}).click();
+  await skin.selectOption("blue");
+  await expect(skin.locator('option[value=""]')).toHaveCount(1);
+  await expect(page.getByRole("group",{name:"Car actions"}).getByRole("button",{name:"Clear draft"})).toBeVisible({timeout:2000});
+  await button("Customize").click();
+  await button("Suspension").click();
+  const height=page.getByRole("group",{name:"Rear axle"}).getByRole("slider",{name:"Ride height"});
+  await height.fill("38");
+  await button("Test bench").click();
+  await button("Clear draft").click();
+  await expect(button("Clear draft")).toHaveCount(0);
+  await expect(page.getByRole("region",{name:"Test bench"}).getByRole("button",{name:"Build"})).toHaveCount(0);
+  await page.reload();
+  await expect(skin).toHaveValue("blue");
+  await expect(skin.locator('option[value=""]')).toHaveCount(0);
+  await button("Customize").click();
+  await button("Suspension").click();
+  await expect(height).toHaveValue("0");
+  await page.getByRole("tab",{name:"Edited"}).click();
+  await expect(car).toHaveValue(copy);
+});
+
+test("Clear draft in Customize restores the current livery, both axles and the full kit across reload", async ({page, backend}) => {
   await backend.post("/__test/garage-rims");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
@@ -1533,7 +2252,7 @@ test("Reset car in Customize restores the current livery, both axles and the ful
   await expect(action("Export to AC")).toBeEnabled();
   for (const name of ["Colour #CA1325","Save colour","Caps","Plain cap","Rubber","Sidewall","Race"]) await action(name).click();
   await action("Compare stock").click();
-  await action("Reset car").click({timeout:3000});
+  await action("Clear draft").click({timeout:3000});
   await expect(action("Show build")).toHaveCount(0);
   await expect(page.getByLabel("Paint & livery")).toHaveValue("blue");
   await expect(page.getByLabel("Paint & livery").getByText("Custom")).toHaveCount(0);
@@ -1544,6 +2263,7 @@ test("Reset car in Customize restores the current livery, both axles and the ful
   await expect(action("Short")).toHaveAttribute("aria-pressed","false");
   await expect(page.getByLabel("Paint & livery")).toHaveValue("blue");
   await action("Wheels").click();
+  await action("Rims").click();
   await expect(page.getByLabel("Rim design")).toHaveValue("");
   await expect(page.getByRole("button",{name:/Use saved #CA1325/})).toBeVisible();
   await action("Size").click();
@@ -1589,6 +2309,43 @@ test("a hovered tyre follows further size changes after an axle reset and a rim 
   expect((await resize()).equals(small)).toBe(true);
 });
 
+test("Tread edits AC tyre values by axle, with hover help, reset and physics export", async ({page, backend}) => {
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string) => page.getByRole("button", {name, exact:true});
+  const field = (name:string) => page.getByRole("slider", {name, exact:true});
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  await expect(field("FZ0")).toHaveValue("2492",{timeout:3000});
+  await page.getByText("Reference load",{exact:true}).hover();
+  await expect(page.getByRole("tooltip")).toContainText("newtons");
+  await field("FZ0").fill("3000");
+  await expect(action("Export to AC")).toBeEnabled();
+  await field("DY_REF").fill("1.45");
+  await action("Reset DY_REF").click();
+  await expect(field("DY_REF")).toHaveValue("1.23");
+  await action("Rear axle").click();
+  await expect(field("FZ0")).toHaveValue("2492");
+  await field("LS_EXPX").fill("0.7521");
+  await page.reload();
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  await expect(field("FZ0")).toHaveValue("3000");
+  const request = page.waitForRequest("**/api/garage/export");
+  await action("Export to AC").click();
+  await expect(page.getByRole("dialog").getByRole("button",{name:"Export",exact:true})).toBeDisabled();
+  await confirmPhysics(page);
+  expect((await request).postDataJSON().paint.tyreSetup).toEqual({F:{FZ0:3000}, R:{LS_EXPX:.7521}});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  await expect(field("FZ0")).toHaveValue("3000");
+  await action("Rear axle").click();
+  await expect(field("LS_EXPX")).toHaveValue("0.7521");
+  await expect(action("Save")).toBeDisabled();
+  await page.getByRole("combobox",{name:"Compound", exact:true}).selectOption("0");
+  await expect(field("LS_EXPX")).toHaveValue("0.9001");
+  await expect(action("Save")).toBeEnabled();
+});
+
 test("Tread follows one wheel while Compound changes the AC default for the whole car", async ({page, backend}) => {
   await backend.post("/__test/garage-rims");
   await page.goto("/");
@@ -1596,8 +2353,14 @@ test("Tread follows one wheel while Compound changes the AC default for the whol
   const action = (name:string) => page.getByRole("button", {name, exact:true});
   const wheel = page.getByRole("combobox", {name:"Wheel", exact:true});
   const compound = page.getByRole("combobox", {name:"Compound", exact:true});
-  for (const name of ["Customize", "Wheels", "Rubber"]) await action(name).click();
-  await expect(action("Tread")).toBeVisible({timeout:2000});
+  for (const name of ["Customize", "Wheels"]) await action(name).click();
+  await expect(page.getByRole("group",{name:"Wheel surface"}).getByRole("button")).toHaveText(
+    ["Rubber","Rims","Size","Brakes"],{timeout:1500});
+  await expect(action("Rubber")).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByRole("group",{name:"Rubber options"}).getByRole("button")).toHaveText(["Tread","Sidewall","Color"]);
+  await expect(action("Tread")).toHaveAttribute("aria-pressed","true");
+  await expect(compound).toBeVisible();
+  await action("Color").click();
   const source = page.getByLabel("Tread source");
   await wheel.selectOption("LF");
   const view = page.getByTestId("garage-view");
@@ -1606,7 +2369,10 @@ test("Tread follows one wheel while Compound changes the AC default for the whol
   const tyre = () => page.screenshot({clip:{x:box.x+box.width/2-210, y:box.y+box.height/2-210, width:420, height:420}});
   await settledView(view);
   const side = await tyre();
-  await action("Tread").click();
+  await action("Rims").click();
+  await action("Rubber").click();
+  await expect(action("Tread")).toHaveAttribute("aria-pressed","true");
+  await expect(wheel).toHaveValue("LF");
   await settledView(view);
   const original = await tyre();
   expect(original.equals(side)).toBe(false);
@@ -1653,7 +2419,7 @@ test("a single-compound car can use another car's real tread and any of its comp
   await source.selectOption("bmw_m3_e30");
   await expect(compound).toHaveValue("1");
   await compound.selectOption("0");
-  await action("Colour").click();
+  await action("Color").click();
   await action("Colour #CA1325").click();
   await page.reload();
   for (const name of ["Customize","Wheels","Rubber","Tread"]) await action(name).click();
@@ -1714,7 +2480,7 @@ test("Brakes fits a complete set, paints per wheel and offers experimental expor
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
 });
 
-test("Customize groups body panels and shows stock suspension without changing the build", async ({page, backend}) => {
+test("Customize switches between body panels and suspension without changing the build", async ({page, backend}) => {
   await backend.post("/__test/garage");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
@@ -1723,13 +2489,12 @@ test("Customize groups body panels and shows stock suspension without changing t
   await expect(page.getByRole("combobox",{name:"Body panels"})).toBeVisible();
   await action("Suspension").click({timeout:4000});
   const tabs = page.getByRole("group",{name:"Suspension views"});
-  await expect(tabs.getByRole("button")).toHaveText(["Stance","Suspension Kit","Setup"]);
-  await page.getByText("Stock values",{exact:true}).click();
+  await expect(tabs.getByRole("button")).toHaveText(["Stance","Setup"]);
+  await expect(page.getByText("Stock values",{exact:true})).toHaveCount(0,{timeout:1500});
   await expect(page.getByRole("combobox",{name:"Body panels"})).toHaveCount(0);
   await expect(action("Suspension")).toHaveAttribute("aria-pressed","true");
-  const table = page.getByRole("table", {name:"Stock suspension"});
-  await expect(table.getByRole("row",{name:/Track width/})).toContainText("1416");
-  await expect(table).toContainText("Strut");
+  await expect(page.getByRole("table",{name:"Stock suspension",includeHidden:true})).toHaveCount(0);
+  await expect(page.getByRole("group",{name:"Front axle"})).toBeVisible();
   await expect(action("Export to AC")).toHaveCount(0);
   await action("Body").click();
   await expect(page.getByRole("combobox",{name:"Body panels"})).toBeVisible();
@@ -1738,6 +2503,99 @@ test("Customize groups body panels and shows stock suspension without changing t
   await expect(action("Export to AC")).toBeEnabled();
   await action("Body").click();
   await expect(action("Satin")).toHaveAttribute("aria-pressed","true");
+});
+
+test("Body and Wheels are selectable while Customize loads the geometry",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  const gate=Promise.withResolvers<void>();
+  await page.route("**/bmw_m3_e30/geometry?*",async route=>{await gate.promise; await route.continue();});
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  try {
+    await button("Customize").click();
+    await expect(button("Suspension")).toBeVisible();
+    await expect(button("Body")).toBeEnabled({timeout:1000});
+    await button("Wheels").click({timeout:1000});
+    await expect(button("Wheels")).toHaveAttribute("aria-pressed","true",{timeout:1000});
+  } finally { gate.resolve(); }
+  await expect(button("Tread")).toHaveAttribute("aria-pressed","true");
+});
+
+test("Stance waits for saved wheel offsets before showing resting angles",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button=(name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Wheels","Size"]) await button(name).click();
+  const front=page.getByRole("group",{name:"Front axle"});
+  await front.getByRole("slider",{name:/offset/i}).press("ArrowLeft");
+  await expect(button("Export to AC")).toBeEnabled();
+  const gate=Promise.withResolvers<void>();
+  await page.route("**/bmw_m3_e30/geometry?*",async route=>{await gate.promise; await route.continue();});
+  await page.reload();
+  await button("Customize").click();
+  await button("Suspension").click();
+  const camber=front.getByRole("slider",{name:"Camber"});
+  try {
+    await expect(page.getByLabel("Suspension source")).toBeEnabled({timeout:3000});
+    await expect(camber).toHaveAttribute("aria-valuetext","—",{timeout:1200});
+  } finally { gate.resolve(); }
+  await expect(camber).toHaveAttribute("aria-valuetext",/°$/);
+});
+
+test("Stance shows the wheel angles at rest and recomputes them on lift, comparison and reset",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Suspension"]) await action(name).click();
+  const front=page.getByRole("group",{name:"Front axle"});
+  const camber=front.getByRole("slider",{name:"Camber"});
+  const height=front.getByRole("slider",{name:"Ride height"});
+  await expect(camber).toHaveAttribute("aria-valuetext",/^-0\.\d+°$/,{timeout:3500});
+  const stock=await camber.getAttribute("aria-valuetext");
+  await height.fill("80");
+  await expect(camber).not.toHaveAttribute("aria-valuetext",stock!);
+  const raised=await camber.getAttribute("aria-valuetext");
+  await expect(front.locator("output").nth(1)).toHaveText(raised!);
+  await action("Compare stock").click();
+  await expect(camber).toHaveAttribute("aria-valuetext",stock!);
+  await action("Show build").click();
+  await expect(camber).toHaveAttribute("aria-valuetext",raised!);
+  const align=front.getByRole("button",{name:"Align to stock"});
+  await expect(align).toBeVisible({timeout:2000});
+  await align.click();
+  await expect(camber).toHaveAttribute("aria-valuetext",stock!);
+  await expect(height).toHaveValue("80");
+  await height.fill("50");
+  await expect(camber).toHaveAttribute("aria-valuetext",stock!);
+  await camber.fill("0");
+  await height.fill("80");
+  await expect(camber).toHaveAttribute("aria-valuetext","0°");
+  await expect(camber).toHaveValue("0");
+  const lowered = Promise.withResolvers<void>();
+  await page.route("**/rates?*frontDrop=20*", async route=>{
+    await lowered.promise;
+    await route.continue();
+  });
+  const waiting = page.waitForRequest("**/rates?*frontDrop=20*");
+  await height.fill("-20");
+  try {
+    await waiting;
+    await expect(page.getByLabel("Suspension source")).toBeVisible({timeout:1500});
+    await expect(camber).toHaveAttribute("aria-valuetext","0°");
+    await expect(action("Export to AC")).toBeDisabled();
+  } finally { lowered.resolve(); }
+  await expect(action("Export to AC")).toBeEnabled();
+  await height.fill("80");
+  await align.click();
+  await page.reload();
+  for (const name of ["Customize","Suspension"]) await action(name).click();
+  await expect(camber).toHaveAttribute("aria-valuetext",stock!);
+  await expect(height).toHaveValue("80");
+  await front.getByRole("button",{name:"Reset"}).click();
+  await expect(camber).toHaveAttribute("aria-valuetext",stock!);
 });
 
 test("Stance changes the preview per axle, survives reload and exports only on request",async ({page,backend})=>{
@@ -1750,6 +2608,13 @@ test("Stance changes the preview per axle, survives reload and exports only on r
   const rear = page.getByRole("group",{name:"Rear axle"});
   const height = front.getByRole("slider",{name:"Ride height"});
   await expect(height).toBeVisible({timeout:3000});
+  await height.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(height).toBeFocused();
+  await expect(page.getByRole("tooltip")).toContainText("clearance",{timeout:1500});
+  await height.blur();
+  await expect(page.getByRole("tooltip")).toHaveCount(0,{timeout:1000});
   const view = page.getByTestId("garage-view");
   await expect(view).toHaveAttribute("aria-busy","false");
   await settledView(view);
@@ -1771,18 +2636,139 @@ test("Stance changes the preview per axle, survives reload and exports only on r
   await page.reload();
   for (const name of ["Customize","Suspension"]) await action(name).click();
   await expect(height).toHaveValue("-30");
+  await expect(front.getByRole("slider",{name:"Camber"})).toHaveAttribute("aria-valuetext","-1.5°");
+  await expect(front.getByRole("slider",{name:"Toe"})).toHaveAttribute("aria-valuetext","+0.25°");
   await action("Export to AC").click();
   await expect(page.getByRole("radio",{name:/Visuals only/})).toBeChecked();
   const req = page.waitForRequest("**/api/garage/export");
   await confirmPhysics(page);
-  expect((await req).postDataJSON().stance).toEqual({F:{height:-30,camber:-1.5,toe:.25}});
+  const {stance,visualStance} = (await req).postDataJSON();
+  expect(Object.keys(stance)).toEqual(["F"]);
+  expect(stance.F).toMatchObject({height:-30,target:{camber:-1.5,toe:.25}});
+  expect(stance.F.camber).not.toBeCloseTo(-1.5,2);
+  expect(visualStance.F.height).toBe(-30);
+  expect(visualStance.F.toe).toBeCloseTo(.25,3);
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
   await page.getByRole("tab",{name:"Original"}).click();
   await action("Customize").click();
-  await action("Reset car").click();
+  await action("Clear draft").click();
   await action("Suspension").click();
   await expect(height).toHaveValue("0");
   await expect(action("Export to AC")).toHaveCount(0);
+});
+
+test("Suspension auto tune keeps sources, offers editable fixed rates and resets each axle",async ({page,backend})=>{
+  await backend.post("/__test/garage-suspension");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Suspension"]) await action(name).click();
+  await page.getByLabel("Suspension source").selectOption("car_b");
+  await expect(page.getByRole("switch",{name:"Auto Tune Suspension"})).toHaveCount(0);
+  for (const profile of ["Street","Sport","Race"]) await expect(action(profile)).toBeVisible({timeout:2500});
+  await action("Street").click();
+  await expect(action("Street")).toHaveAttribute("aria-pressed","true");
+  await action("Setup").click();
+  const front=page.getByRole("tabpanel",{name:"Front axle"});
+  await action("Springs").click();
+  const wheel = page.getByRole("slider",{name:"Wheel rate"});
+  await expect(page.getByLabel("Spring source")).toHaveValue("car_b");
+  const street = await wheel.getAttribute("aria-valuetext");
+  await expect(action("Street")).toHaveAttribute("aria-pressed","true");
+  await front.getByRole("button",{name:"Race",exact:true}).click();
+  await expect(action("Race")).toHaveAttribute("aria-pressed","true");
+  await expect(wheel).not.toHaveAttribute("aria-valuetext",street!);
+  // Crossing the source value while dragging must not switch back to native steps.
+  const rateSet=await page.evaluate(async ()=>(await (await fetch("/api/garage/bmw_m3_e30/rates")).json()).car_b.F);
+  const {min,max}=rateSet.tuning.SPRING_RATE;
+  const position=Math.round((rateSet.rate-min)/(max-min)*1000);
+  await wheel.fill(String(position));
+  await expect(action("Race")).toHaveAttribute("aria-pressed","false");
+  await expect(wheel).toHaveAttribute("aria-valuetext",/Factory/);
+  await expect(wheel).toHaveAttribute("max","1000",{timeout:800});
+  await wheel.press("ArrowRight");
+  await expect(wheel).toHaveValue(String(position+1));
+  await page.getByRole("tab",{name:"Rear axle"}).click();
+  await action("Springs").click();
+  await expect(page.getByLabel("Spring source")).toHaveValue("car_b");
+  await expect(action("Street")).toHaveAttribute("aria-pressed","true");
+  await action("Reset axle").click();
+  await expect(page.getByLabel("Spring source")).toHaveValue("");
+  await expect(wheel).toHaveAttribute("aria-valuetext",/Factory/);
+  await wheel.press("ArrowRight");
+  await expect(wheel).not.toHaveAttribute("aria-valuetext",/Factory/);
+  const changed=await wheel.getAttribute("aria-valuetext");
+  await page.reload();
+  for (const name of ["Customize","Suspension","Setup"]) await action(name).click();
+  await page.getByRole("tab",{name:"Rear axle"}).click();
+  await action("Springs").click();
+  await expect(wheel).toHaveAttribute("aria-valuetext",changed!);
+  await action("Auto Tune Suspension").click();
+  await expect(action("Stance")).toHaveAttribute("aria-pressed","true");
+  await expect(action("Street")).toHaveAttribute("aria-pressed","false");
+  await action("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  const payload=(await req).postDataJSON();
+  expect(payload.springs.R.tune.SPRING_RATE).toBeGreaterThan(0);
+  expect(payload.dampers.F.source).toBe("car_b");
+  expect(payload.dampers.R).toBeUndefined();
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+});
+
+test("Auto Tune Gearing immediately changes the draft and restores manual ratios on Off",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Transmission"]) await action(name).click();
+  await page.getByLabel("Gearbox source").selectOption("car_b");
+  await action("Gearing").click();
+  const first=page.getByLabel("Gear 1 ratio");
+  await first.fill("2.2");
+  await page.getByLabel("Gear 3 ratio").fill("1.2");
+  await action("Export to AC").click();
+  await confirmPhysics(page);
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  await action("Customize").click();
+  await action("Auto Tune Gearing").click();
+  const toggle=page.getByRole("switch",{name:"Auto Tune Gearing"});
+  const save=action("Save");
+  await expect(toggle).not.toBeChecked({timeout:3000});
+  await expect(save).toBeDisabled();
+  await toggle.click();
+  await expect(first).not.toHaveValue("2.2",{timeout:2000});
+  await expect(toggle).toBeChecked();
+  await expect(action("Apply ratios")).toHaveCount(0);
+  await expect(save).toBeEnabled();
+  const tuned=await first.inputValue();
+  await action("Suspension").click();
+  await action("Auto Tune Gearing").click();
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(first).toHaveValue("2.2");
+  await expect(page.getByLabel("Gear 3 ratio")).toHaveValue("1.2");
+  await expect(save).toBeDisabled();
+  await toggle.click();
+  await save.click();
+  const dialog=page.getByRole("dialog");
+  await dialog.getByRole("radio",{name:/Visuals and physics/}).check();
+  const result=page.waitForResponse("**/api/garage/export");
+  await dialog.getByRole("button",{name:"Save",exact:true}).click();
+  expect((await (await result).json()).draft.transmission.ratios[0]).toBe(Number(tuned));
+  await expect(save).toBeDisabled();
+  await page.reload();
+  await action("Customize").click();
+  await action("Auto Tune Gearing").click();
+  await expect(first).toHaveValue(tuned);
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(first).toHaveValue("2.2");
+  await expect(save).toBeEnabled();
+  await toggle.click();
+  await first.fill("6");
+  await expect(first).toHaveValue("6");
+  await expect(toggle).not.toBeChecked();
 });
 
 test("Springs adapt donor steps per axle, restore drafts and apply only with physics",async ({page,backend})=>{
@@ -1791,8 +2777,8 @@ test("Springs adapt donor steps per axle, restore drafts and apply only with phy
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
   for (const name of ["Customize","Suspension","Setup"]) await action(name).click({timeout:4000});
-  const front = page.getByRole("group",{name:"Front axle"});
-  const rear = page.getByRole("group",{name:"Rear axle"});
+  const front = page.getByRole("tabpanel",{name:"Front axle"});
+  const rear = page.getByRole("tabpanel",{name:"Rear axle"});
   const source = front.getByRole("combobox",{name:"Spring source"});
   await expect(front.getByRole("button",{name:"Springs"})).toHaveAttribute("aria-expanded","false");
   await expect(source).toBeHidden();
@@ -1800,6 +2786,13 @@ test("Springs adapt donor steps per axle, restore drafts and apply only with phy
   await expect(front.getByRole("button",{name:"Dampers"})).toContainText("2000 / 2500 N·s/m");
   await front.getByRole("button",{name:"Springs"}).click();
   await expect(front).toContainText("23 N/mm");
+  const label = front.locator("label").filter({hasText:"Spring source"});
+  const choices = page.getByRole("listbox",{name:"Available cars"});
+  await label.click({position:{x:12,y:7}});
+  await expect(choices).toBeFocused();
+  await expect(front.locator("select:open")).toHaveCount(0,{timeout:1000});
+  await page.keyboard.press("Escape");
+  await expect(choices).toHaveCount(0,{timeout:1000});
   await source.click();
   await page.keyboard.press("ArrowDown");
   await expect(front).toContainText("Progressive");
@@ -1809,17 +2802,27 @@ test("Springs adapt donor steps per axle, restore drafts and apply only with phy
   const rate = front.getByRole("slider",{name:"Wheel rate"});
   await expect(rate).toHaveAttribute("max","3");
   await rate.fill("3");
+  await expect(page.getByText(/^Rear · ≈ [0-9]+ mm bump$/)).toHaveCount(0,{timeout:1000});
+  const frontTab = page.getByRole("tab",{name:"Front axle"});
+  await expect(frontTab).toHaveAttribute("aria-selected","true");
+  await expect(rear).toBeHidden();
+  await frontTab.press("ArrowRight");
+  await expect(front).toBeHidden();
+  await expect(page.getByText(/^Front · ≈ [0-9]+ mm bump$/)).toHaveCount(0);
   await rear.getByRole("button",{name:"Springs"}).click();
   await rear.getByRole("combobox",{name:"Spring source"}).selectOption("car_b");
-  await expect(rear).toContainText("Fixed");
-  await expect(rear.getByRole("slider")).toHaveCount(0);
-  await rear.getByRole("button",{name:"Reset"}).click();
+  const fixed = rear.getByRole("slider",{name:"Wheel rate"});
+  await expect(fixed).toBeEnabled();
+  await fixed.press("ArrowRight");
+  await expect(fixed).not.toHaveAttribute("aria-valuetext",/Factory/);
+  await rear.getByRole("button",{name:"Reset",exact:true}).click();
   await page.reload();
   for (const name of ["Customize","Suspension","Setup"]) await action(name).click();
-  await expect(rate).toHaveValue("3");
+  await expect(front.getByRole("slider")).toHaveCount(0);
   await expect(source).toBeHidden();
-  await expect(front).toContainText("Stock 23 N/mm");
   await front.getByRole("button",{name:"Springs"}).click();
+  await expect(rate).toHaveValue("3");
+  await expect(front).not.toContainText("Stock 23 N/mm");
   await action("Compare stock").click();
   await expect(source).toHaveValue("");
   await action("Show build").click();
@@ -1831,7 +2834,7 @@ test("Springs adapt donor steps per axle, restore drafts and apply only with phy
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
   await page.getByRole("tab",{name:"Original"}).click();
   await action("Customize").click();
-  await action("Reset car").click();
+  await action("Clear draft").click();
   await expect(action("Export to AC")).toHaveCount(0);
 });
 
@@ -1841,8 +2844,8 @@ test("Damper and anti-roll bar choices are independent and require a physics exp
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
   for (const name of ["Customize","Suspension","Setup"]) await action(name).click({timeout:4000});
-  const front = page.getByRole("group",{name:"Front axle"});
-  const rear = page.getByRole("group",{name:"Rear axle"});
+  const front = page.getByRole("tabpanel",{name:"Front axle"});
+  const rear = page.getByRole("tabpanel",{name:"Rear axle"});
   await front.getByRole("button",{name:"Dampers"}).click();
   const source = front.getByRole("combobox",{name:"Damper source"});
   await source.click();
@@ -1855,15 +2858,28 @@ test("Damper and anti-roll bar choices are independent and require a physics exp
   await front.getByRole("slider",{name:"Bump",exact:true}).fill("3");
   await front.getByRole("slider",{name:"Rebound",exact:true}).fill("1");
   await expect(front).toContainText("Fast bump");
+  await expect(front.getByText(/^Stock /)).toHaveCount(0,{timeout:1000});
+  await expect(front.getByText(/^Fast bump from/)).toHaveCount(0,{timeout:1000});
+  await front.getByText("Fast bump",{exact:true}).hover();
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toContainText("40 mm/s",{timeout:1500});
+  await front.getByText("Fast rebound",{exact:true}).hover();
+  await expect(tip).toContainText("50 mm/s",{timeout:1500});
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0,{timeout:1000});
+  await page.getByRole("tab",{name:"Rear axle"}).click();
   await rear.getByRole("button",{name:"Anti-roll bars"}).click();
   await rear.getByRole("combobox",{name:"Bar source"}).selectOption("car_b");
   await rear.getByRole("slider",{name:"Bar rate"}).fill("0");
   await expect(rear).toContainText("Off");
   await page.reload();
   for (const name of ["Customize","Suspension","Setup"]) await action(name).click();
-  await expect(front.getByRole("slider",{name:"Bump",exact:true})).toHaveValue("3");
+  await page.getByRole("tab",{name:"Rear axle"}).click();
+  await rear.getByRole("button",{name:"Anti-roll bars"}).click();
   await expect(rear.getByRole("slider",{name:"Bar rate"})).toHaveValue("0");
+  await page.getByRole("tab",{name:"Front axle"}).click();
   await front.getByRole("button",{name:"Dampers"}).click();
+  await expect(front.getByRole("slider",{name:"Bump",exact:true})).toHaveValue("3");
   await action("Compare stock").click();
   await expect(front.getByRole("combobox",{name:"Damper source"})).toHaveValue("");
   await action("Show build").click();
@@ -1880,30 +2896,49 @@ test("Damper and anti-roll bar choices are independent and require a physics exp
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
   await page.getByRole("tab",{name:"Original"}).click();
   await action("Customize").click();
-  await action("Reset car").click();
+  await action("Clear draft").click();
   await expect(action("Export to AC")).toHaveCount(0);
 });
 
-test("Suspension kit fits matching hardware, then allows travel and heave changes",async ({page,backend})=>{
+test("Suspension source in Stance keeps alignment, fits matching hardware and allows individual changes",async ({page,backend})=>{
   await backend.post("/__test/garage-suspension");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
-  for (const name of ["Customize","Suspension","Suspension Kit"]) await action(name).click({timeout:4000});
-  await page.getByRole("combobox",{name:"Suspension kit",exact:true}).selectOption("car_b");
+  for (const name of ["Customize","Suspension"]) await action(name).click({timeout:4000});
+  const source = page.getByRole("combobox",{name:"Suspension source",exact:true});
+  await expect(source).toBeVisible({timeout:2000});
+  await expect(page.getByText(/Changes from stock, per wheel|Static preview\. Steering/)).toHaveCount(0,{timeout:1000});
+  const height = page.getByRole("group",{name:"Front axle"}).getByRole("slider",{name:"Ride height"});
+  await height.fill("-10");
+  await source.selectOption("car_b");
+  await expect(height).toHaveValue("-10");
+  await expect(source).toHaveValue("car_b");
+  await expect(page.getByText(/Load check|Estimated at twice the static load/)).toHaveCount(0,{timeout:1000});
+  await expect(page.getByText("Components",{exact:true})).toHaveCount(0,{timeout:1000});
+  await source.selectOption("");
+  await expect(height).toHaveValue("-10");
+  await source.selectOption("car_b");
+  await height.fill("0");
   await action("Setup").click();
-  const front=page.getByRole("group",{name:"Front axle"});
-  await expect(front.getByRole("slider",{name:"Central spring"})).toBeVisible();
-  await expect(front.getByRole("slider",{name:"Packer range"})).toBeVisible();
+  const front=page.getByRole("tabpanel",{name:"Front axle"});
+  await expect(front).toBeVisible({timeout:3000});
+  await expect(page.getByText(/Load check|Estimated at twice the static load/)).toHaveCount(0);
+  await expect(front.getByRole("slider")).toHaveCount(0);
   await expect(front.getByRole("combobox",{name:"Travel source"})).toBeHidden();
   await front.getByRole("button",{name:"Travel"}).click();
   await expect(front.getByLabel("Travel source")).toHaveValue("car_b");
   await front.getByRole("slider",{name:"Packer range"}).fill("0");
+  await front.getByRole("button",{name:"Heave"}).click();
+  await expect(front.getByRole("slider",{name:"Packer range"})).toBeHidden();
   await front.getByRole("slider",{name:"Central spring"}).fill("3");
   await front.getByRole("button",{name:"Springs"}).click();
   await expect(front.getByLabel("Spring source")).toHaveValue("car_b");
+  await action("Stance").click();
+  await expect(source).toHaveValue("*");
   await page.reload();
   for (const name of ["Customize","Suspension","Setup"]) await action(name).click();
+  await front.getByRole("button",{name:"Travel"}).click();
   await expect(front.getByRole("slider",{name:"Packer range"})).toHaveValue("0");
   await action("Export to AC").click();
   const req = page.waitForRequest("**/api/garage/export");
@@ -1915,14 +2950,43 @@ test("Suspension kit fits matching hardware, then allows travel and heave change
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
 });
 
+test("Suspension sliders keep a factory point between AC clicks without shifting the export index",async ({page,backend})=>{
+  await backend.post("/__test/garage-rims");
+  await page.route("**/api/garage/*/rates?*",async route=>{
+    const response = await route.fetch();
+    const sets = await response.json();
+    sets.car_b.F.rate = (sets.car_b.F.steps[1]+sets.car_b.F.steps[2])/2;
+    await route.fulfill({response,json:sets});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const action = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Suspension","Setup","Springs"]) await action(name).click();
+  await page.getByLabel("Spring source").selectOption("car_b");
+  const slider = page.getByRole("slider",{name:"Wheel rate"});
+  await expect(slider).toHaveValue("2",{timeout:2000});
+  await expect(slider).toHaveAttribute("aria-valuetext",/Factory/);
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue("3");
+  await slider.press("ArrowLeft");
+  await expect(slider).toHaveAttribute("aria-valuetext",/Factory/);
+  await slider.press("ArrowRight");
+  await action("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().springs).toEqual({F:{source:"car_b",step:2}});
+});
+
 test("Paint suspension parts by axle without recolouring the body",async ({page,backend})=>{
   await backend.post("/__test/garage-suspension");
   await page.goto("/");
   await page.getByTestId("nav-garage").click();
   const action = (name:string) => page.getByRole("button",{name,exact:true});
-  for (const name of ["Customize","Suspension","Colour"]) await action(name).click({timeout:4000});
+  for (const name of ["Customize","Suspension"]) await action(name).click({timeout:4000});
   await expect(page.getByRole("group",{name:"Suspension views"}).getByRole("button"))
-    .toHaveText(["Stance","Suspension Kit","Setup","Colour"]);
+    .toHaveText(["Stance","Setup"],{timeout:1500});
+  await action("Body").click();
+  await page.getByLabel("Body panels").selectOption("suspension");
   await page.getByRole("combobox",{name:"Suspension part",exact:true}).selectOption("Springs");
   await page.getByRole("combobox",{name:"Suspension axle",exact:true}).selectOption("F");
   await expect(page.getByLabel("Isolate selection")).toBeChecked();
@@ -1933,14 +2997,15 @@ test("Paint suspension parts by axle without recolouring the body",async ({page,
   await page.getByRole("combobox",{name:"Suspension axle",exact:true}).selectOption("R");
   await expect(page.getByLabel("Hex colour")).not.toHaveValue("#CA1325");
   await page.reload();
-  for (const name of ["Customize","Suspension","Colour"]) await action(name).click();
+  await action("Customize").click();
+  await page.getByLabel("Body panels").selectOption("suspension");
   await page.getByRole("combobox",{name:"Suspension part",exact:true}).selectOption("Springs");
   await page.getByRole("combobox",{name:"Suspension axle",exact:true}).selectOption("F");
   await expect(page.getByLabel("Hex colour")).toHaveValue("#CA1325");
-  await action("Body").click();
+  await page.getByLabel("Body panels").selectOption("all");
   await action("Satin").click();
   await action("Suspension").click();
-  await action("Colour").click();
+  await action("Stance").click();
   const req = page.waitForRequest("**/api/garage/export");
   await action("Export to AC").click();
   const data = (await req).postDataJSON();
@@ -1958,30 +3023,61 @@ test("Engine compares stock and donor curves, tunes the draft and exports only w
   const source = page.getByRole("combobox",{name:"Engine source"});
   const graph = page.getByRole("img",{name:"Engine curves"});
   await expect(graph).toBeVisible();
+  await expect(page.getByText(/Changing source resets engine adjustments|Experimental physics export\. Automatic shift points/)).toHaveCount(0);
+  await expect(page.getByText(/Why do the figures differ|Factory shows AC catalogue figures|Physics shows the tuned base map/)).toHaveCount(0,{timeout:1000});
+  await expect(page.getByText("Before turbo boost",{exact:true})).toHaveCount(0);
   await expect(page.getByText("150 Nm",{exact:true}).first()).toBeVisible();
-  await button("Factory").click();
+  await expect(button("Factory")).toHaveCount(0,{timeout:1000});
+  await expect(page.getByText("200 hp",{exact:true})).toBeVisible();
+  await expect(graph.locator("polyline")).toHaveCount(2);
   await expect(page.getByText("300 Nm",{exact:true}).first()).toBeVisible();
-  await button("Physics").click();
   await source.click();
   await page.keyboard.press("ArrowDown");
   await expect(page.getByText("200 Nm",{exact:true}).first()).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(button("Export to AC")).toHaveCount(0);
   await source.selectOption("car_b");
+  await expect(graph.locator("polyline")).toHaveCount(4);
   await expect(page.getByRole("alert")).toContainText("180 Nm",{timeout:3000});
   await page.getByRole("checkbox",{name:/Use donor clutch/}).check();
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await slider("Torque scale").fill("110");
+  await expect(slider("Torque scale")).toHaveAttribute("max","300",{timeout:1500});
+  const transmissionWarning=button("Transmission").getByText("!",{exact:true});
+  await expect(transmissionWarning).toHaveCount(0);
+  await slider("Torque scale").fill("300");
+  await expect(transmissionWarning).toBeVisible({timeout:1500});
+  await slider("Torque scale").fill("200");
+  await expect(transmissionWarning).toHaveCount(0);
+  await slider("Torque scale").fill("300");
+  await expect(page.getByText("600 Nm",{exact:true}).first()).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("400 Nm");
+  await expect(slider("Wastegate")).toHaveAttribute("max","150");
   await slider("Rev limiter").fill("5800");
   await slider("Wastegate").fill("125");
+  await expect(page.getByText("Before turbo boost",{exact:true})).toBeVisible();
+  await expect(button("Edit controls")).toHaveCount(0,{timeout:1000});
   await page.getByText("Edit torque points",{exact:true}).click();
   await page.getByRole("combobox",{name:"Curve point"}).selectOption("5000");
-  await slider("Point torque").fill("120");
-  await expect(page.getByText("240 Nm",{exact:true}).first()).toBeVisible();
+  await expect(slider("Point torque")).toHaveValue("300");
+  await slider("Point torque").fill("250");
+  await expect(page.getByText("500 Nm",{exact:true}).first()).toBeVisible();
+  await expect(page.getByText("300 Nm",{exact:true})).toBeVisible();
+  await expect(graph.locator("polyline")).toHaveCount(6);
+  for (const name of ["Original","Donor","Tuned"]) {
+    const toggle = button(name+" curves");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed","false");
+    await expect(graph.locator("polyline")).toHaveCount(4);
+    await toggle.click();
+  }
+  await graph.hover();
+  await expect(graph).toContainText("rpm");
+  await expect(graph).toContainText("Donor");
+  await expect(graph).toContainText("Tuned");
   await page.reload();
   for (const name of ["Customize","Engine"]) await button(name).click();
   await expect(source).toHaveValue("car_b");
-  await expect(slider("Torque scale")).toHaveValue("110");
+  await expect(slider("Torque scale")).toHaveValue("300");
   await button("Compare stock").click();
   await expect(source).toHaveValue("");
   await expect(slider("Wastegate")).toHaveCount(0);
@@ -1993,11 +3089,11 @@ test("Engine compares stock and donor curves, tunes the draft and exports only w
   await expect(dialog.getByRole("button",{name:"Export",exact:true})).toBeDisabled();
   const req = page.waitForRequest("**/api/garage/export");
   await confirmPhysics(page);
-  expect((await req).postDataJSON().engine).toEqual({source:"car_b",clutch:true,torque:110,limiter:5800,boost:125,points:{"5000":120}});
+  expect((await req).postDataJSON().engine).toEqual({source:"car_b",clutch:true,torque:300,limiter:5800,boost:125,points:{"5000":250}});
   await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
   await page.getByRole("tab",{name:"Original"}).click();
   await button("Customize").click();
-  await button("Reset car").click();
+  await button("Clear draft").click();
   await button("Engine").click();
   await expect(source).toHaveValue("");
   await expect(button("Export to AC")).toHaveCount(0);
@@ -2073,6 +3169,8 @@ test("exploded paint opens suspension on click and exposes the body behind a hid
   await page.getByRole("slider",{name:"Exploded view"}).fill("0");
   await expect(view).toHaveAttribute("aria-busy","false");
   await view.click();
+  await expect(action("Body")).toHaveAttribute("aria-pressed","true",{timeout:1500});
+  await expect(page.getByLabel("Body panels")).toHaveValue("suspension");
   await expect(page.getByLabel("Suspension part")).toHaveValue("Springs");
   await expect(page.getByLabel("Isolate selection")).not.toBeChecked();
   await page.getByText("Assembly visibility",{exact:true}).click({timeout:2000});
@@ -2092,8 +3190,22 @@ test("exploded paint opens suspension on click and exposes the body behind a hid
   await view.click();
   const panels = page.getByLabel("Body panels");
   await expect(panels).toHaveValue("carbon",{timeout:2000});
-  await expect(page.getByLabel("Paint over livery")).toHaveCount(0);
+  const cover = page.getByRole("switch",{name:"Paint over livery"});
+  const flakes = page.getByRole("slider",{name:"Flake size"});
+  await expect(cover).not.toBeChecked({timeout:2000});
+  await expect(flakes).toHaveCount(0);
   await action("Colour #194DCC").click();
+  await cover.click();
+  await action("Metallic").click();
+  await flakes.fill("64");
+  expect(await layers()).toContainEqual({ids:[4],coat:expect.objectContaining({color:"#194DCC",cover:true,finish:"metallic",flakes:64})});
+  await panels.selectOption("all");
+  await expect(cover).not.toBeChecked();
+  await panels.selectOption("carbon");
+  await expect(cover).toBeChecked();
+  await cover.click();
+  await expect(flakes).toHaveCount(0);
+  expect((await layers()).find((layer:{ids:number[]})=>layer.ids.includes(4)).coat.cover).toBeUndefined();
   await panels.selectOption("all");
   await action("Colour #CA1325").click();
   expect(await layers()).toMatchObject([{ids:[1,2,3]},{ids:[4],coat:{color:"#194DCC"}}]);
@@ -2119,14 +3231,14 @@ test("a solid roof mask defaults to its visible colour and paints over only that
   await page.getByTestId("nav-garage").click();
   await action("Customize").click();
   const panels = page.getByLabel("Body panels");
-  const cover = page.getByLabel("Paint over livery");
+  const cover = page.getByRole("switch", {name:"Paint over livery"});
   await panels.selectOption("roof");
   await expect(cover).toBeChecked({timeout:2000});
   await expect(page.getByLabel("Hex colour")).toHaveValue("#151515");
   await action("Colour #194DCC").click();
   const layers = async () => page.evaluate(()=>JSON.parse(localStorage.getItem("map2lap.paint.bmw_m3_e30")!).layers);
   expect(await layers()).toMatchObject([{ids:[1],coat:{color:"#194DCC",cover:true}}]);
-  await cover.uncheck();
+  await cover.press("Space");
   await action("Colour #CA1325").click();
   await expect(cover).not.toBeChecked();
   await action("Restore").click();
@@ -2171,4 +3283,311 @@ test("grille slats edit independently of the frames and whole body", async ({pag
   await action("Colour #CA1325").click();
   expect(await layers()).toMatchObject([{ids:[0],coat:{color:"#CA1325"}},{ids:[2],coat:{color:"#194DCC"}},
     {ids:[5],coat:{color:"#048CDC",cover:true}}]);
+});
+
+test("Engine shows the fitted gearbox and clutch under each unused donor option",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.route("**/api/garage/engines/sets",async route=>{
+    const response = await route.fetch();
+    const sets = await response.json();
+    await route.fulfill({response,json:{...sets,car_a:sets.car_b}});
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Engine"]) await button(name).click();
+  await page.getByLabel("Engine source").selectOption("car_a",{timeout:5000});
+  const box = page.getByRole("checkbox",{name:/Use donor gearbox/});
+  const clutch = page.getByRole("checkbox",{name:/Use donor clutch/});
+  await expect(box).toHaveAccessibleDescription("Fitted · Original · 2-speed",{timeout:2000});
+  await expect(clutch).toHaveAccessibleDescription("Fitted · Original · 180 Nm");
+  await button("Transmission").click();
+  await page.getByLabel("Gearbox source").selectOption("car_b");
+  await button("Shifting").click();
+  await page.getByLabel("Clutch source").selectOption("car_b");
+  await page.getByLabel("Clutch capacity").fill("420");
+  await button("Engine").click();
+  await expect(box).toHaveAccessibleDescription("Fitted · Turbo B · 3-speed");
+  await expect(clutch).toHaveAccessibleDescription("Fitted · Turbo B · 420 Nm");
+  await box.check();
+  await expect(box).toHaveAccessibleDescription("");
+  await expect(clutch).toHaveAccessibleDescription("Fitted · Turbo B · 420 Nm");
+  await clutch.check();
+  await expect(clutch).toHaveAccessibleDescription("");
+  await expect(page.getByText(/Switching replaces|Uncheck to restore/)).toHaveCount(0);
+});
+
+test("Engine offers the gearbox independently and Transmission reopens edited gearing",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  await button("Customize").click();
+  await button("Engine").click();
+  await page.getByLabel("Engine source").selectOption("car_b");
+  const box = page.getByRole("checkbox",{name:/Use donor gearbox/});
+  await expect(box).toBeVisible({timeout:4000});
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await expect(page.getByRole("checkbox",{name:/Use donor clutch/})).not.toBeChecked();
+  await expect(page.getByRole("alert")).toContainText("180 Nm");
+  await button("Transmission").click();
+  await expect(page.getByLabel("Gearbox source")).toHaveValue("car_b");
+  await button("Gearing").click();
+  await expect(page.getByRole("img",{name:"Speed by gear"})).toBeVisible();
+  await page.getByLabel("Final drive ratio").fill("3.9");
+  await page.getByLabel("Gear 3 ratio").fill("1.1");
+  const clutchWarning = button("Shifting").getByText("!",{exact:true});
+  await expect(clutchWarning).toBeVisible({timeout:2000});
+  await button("Shifting").click();
+  await expect(page.getByRole("alert")).toContainText("180 Nm");
+  await page.getByLabel("Clutch source").click();
+  await page.keyboard.press("ArrowDown");
+  await expect(clutchWarning).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(clutchWarning).toBeVisible();
+  await page.getByLabel("Clutch capacity").fill("420");
+  await expect(clutchWarning).toHaveCount(0);
+  await expect(button("Transmission").getByText("!",{exact:true})).toHaveCount(0);
+  await button("Drive").click({timeout:2000});
+  await expect(page.getByText(/Power lock acts on throttle|Experimental · Requires physics export/)).toHaveCount(0,{timeout:1000});
+  await page.getByLabel("Power lock").fill("55");
+  await button("Engine").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await button("Export to AC").click();
+  await expect(page.getByRole("dialog")).toContainText("transmission");
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().transmission).toMatchObject({source:"car_b",ratios:[3.5,2,1.1],final:3.9,clutch:420,diff:{POWER:.55}});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  await button("Customize").click();
+  await button("Transmission").click();
+  await button("Gearing").click();
+  await expect(page.getByLabel("Final drive ratio")).toHaveValue("3.9");
+  await button("Reset transmission").click();
+  await button("Engine").click();
+  await expect(box).not.toBeChecked();
+});
+
+test("Transmission shares final drive presets and flags fixed shift points after an engine change", async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Transmission","Gearing"]) await button(name).click();
+  await button("Short").click({timeout:3000});
+  await expect(page.getByLabel("Final drive ratio")).toHaveValue("3.73");
+  await button("Shifting").click();
+  await page.getByLabel("Auto upshift").fill("6800");
+  await button("Engine").click();
+  await page.getByLabel("Engine source").selectOption("car_b");
+  await expect(page.getByRole("alert").filter({hasText:"shift points"}).first()).toBeVisible({timeout:2500});
+  await button("Reset shift points").click();
+  await button("Transmission").click();
+  await button("Shifting").click();
+  await expect(page.getByLabel("Auto upshift")).toHaveValue("5793");
+  await button("Gearing").click();
+  await expect(page.getByLabel("Final drive ratio")).toHaveValue("3.73");
+});
+
+test("Motor swap fits available aids, controls can override them and reopen with the export",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Engine"]) await button(name).click();
+  await page.getByLabel("Engine source").selectOption("car_b");
+  await page.getByRole("checkbox",{name:/Use donor gearbox/}).check();
+  await expect(page.getByText("Donor cars",{exact:true})).toHaveCount(0,{timeout:1500});
+  await button("Controls").click({timeout:3000});
+  const tc = page.getByLabel("Traction control source"), abs = page.getByLabel("ABS source");
+  await expect(tc).toHaveValue("donor");
+  await expect(abs).toHaveValue("donor");
+  await expect(page.getByLabel("ABS donor")).toBeHidden({timeout:1500});
+  await expect(page.getByLabel("Traction control donor")).toBeHidden({timeout:1500});
+  await expect(page.getByRole("switch",{name:/^(ABS|Traction control)$/})).toHaveCount(0,{timeout:1500});
+  await expect(abs.locator("option")).toHaveText(["Off","On","Original","Donor"]);
+  await expect(abs.locator('option[value="original"]')).toBeDisabled();
+  await abs.selectOption("off");
+  await expect(page.getByLabel("ABS donor")).toHaveCount(0);
+  await expect(button("FWD")).toHaveCount(0);
+  await expect(page.getByLabel("Drive source")).toHaveCount(0);
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("Traction control donor")).toHaveCount(0);
+  await page.getByLabel("TC minimum speed").fill("20");
+  await page.getByLabel("TC frequency").fill("135");
+  await page.getByRole("switch",{name:"TC fixed slip"}).click();
+  await page.getByLabel("TC slip limit").fill("8");
+  await tc.selectOption("off");
+  await expect(page.getByText("TC setup",{exact:true})).toHaveCount(0);
+  await tc.selectOption("donor");
+  await expect(page.getByLabel("Traction control donor")).toBeHidden({timeout:1500});
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("TC slip limit")).toHaveValue("8");
+  await button("Linear").click();
+  await page.getByRole("slider",{name:"Throttle at half pedal"}).fill("25");
+  await page.getByRole("slider",{name:"Gear 3 torque"}).fill("55");
+  await button("Export to AC").click();
+  await expect(page.getByRole("dialog")).toContainText("CSP");
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().transmission).toEqual({source:"car_b"});
+  expect((await req).postDataJSON().controls).toEqual({abs:"car_b",absOff:true,tc:"car_b",tcSetup:{minimum:20,hz:135,slip:.08},pedal:25,gears:[100,100,55]});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Engine","Controls"]) await button(name).click();
+  await expect(tc).toHaveValue("donor");
+  await expect(abs).toHaveValue("off");
+  await expect(button("FWD")).toHaveCount(0);
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("TC slip limit")).toHaveValue("8");
+  await expect(page.getByRole("slider",{name:"Gear 3 torque"})).toHaveValue("55");
+  await button("Reset controls").click();
+  await expect(tc).toHaveValue("off");
+  await expect(page.getByLabel("Traction control donor")).toHaveCount(0);
+  await tc.selectOption("donor");
+  await expect(page.getByLabel("Traction control donor")).toBeHidden({timeout:1500});
+  await expect(abs).toHaveValue("off");
+  await button("Fit engine donor aids").click({timeout:2000});
+  await expect(page.getByLabel("ABS donor")).toBeHidden({timeout:1500});
+  await expect(tc).toHaveValue("donor");
+  await expect(abs).toHaveValue("donor");
+  await button("Reset controls").click();
+  await abs.selectOption("donor");
+  await page.getByText("ABS setup",{exact:true}).click();
+  await expect(page.getByLabel("ABS donor")).toHaveCount(0);
+  await page.getByRole("slider",{name:"Gear 1 torque"}).fill("30");
+  await button("Physics").click();
+  await page.getByRole("checkbox",{name:/Use donor gearbox/}).uncheck();
+  await button("Controls").click();
+  await expect(page.getByRole("slider",{name:"Gear 3 torque"})).toHaveCount(0);
+  await expect(page.getByRole("slider",{name:"Gear 1 torque"})).toHaveValue("100");
+  await expect(abs).toHaveValue("donor");
+  await expect(page.getByLabel("Drive source")).toHaveCount(0);
+  await button("Transmission").click();
+  await expect(page.getByText("RWD · 2 gears")).toBeVisible();
+});
+
+test("Drive selects the driven axle and differential in Transmission without a donor dropdown",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Transmission","Drive"]) await button(name).click({timeout:3000});
+  await expect(button("RWD")).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByLabel("Drive source")).toHaveCount(0);
+  await page.getByLabel("Power lock").fill("56");
+  await button("FWD").click();
+  await expect(page.getByText("FWD · 2 gears")).toBeVisible();
+  await expect(button("Reset drive").locator("..")).toHaveText("Reset drive",{timeout:1000});
+  await expect(page.getByLabel("Power lock")).toHaveValue("30");
+  await page.getByLabel("Power lock").fill("42");
+  await button("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().transmission).toMatchObject({driveSource:"car_b",diff:{POWER:.42}});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Transmission","Drive"]) await button(name).click();
+  await expect(button("FWD")).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByLabel("Power lock")).toHaveValue("42");
+  await button("RWD").click();
+  await expect(page.getByLabel("Power lock")).toHaveValue("30");
+});
+
+test("Clutch source previews independently, follows the engine shortcut and reopens with the car",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Transmission","Shifting"]) await button(name).click();
+  const clutch = page.getByLabel("Clutch source");
+  const capacity = page.getByLabel("Clutch capacity");
+  await expect(clutch).toBeVisible({timeout:1500});
+  await expect(capacity).toHaveValue("180");
+  await clutch.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(capacity).toHaveValue("400");
+  await page.keyboard.press("Escape");
+  await expect(capacity).toHaveValue("180");
+  await clutch.selectOption("car_b");
+  await expect(capacity).toHaveValue("400");
+  await button("Engine").click();
+  await page.getByLabel("Engine source").selectOption("car_b");
+  const shortcut = page.getByRole("checkbox",{name:/Use donor clutch/});
+  await expect(shortcut).toBeChecked();
+  await shortcut.uncheck();
+  await expect(page.getByRole("alert")).toContainText("180 Nm");
+  await shortcut.check();
+  await button("Transmission").click();
+  await button("Shifting").click();
+  await expect(clutch).toHaveValue("car_b");
+  await clutch.selectOption("");
+  await expect(capacity).toHaveValue("180");
+  await clutch.selectOption("car_b");
+  await capacity.fill("420");
+  await button("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  const body = (await req).postDataJSON();
+  expect(body.engine.clutch).toBeUndefined();
+  expect(body.transmission).toEqual({source:"bmw_m3_e30",clutchSource:"car_b",clutch:420});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Transmission","Shifting"]) await button(name).click();
+  await expect(clutch).toHaveValue("car_b");
+  await expect(capacity).toHaveValue("420");
+  await clutch.selectOption("");
+  await expect(capacity).toHaveValue("180");
+});
+
+test("Independent driver aids show On and retain the previous source and settings",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  const controls = {tc:"car_b",abs:"car_b",tcSetup:{minimum:19}};
+  await page.addInitScript(data=>localStorage.setItem("map2lap.controls.bmw_m3_e30",JSON.stringify(data)),controls);
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Engine","Controls"]) await button(name).click();
+  for (const name of ["Traction control source","ABS source"]) {
+    const source = page.getByLabel(name);
+    await expect(source.locator("option")).toHaveText(["Off","On","Original","Donor"],{timeout:1500});
+    await expect(source).toHaveValue("on");
+    await source.selectOption("off");
+    await source.selectOption("on");
+  }
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("TC minimum speed")).toHaveValue("19");
+  await button("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().controls).toEqual(controls);
+});
+
+test("Standalone aids work with no original or motor donor and reopen independently",async ({page,backend})=>{
+  await backend.post("/__test/garage-engine");
+  await page.goto("/");
+  await page.getByTestId("nav-garage").click();
+  const button = (name:string)=>page.getByRole("button",{name,exact:true});
+  for (const name of ["Customize","Engine","Controls"]) await button(name).click();
+  const tc = page.getByLabel("Traction control source"), abs = page.getByLabel("ABS source");
+  for (const source of [tc,abs]) {
+    await expect(source.locator("option")).toHaveText(["Off","On","Original","Donor"],{timeout:1500});
+    await expect(source.locator('option[value="original"]')).toBeDisabled();
+    await expect(source.locator('option[value="donor"]')).toBeDisabled();
+    await source.selectOption("on");
+  }
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("TC minimum speed")).toHaveValue("30");
+  await page.getByLabel("TC minimum speed").fill("10");
+  await page.getByText("ABS setup",{exact:true}).click();
+  await expect(page.getByLabel("ABS frequency")).toHaveValue("250");
+  await expect(page.getByText("Change donor")).toHaveCount(0);
+  await button("Export to AC").click();
+  const req = page.waitForRequest("**/api/garage/export");
+  await confirmPhysics(page);
+  expect((await req).postDataJSON().controls).toEqual({tc:true,abs:true,tcSetup:{minimum:10}});
+  await expect(page.getByLabel("Garage car")).toHaveValue(/^m2l_e30_/);
+  for (const name of ["Customize","Engine","Controls"]) await button(name).click();
+  await expect(tc).toHaveValue("on");
+  await expect(abs).toHaveValue("on");
+  await page.getByText("TC setup",{exact:true}).click();
+  await expect(page.getByLabel("TC minimum speed")).toHaveValue("10");
 });

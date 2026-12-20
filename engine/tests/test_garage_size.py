@@ -158,6 +158,44 @@ class GarageSizeTest(unittest.TestCase):
         copy = self.root.parent / garage.install(self.ac, self.request)["id"]
         self.assertEqual(float(garagephysics.ini(garage.read_data(copy), "tyres")["REAR"]["RADIUS"]), .315)
 
+    def test_445_mm_per_axle_in_both_export_modes(self):
+        for mode in ("physics", "visual"):
+            self.request["exportMode"] = mode
+            self.paint["sizes"] = {a:dict(width=445-w, diameter=0, rim=0, offset=0)
+                                   for a,w in (("F",210), ("R",260))}
+            copy = self.root.parent / garage.install(self.ac, self.request)["id"]
+            tyres = garagephysics.ini(garage.read_data(copy), "tyres")
+            for section, original in (("FRONT",.210), ("FRONT_1",.210), ("REAR",.260)):
+                self.assertAlmostEqual(tyres.getfloat(section,"WIDTH"), .445 if mode=="physics" else original)
+            for wheel in kn5.read(copy/"bmw_m3_e30.kn5")["root"].children[:2]:
+                tyre, _, rim, _ = kn5.walk_meshes(wheel)
+                self.assertAlmostEqual(np.ptp(tyre.vertices["pos"][:,0]), .445)
+                self.assertAlmostEqual(np.ptp(rim.vertices["pos"][:,0]), .18*.445/.21)
+            for axle in ("F", "R"):
+                self.paint["sizes"][axle]["width"] += 1
+                with self.assertRaisesRegex(ValueError, "445"):
+                    garage.install(self.ac, self.request)
+                self.paint["sizes"][axle]["width"] -= 1
+
+    def test_wide_original_stops_at_445_even_within_the_previous_100_mm_range(self):
+        path = self.root/"data/tyres.ini"
+        path.write_text(path.read_text().replace("WIDTH=0.260","WIDTH=0.432"))
+        self.paint["sizes"] = {"R":dict(width=13, diameter=0, rim=0, offset=0)}
+        garage.install(self.ac, self.request)
+        self.paint["sizes"]["R"]["width"] = 14
+        with self.assertRaisesRegex(ValueError, "445"):
+            garage.install(self.ac, self.request)
+
+    def test_wider_alternative_compound_also_stops_at_445(self):
+        path = self.root/"data/tyres.ini"
+        path.write_text(path.read_text().replace("WIDTH=0.210","NAME=Street\nWIDTH=0.210")
+                        .replace("WIDTH=0.210","WIDTH=0.230",1)
+                        + "[REAR_1]\nWIDTH=0.260\nRADIUS=0.30\nRIM_RADIUS=0.2286\n")
+        self.paint.update(compound=1, sizes={"F":dict(width=235, diameter=0, rim=0, offset=0)})
+        tyres = garagephysics.ini(garage._selection(self.ac, self.request)[2], "tyres")
+        for section in ("FRONT", "FRONT_1"):
+            self.assertAlmostEqual(tyres.getfloat(section,"WIDTH"), .445)
+
     def test_invalid_or_asymmetric_size_is_rejected(self):
         for key, rim in (("LF",1), ("R",8), ("R",True), ("R",1.3)):
             self.paint["sizes"] = {key:dict(rim=rim, width=0, diameter=0, offset=0)}

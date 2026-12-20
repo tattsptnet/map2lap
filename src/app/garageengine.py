@@ -9,9 +9,9 @@ from app import garagephysics as physics
 
 FILES = {"engine.ini", "power.lut", "throttle.lut", "throttle_max.lut", "coast.lut"}
 CONTROLLER = re.compile(r"ctrl_turbo\d+\.ini")
-# Limit manual adjustments to half through one and a half times the source.
-# These are editor limits. The data cannot establish a motor's tuning potential.
-LOW, HIGH = 50, 150
+# Editor ranges in percent of the source map. The data cannot establish a motor's
+# tuning potential. Each turbo's MAX_BOOST can further limit its wastegate setting.
+LOW, MAX_TORQUE_PERCENT, MAX_BOOST_PERCENT = 50, 300, 150
 
 
 def _rows(raw):
@@ -58,7 +58,7 @@ def describe(data):
     ceiling = min(curve[-1][0],math.floor(damage))
     turbos = [s for s in cfg.sections() if re.fullmatch("TURBO_[0-9]+",s)]
     gates = [physics._number(cfg[s]["WASTEGATE"]) for s in turbos]
-    maximum = HIGH
+    maximum = MAX_BOOST_PERCENT
     for s, gate in zip(turbos,gates):
         if gate <= 0:
             raise ValueError("Invalid wastegate pressure")
@@ -107,7 +107,7 @@ def _torque(raw, scale, points):
     for i,x,y in rows:
         if x<=0 or y<=0:
             continue
-        percent = _integer(points.get(str(x),scale), LOW,HIGH)
+        percent = _integer(points.get(str(x),scale), LOW,MAX_TORQUE_PERCENT)
         if percent != 100:
             value = f"{y*percent/100:.10g}".encode()
             lines[i] = re.sub(rb"(?<=\|)([ \t]*)[^;\s]+",lambda m:m[1]+value,lines[i],count=1)
@@ -139,7 +139,7 @@ def apply(data, edit, model, load):
     swap = source!=model
     donor = load(source) if swap else data
     motor = describe(donor) if swap else old
-    scale = _integer(edit.get("torque",100),LOW,HIGH)
+    scale = _integer(edit.get("torque",100),LOW,MAX_TORQUE_PERCENT)
     limit = _integer(edit.get("limiter",motor["limiter"]),motor["minRpm"],motor["maxRpm"])
     boost = _integer(edit.get("boost",100),LOW,motor["maxBoost"])
     if "boost" in edit and not motor["gates"]:

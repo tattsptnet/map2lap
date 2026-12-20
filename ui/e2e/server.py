@@ -974,7 +974,9 @@ class Handler(server.Handler):
             path.write_text(path.read_text().replace("BASEY=", "HUB_MASS=40\nSPRING_RATE=23000\nPROGRESSIVE_SPRING_RATE=0\n"
                 "ROD_LENGTH=.1\nSTATIC_CAMBER=-1\nTOE_OUT=0\n"
                 "WBTYRE_BOTTOM=0,0,0\nSTRUT_CAR=0,.4,0\nWBTYRE_TOP=0,.2,0\n"
-                "WBCAR_STEER=.2,0,.1\nWBTYRE_STEER=0,0,.1\nBASEY="))
+                "WBCAR_STEER=.3,0,.1\nWBTYRE_STEER=0,0,.1\nSTRUT_TYRE=0,0,0\n"
+                "WBCAR_BOTTOM_FRONT=.3,0,.15\nWBCAR_BOTTOM_REAR=.3,0,-.15\n"
+                "WBCAR_TOP_FRONT=.23,.2,.1\nWBCAR_TOP_REAR=.23,.2,-.1\nBASEY="))
             curve = "FZ0=2492\nLS_EXPX=.9001\nLS_EXPY=.8351\nDX_REF=1.26\nDY_REF=1.23\n"
             (root / "data/tyres.ini").write_text("[HEADER]\nVERSION=10\n[COMPOUND_DEFAULT]\nINDEX=1\n" + "".join(
                 f"[FRONT{suffix}]\nNAME={name}\nWIDTH=0.210\nRADIUS=0.28\nRIM_RADIUS=0.2032\n{curve}"
@@ -1016,8 +1018,8 @@ class Handler(server.Handler):
             Image.new("RGBA", (16, 16), "silver").save(root / "ui/badge.png")
             (root / "ui/ui_car.json").write_text(json.dumps({"name": "BMW M3 E30", "brand": "Test motors"}))
             if self.path == "/__test/garage-engine":
-                from garage_fixture import engine_cars
-                engine_cars(root)
+                from garage_fixture import transmission_cars
+                transmission_cars(root)
         elif self.path == "/__test/garage-edit":
             copy = next(Path(AC, "content/cars").glob("m2l_e30_*"))
             (copy / "data/car.ini").write_bytes(b"edited")

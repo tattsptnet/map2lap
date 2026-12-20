@@ -1,0 +1,55 @@
+.panel { display: flex; flex-direction: column; min-height: 0; height: 100%; font-size: 13px;
+  font-variant-numeric: tabular-nums; }
+.controls { font-size: 13px; }
+.actions { display: flex; gap: 10px; padding-top: 14px; }
+.body { flex: 1; overflow: auto; padding: 14px 16px 6px; min-height: 0; }
+.target { margin-top: 14px; }
+.fields { display: grid; grid-template-columns: 2fr 3fr; gap: 10px; margin-top: 14px; }
+.fields label { display: grid; gap: 6px; min-width: 0; color: var(--muted); }
+.fields select { width: 100%; min-width: 0; font-size: 13px; color: var(--text); }
+.conditions { color: var(--muted); font-weight: 550; }
+.cluster { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px;
+  font-size: 11px; color: var(--muted); gap: 6px; }
+.cluster strong { color: var(--accent); font-size: clamp(24px, 12cqw, 40px); line-height: 1; letter-spacing: -.05em; }
+.cluster b { color: var(--text); font-size: clamp(15px, 6cqw, 22px); }
+.power,.chart div { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.chart { margin: 15px 0 0; padding: 4px 8px 8px; border-radius: 8px; background: var(--bg); }
+.chart svg { width: 100%; display: block; }
+.chart div { padding-inline: 5px; font-size: 11px; }
+.chart span:first-child { color: var(--accent); }
+.panel table { width: 100%; font-size: 12px; border-collapse: collapse; margin-block: 14px; }
+.panel th,.panel td { text-align: right; padding: 9px 0; border-bottom: 1px solid var(--line); font-weight: 500; }
+.panel th:first-child { text-align: left; }
+.panel thead,.metrics td { color: var(--muted); }
+.metrics td:last-child { color: var(--accent); font-size: 14px; font-weight: 650; }
+.wheels h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.wheels table { font-size: clamp(10px, 3.6cqw, 12px); table-layout: fixed; margin-block: 4px; }
+.wheels th:first-child { width: 32%; }
+.wheels th,.wheels td { padding-block: 6px; }
+@media (max-height: 850px) {
+  .panel table { margin-block: 7px; }
+  .panel th,.panel td { padding-block: 4px; }
+  .chart { margin-top: 9px; }
+}
+.notice { padding: 14px 0; font-size: 12px; line-height: 1.5; }
+.notice strong { display: block; color: var(--accent); margin-bottom: 5px; font-size: 14px; }
+.actions { border-top: 1px solid var(--line); }
+.actions button { flex: 1; border-radius: 8px; padding: 10px 4px; background: var(--raised); border: 1px solid var(--line); font-weight: 600; }
+.actions button:enabled:hover { border-color: var(--accent); }
+.actions button:last-child { flex: 1.4; background: var(--accent); color: var(--accent-ink); }
+.traction,.instruments { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.pedal { display: grid; grid-template-columns: 52px 1fr 40px; align-items: center; padding-block: 2px; }
+.pedal span { height: 6px; border-radius: 4px; background: var(--line); overflow: hidden; }
+.pedal i { display: block; height: 100%; background: var(--accent); }
+.pedal:nth-child(2) i { background: var(--error); }
+.pedal b { text-align: right; color: var(--text); }
+.gauges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.gauges div:nth-child(2) { text-align: center; }
+.gauges div:last-child { text-align: right; }
+.gauges b { display: block; color: var(--text); font-size: 13px; }
+.aids { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.aids strong { margin-right: auto; font-size: 13px; color: var(--text); }
+.aids span[data-lit=true] { color: var(--accent); font-weight: 700; }
+.slip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 9px; text-align: center; }
+.slip div + div { border-left: 1px solid var(--line); }
+.slip b { display: block; color: var(--text); margin-top: 2px; font-size: clamp(11px, 4cqw, 14px); }

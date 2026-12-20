@@ -1,6 +1,6 @@
 import {expect, test} from "bun:test";
 import * as THREE from "three";
-import {WheelSizing, sizeRange, measureWheels, clearance, originalSize, tyreLabel} from "./garageSize";
+import {WheelSizing, fitWidths, validSizes, sizeRange, measureWheels, clearance, originalSize, tyreLabel} from "./garageSize";
 import type {Wheel} from "./raceCarAssets";
 
 const size = {diameter:630, width:225, rim:17, lip:.22, radius:.315, span:.225, centre:-.8};
@@ -92,4 +92,36 @@ test("offset and width move both beads while the hub, brake-facing spokes and ca
       }
     }
   }
+});
+
+test("a saved diameter is applied when the tyre loads after the settings",()=>{
+  const sizing=new WheelSizing(), tyre=new THREE.BufferGeometry();
+  tyre.setAttribute("position",new THREE.Float32BufferAttribute([-.8,.515,0],3));
+  tyre.setAttribute("normal",new THREE.Float32BufferAttribute([0,1,0],3));
+  const setup={F:{...originalSize,diameter:60}};
+  sizing.apply(setup);
+  sizing.add(tyre,wheel,true);
+  expect(tyre.attributes.position.getY(0)).toBeCloseTo(.545,5);
+  sizing.apply({});
+  expect(tyre.attributes.position.getY(0)).toBeCloseTo(.515,5);
+});
+
+test("width ends at 445 mm even for narrow tyres and non-standard factory widths", () => {
+  for (const width of [135,210,345,355,432]) {
+    const {min,max,step} = sizeRange("width",[{...size,width}],originalSize);
+    expect(width+max).toBe(445);
+    expect((max-min)%step).toBe(0);
+    expect(validSizes({F:{...originalSize,width:max}})).toBe(true);
+    expect(step).toBe(width%5 ? 1 : 5);
+  }
+  expect(validSizes({R:{...originalSize,width:-101}})).toBe(false);
+  expect(validSizes({F:{...originalSize,width:445}})).toBe(false);
+});
+
+test("a wider local compound limits only the edited axle above 445 and leaves the saved edit intact",()=>{
+  const sizes={F:{...originalSize,width:235,rim:1},R:{...originalSize,width:20}};
+  const fitted=fitWidths(sizes,{F:{width:230},R:{width:260}});
+  expect(fitted.F).toEqual({...sizes.F,width:215});
+  expect(fitted.R).toEqual(sizes.R);
+  expect(sizes.F.width).toBe(235);
 });

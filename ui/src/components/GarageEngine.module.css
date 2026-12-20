@@ -1,5 +1,5 @@
 .panel,.message { overflow: auto; padding: 16px 18px 22px; font-size: 13px; font-variant-numeric: tabular-nums; }
-.panel p,.message,.probe,.values small { color: var(--muted); line-height: 1.45; font-size: 12px; }
+.panel p,.message,.reference,.values small { color: var(--muted); line-height: 1.45; font-size: 12px; }
 .panel p { margin: 8px 0 0; }
 .panel fieldset { margin: 14px 0 0; padding: 0; border: 0; min-inline-size: 0; }
 .panel label { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; }
@@ -12,7 +12,17 @@
 .graph { width: 100%; display: block; cursor: crosshair; }
 .graph line { stroke: var(--line); }
 .graph text { font-size: 11px; fill: var(--muted); }
-.probe { text-align: center; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.graph text.power,.graph text.torque { fill: currentColor; font-size: 10px; }
+.legend { display: flex; justify-content: space-between; gap: 4px; }
+.legend button { display: flex; gap: 5px; align-items: center; padding: 4px 3px; border: 0; background: transparent;
+  font-size: 12px; color: var(--muted); }
+.legend button[aria-pressed=true] { color: var(--text); opacity: 1; }
+.legend button[aria-pressed=true] svg { color: var(--accent); }
+.legend button[aria-pressed=false] { opacity: .55; }
+.legend button:enabled:hover { text-decoration: underline; }
+.reference { display: flex; justify-content: space-between; gap: 5px; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 4px; }
+.reference b { color: var(--text); font-weight: 500; }
+.panel .boost { color: var(--accent); font-weight: 600; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin: 16px 0 0; }
 .reset { color: var(--accent); background: transparent; padding: 0; border: 0; font-size: 12px; font-weight: 600; }
 .reset:hover,.points summary:hover { text-decoration: underline; }
@@ -22,6 +32,7 @@
 .points { padding-bottom: 7px; border-bottom: 1px solid var(--line); margin-top: 6px; }
 .points summary { color: var(--muted); cursor: pointer; padding: 7px 0; }
 .points button { margin-top: 6px; }
-.panel .clutch { display: flex; align-items: center; gap: 7px; margin-top: 12px; cursor: pointer; }
-.clutch input { margin: 0; accent-color: var(--accent); }
+.panel .option { display: flex; align-items: center; gap: 7px; margin-top: 12px; cursor: pointer; }
+.option input { margin: 0; accent-color: var(--accent); }
+.panel .fitted { margin: 2px 0 0 20px; overflow-wrap: anywhere; }
 .panel .warning { color: var(--warn); padding: 8px 10px; background: var(--warn-soft); border-radius: 6px; }

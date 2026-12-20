@@ -1,6 +1,6 @@
 .editor { min-inline-size: 0; margin: 0; padding: 16px 18px 22px; border: 0; overflow: auto;
           font-size: 13px; font-variant-numeric: tabular-nums; scrollbar-gutter: stable; }
-.editor button { background: none; border: 0; padding: 0; color: inherit; }
+.editor button:where(:not([role=switch])) { background: none; border: 0; padding: 0; color: inherit; }
 .head, .current, .saved > div { display: flex; align-items: center; gap: 9px; }
 .head, .saved > div { justify-content: space-between; }
 .head b, .editor h3 { font-size: 14px; font-weight: 600; }
@@ -11,12 +11,15 @@
 .head button, .editor .saved .head button { color: var(--accent); font-size: 12px; font-weight: 600; }
 .head button:hover { text-decoration: underline; }
 .panels { display: grid; gap: 8px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.editor .reset { display: block; margin-left: auto; font-size: 12px; color: var(--accent); font-weight: 600; }
+.editor .reset:hover { text-decoration: underline; }
 .panels label { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); }
 .panels select { width: 100%; min-width: 0; text-overflow: ellipsis; font-size: 13px; }
 .current i, .saved i { display: block; flex: none; width: 15px; height: 15px; border-radius: 50%;
   border: 1px solid color-mix(in srgb, var(--text) 29%, transparent); }
 .current i { width: 24px; height: 24px; border-radius: 6px; }
 .editor h3, .saved { margin: 0; padding: 14px 0 0; border-top: 1px solid var(--line); }
+.knobs + .saved, .note + .saved { margin-top: 14px; }
 .finishes { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); margin: 10px -5px 15px; }
 .finishes button { font-size: 11px; color: var(--muted); display: grid; justify-items: center; gap: 6px; }
 .finishes button:hover, .finishes button[aria-pressed=true] { color: var(--accent); }
@@ -33,8 +36,7 @@
 .knobs label { display: grid; grid-template-columns: 1fr auto; align-items: center; font-size: 13px; }
 .knobs output { color: var(--accent); font-size: 12px; }
 .knobs input { grid-column: 1/-1; height: 13px; cursor: pointer; }
-.cover { display: flex; align-items: center; gap: 8px; margin: 13px 0 16px; cursor: pointer; }
-.cover input { accent-color: var(--accent); margin: 0; width: 15px; height: 15px; }
+.cover { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
 .saved > div + div { margin-top: 9px; }
 .saved button { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .saved button:hover { color: var(--accent); }
@@ -42,7 +44,6 @@
   .editor { padding: 12px 14px; }
   .knobs { gap: 5px; }
 }
-.cover + .note { margin: -8px 0 12px; }
 .wheels { display: grid; gap: 6px; margin: -4px 0 16px; }
 .wheelRow { display: flex; align-items: center; gap: 6px; }
 .wheelRow label { flex: 1; min-width: 0; }

@@ -120,13 +120,20 @@ test("carbon keeps its diffuse mask and the source weave at the original scale",
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(),new THREE.MeshStandardMaterial({map}));
   spray.add(floor,0,0,[[0,"carbon",[0,6]]]);
   const coats = {0:{color:"#194DCC", finish:"satin" as const, gloss:20,metal:0,clear:30,flakes:15}};
-  spray.apply(coats,[{detail:"carbon.dds",shader:"ksPerPixelMultiMap",baseColor:"#404040",repeat:20,weave}]);
+  const spec = {detail:"carbon.dds",shader:"ksPerPixelMultiMap",baseColor:"#404040",repeat:20,weave};
+  spray.apply(coats,[spec]);
   const painted = spray.painted.get(floor)!.materials[1];
   expect(painted.map).toBe(map);
   const shader = {uniforms:{},fragmentShader:"#include <map_fragment>"};
   painted.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
   expect(shader.uniforms).toMatchObject({weaveMap:{value:weave},weaveRepeat:{value:20}});
   expect(shader.fragmentShader).toContain("sampledDiffuseColor.a");
+  spray.apply({0:{...coats[0],cover:true,flakes:50}},[spec]);
+  const solid = spray.painted.get(floor)!.materials[1];
+  expect(solid.map).toBeInstanceOf(THREE.DataTexture);
+  expect(solid.map!.repeat.x).toBeCloseTo(46);
+  spray.apply(coats,[spec]);
+  expect(spray.painted.get(floor)!.materials[1].map).toBe(map);
   spray.dispose();
 });
 
@@ -163,4 +170,20 @@ test("painted trim uses the grain contrast instead of multiplying the colour by 
   expect(shader.fragmentShader).toContain("sampledDiffuseColor.a");
   expect(painted.map).toBe(map);
   spray.dispose();
+});
+
+test("a seam inside a welded piece picks its own appended paint ID", () => {
+  const geometry = new THREE.PlaneGeometry();
+  const mesh = new THREE.Mesh(geometry,new THREE.MeshStandardMaterial());
+  const spray = new Spray();
+  spray.add(mesh,0,0,[[0,"body",[0,3]], [0,"body",[3,3],null,null,{id:2,parent:0}]],undefined,0);
+  expect(spray.resolve(mesh,3,new Map(),new THREE.Vector3())).toBe(2);
+  expect(spray.regions[2].parent).toBe(0);
+});
+
+test("one continuous roof keeps its two old IDs linked but a hatch is independent", () => {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1,1,2),new THREE.MeshStandardMaterial());
+  const spray = new Spray();
+  spray.add(mesh,0,0,[[0,"roof",[0,3]], [0,"roof",[3,3],null,null,{paired:true}], [0,"roof",[6,6],null,null,{id:2,parent:1}]]);
+  expect(spray.regions.map(r => r.peer)).toEqual([1,0,undefined]);
 });

@@ -168,3 +168,29 @@ def engine_cars(root):
             (data/"setup.ini").write_text("[ENGINE_LIMITER]\nMIN=80\nMAX=100\nSTEP=1\n[CAMBER_LF]\nMIN=-4\n")
             with (data/"drivetrain.ini").open("a") as out:
                 out.write("[AUTO_SHIFTER]\nUP=7000\nDOWN=3500\n")
+
+
+def transmission_cars(root):
+    """Provide two original engines and distinct gearsets for physics and browser tests."""
+    engine_cars(root)
+    for folder, donor in ((root, False), (root.parent/"car_b", True)):
+        path = folder/"data/drivetrain.ini"
+        gears = ("[GEARS]\nCOUNT=3\nGEAR_R=-3.1\nGEAR_1=3.5\nGEAR_2=2\nGEAR_3=1.2\nFINAL=4.2\n"
+                 "[AUTO_SHIFTER]\nUP=5500\nDOWN=3000\n" if donor else "")
+        path.write_text(gears + path.read_text() + f"[TRACTION]\nTYPE={'FWD' if donor else 'RWD'}\n"
+            f"[GEARBOX]\nCHANGE_UP_TIME={100 if donor else 350}\nCHANGE_DN_TIME=200\nAUTO_CUTOFF_TIME=120\n"
+            "INERTIA=0.01\nSUPPORTS_SHIFTER=1\n[AUTOBLIP]\nLEVEL=0.8\n"
+            "[DIFFERENTIAL]\nPOWER=0.3\nCOAST=0.2\nPRELOAD=10\n")
+    with (root/"data/tyres.ini").open("a") as out:
+        out.write("[FRONT]\nRADIUS=0.28\n")
+    with (root/"data/setup.ini").open("a") as out:
+        out.write("[GEAR_1]\nRATIOS=gear.rto\n[FINAL_GEAR_RATIO]\nRATIOS=final.rto\n[DIFF_POWER]\nMIN=10\n")
+    car = root/"data/car.ini"
+    car.write_text("[HEADER]\nVERSION=1\n" + car.read_text())
+    (root/"data/electronics.ini").write_text("[EDL]\nPRESENT=0\n[ABS]\nPRESENT=0\nACTIVE=0\n")
+    donor = root.parent/"car_b/data"
+    (donor/"electronics.ini").write_text(
+        "[TRACTION_CONTROL]\nPRESENT=1\nACTIVE=1\nCURVE=traction_control.lut\n"
+        "SLIP_RATIO_LIMIT=.11\nRATE_HZ=100\nMIN_SPEED_KMH=40\n"
+        "[ABS]\nPRESENT=1\nACTIVE=1\nCURVE=\nSLIP_RATIO_LIMIT=.12\nRATE_HZ=150\n")
+    (donor/"traction_control.lut").write_text("0|0.08\n1|0.1\n")

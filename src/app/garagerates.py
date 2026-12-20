@@ -1,20 +1,7 @@
 """Spring, damper and anti-roll bar choices from the installed cars."""
 import math
-import re
 
-from app import garagephysics as physics, garagesuspension as suspension
-
-
-def _unsprung(section):
-    """Unsprung mass of the complete axle from AC's hub definition. Pure."""
-    hub = physics._number(section["HUB_MASS"])
-    if hub < 0:
-        raise ValueError("Invalid hub mass")
-    if section["TYPE"] == "AXLE":
-        return hub
-    # AC includes one fifth of a strut hub in the sprung assembly. DWB
-    # supplies the unsprung mass per corner, AXLE for the whole beam.
-    return 2 * hub * {"DWB": 1, "STRUT": .8}[section["TYPE"]]
+from app import garagephysics as physics, garagesuspension as suspension, garagetuning
 
 
 def _steps(setup, sections, *, allow_zero=False):
@@ -58,6 +45,11 @@ def _damping(section, setup, corners):
 def _extra_rates(cfg, setup, axle, section, corners):
     """Read independent controls and optional parallel heave hardware. Pure."""
     extra = {}
+    for key, field, sign in (("compression","BUMPSTOP_UP",1), ("rebound","BUMPSTOP_DN",-1)):
+        try:
+            extra[key] = 1000*(physics._number(section["ROD_LENGTH"])+sign*physics._number(cfg[axle][field]))
+        except (ValueError, KeyError):
+            pass
     if cfg.has_option("ARB",axle):
         rate = physics._number(cfg["ARB"][axle])
         steps = _steps(setup, ["ARB_"+axle], allow_zero=True)
@@ -90,7 +82,7 @@ def describe(data):
     cfg = physics.ini(data, "suspensions")
     setup = suspension.read_setup(data)
     mass = physics._number(physics.ini(data,"car")["BASIC"]["TOTALMASS"])
-    sprung = mass - sum(_unsprung(cfg[a]) for a in suspension.AXLES.values())
+    sprung = mass - sum(garagetuning.unsprung(cfg[a]) for a in suspension.AXLES.values())
     front = physics._number(cfg["BASIC"]["CG_LOCATION"])
     if not 0 < front < 1 or sprung <= 0:
         raise ValueError("Invalid sprung mass")
@@ -110,37 +102,139 @@ def describe(data):
     return result
 
 
-def adapt(target, source):
-    """Preserve donor rate per sprung kg, including progression at equal travel. Pure."""
-    ratio = target["mass"]/source["mass"]
-    def scale(row):
-        return dict(rate=row["rate"]*ratio, steps=[v*ratio for v in row["steps"]])
+def _scaled(row, factor):
+    """Scale factory and all setup clicks together to retain their indices. Pure."""
+    return dict(rate=row["rate"]*factor, steps=[v*factor for v in row["steps"]])
 
-    result = dict(**scale(source), progressive=source["progressive"]*ratio,
-                  central=source["central"], auxiliary=source["auxiliary"])
+
+def _support(target, source, ratio):
+    """Keep the softest donor click within the recipient's native support range. Pure."""
+    low = min([source["rate"], *source["steps"]])
+    floor = min([target["rate"], *target["steps"]])
+    return max(ratio, floor/low) if low > 0 else ratio
+
+
+def _spring_floor(target, requested, drop):
+    """Allow softer fixed wheel springs within the dry double-load stroke. Pure."""
+    stock = target["rate"]
+    if target["steps"] or target["central"] or target["auxiliary"] or requested >= stock:
+        return min([stock, *target["steps"]])
+    stroke = target.get("compression", 0)-drop
+    packer = target.get("travel", {}).get("PACKER_RANGE", {}).get("rate", 0)
+    # The load check uses twice the static load per side, i.e. the
+    # sprung axle weight. Retain the native floor if travel is unknown.
+    load = target["mass"]*9.81
+    reserve = min(stroke, packer)-load/stock
+    if reserve <= 0:
+        return stock
+    # Compress excess deflection smoothly into the available stroke.
+    # This preserves the ordering of soft donors without a shared hard cutoff.
+    extra = load/requested-load/stock
+    return load/(load/stock+reserve*extra/(reserve+extra))
+
+
+def _wheel_spring(target, source, ratio, drop):
+    """Fit the donor click range between available support and the on-stop rate. Pure."""
+    low = min([source["rate"], *source["steps"]])
+    floor = _spring_floor(target, low*ratio, drop)
+    factor = max(ratio, floor/low)
+    stop = target.get("travel", {}).get("BUMP_STOP_RATE", {}).get("rate", 0)
+    if stop > 0:
+        # Conservative tuning policy: the main spring alone should not be
+        # stiffer than the car's own spring and stop working in parallel.
+        ceiling = max([target["rate"]+stop, *target["steps"]])
+        high = max([source["rate"], *source["steps"]])
+        if high*factor > ceiling:
+            factor = ceiling/high
+            if low*factor < floor and high > low:
+                # A wider donor range needs compression to keep distinct clicks.
+                def fit(rate):
+                    return floor+(rate-low)*(ceiling-floor)/(high-low)
+                return dict(rate=fit(source["rate"]), steps=[fit(v) for v in source["steps"]]), True
+    return _scaled(source, factor), factor != ratio
+
+
+def _travel(target, source, ratio):
+    """Fit the donor packer scale to the receiving axle's usable length in mm. Pure."""
+    result = {}
+    for key, row in source["travel"].items():
+        stock = target["travel"].get(key)
+        if not stock:
+            continue
+        if key == "PACKER_RANGE":
+            # Use the same fraction of this car's packer range. A long donor
+            # rod can put the stop beyond the recipient's compression limit.
+            end = max([stock["rate"], *stock["steps"]])
+            span = max([row["rate"], *row["steps"]])
+            if target.get("compression", 0) > 0:
+                end = min(end, target["compression"])
+            if span <= 0 or end <= 0:
+                continue
+            factor = end/span
+        else:
+            factor = _support(stock, row, ratio)
+        result[key] = _scaled(row, factor)
+    return result
+
+
+def _damping_factor(mass_ratio, fitted, reference):
+    """Keep the donor damping ratio c / (2 sqrt(k m)) for the fitted spring. Pure."""
+    return math.sqrt(mass_ratio*fitted/reference) if reference > 0 else mass_ratio
+
+
+def adapt(target, source, drop=0):
+    """Fit a donor kit to the receiver's sprung mass, spring range and stops. Pure."""
+    ratio = target["mass"]/source["mass"]
+    result, limited = _wheel_spring(target, source, ratio, drop)
+    result.update(progressive=source["progressive"]*result["rate"]/source["rate"],
+                  central=target["central"], auxiliary=target["auxiliary"], supportLimited=limited)
     if "bars" in target and "bars" in source:
-        result["bars"] = scale(source["bars"])
+        result["bars"] = _scaled(source["bars"], ratio)
     if "dampers" in target and "dampers" in source:
-        result["dampers"] = {field:scale(row) for field,row in source["dampers"].items()}
-        # Scale force at equal shaft velocity. The transition speeds are in m/s.
+        damping = _damping_factor(ratio, result["rate"], source["rate"])
+        result["dampers"] = {field:_scaled(row, damping) for field,row in source["dampers"].items()}
         result["thresholds"] = source["thresholds"]
     if "travel" in target and "travel" in source:
-        # Packer clearance is a length. Only the stop rate scales with mass.
-        result["travel"] = {k:scale(v) if k=="BUMP_STOP_RATE" else v
-                            for k,v in source["travel"].items() if k in target["travel"]}
+        travel = _travel(target, source, ratio)
+        if travel:
+            result["travel"] = travel
     if "heave" in target and "heave" in source:
-        result["heave"] = {k:scale(v) for k,v in source["heave"].items()}
+        centre = source["heave"]["SPRING_RATE"]
+        spring = _support(target["heave"]["SPRING_RATE"], centre, ratio)
+        damping = _damping_factor(ratio, centre["rate"]*spring, centre["rate"])
+        result["heave"] = {k:_scaled(v, spring if k=="SPRING_RATE" else damping)
+                           for k,v in source["heave"].items()}
         result["heaveSpeeds"] = source["heaveSpeeds"]
-        result["heaveProgression"] = source["heaveProgression"]*ratio
+        result["heaveProgression"] = source["heaveProgression"]*spring
     return result
+
+
+def options(stock, source, drop, dynamics=None):
+    """Fit one axle and attach the same adjustment ranges used on export. Pure."""
+    fitted = stock
+    if source is not None:
+        target = stock
+        if stock.get("compression", 0) > drop > 0:
+            target = dict(stock, compression=stock["compression"]-drop)
+        fitted = adapt(stock, source, max(0, drop))
+        if target is not stock and "travel" in fitted:
+            fitted["travel"] = _travel(target, source, stock["mass"]/source["mass"])
+    return dict(fitted, tuning=garagetuning.tuning(stock, fitted, drop, dynamics))
+
+
+def _position(fitted, kind, field, fraction):
+    """Resolve a saved slider position against local axle data. Pure."""
+    key = "HEAVE_"+field if kind=="heave" else field
+    span = fitted["tuning"].get(key)
+    if not span or type(fraction) not in (int,float) or not 0 <= fraction <= 1:
+        raise ValueError("Invalid suspension tuning position")
+    return span["min"] + fraction*(span["max"]-span["min"])
 
 
 def _pin(data, section, field, value, controls):
     """Pin one chosen coefficient without letting stock setup limits override it."""
     physics._set(data, "suspensions", section, field, f"{value:.8f}")
-    if controls and "setup.ini" in data:
-        pattern = rf"(?ims)^[ \t]*\[{controls}\].*?(?=^[ \t]*\[|\Z)"
-        data["setup.ini"] = re.sub(pattern.encode(), b"", data["setup.ini"])
+    suspension.remove_setup(data, controls)
 
 
 def _rate(row, step):
@@ -152,17 +246,34 @@ def _rate(row, step):
     return row["steps"][step]
 
 
-def _multi(data, kind, section, suffix, fitted, edit, donor):
+def _multi(data, kind, section, suffix, fitted, edit, donor, wheel_rate):
     """Apply each adjustable control and keep the original stops and hard points."""
     steps = edit.get("steps",{})
     rows = fitted.get(kind)
+    tune = edit.get("tune", {})
     if (not rows or not isinstance(steps,dict) or steps.keys()-rows.keys()
-            or None in steps.values() or (not steps and not donor)):
+            or tune.keys()-rows.keys() or tune.keys() & steps.keys()
+            or None in steps.values() or (not steps and not tune and not donor)):
         raise ValueError("Invalid suspension settings")
-    for field,row in rows.items():
-        if donor or field in steps:
-            value = _rate(row,steps.get(field))
-            if field == "PACKER_RANGE":
+    def selected(field):
+        if field in tune:
+            return _position(fitted, kind, field, tune[field])
+        return _rate(rows[field],steps.get(field))
+
+    # The catalogue pairs each damper with its own factory spring. In a
+    # mixed kit use the wheel rate already written by the spring pass.
+    damping = 1
+    if donor and kind == "dampers":
+        damping = _damping_factor(1, wheel_rate, fitted["rate"])
+    if donor and kind == "heave":
+        spring = rows["SPRING_RATE"]
+        damping = _damping_factor(1, selected("SPRING_RATE"), spring["rate"])
+    for field in rows:
+        if donor or field in steps or field in tune:
+            value = selected(field)
+            if field in DAMPERS:
+                value *= damping
+            elif field == "PACKER_RANGE":
                 value /= 1000
             elif field in ("BUMP_STOP_RATE","SPRING_RATE"):
                 value *= 1000
@@ -175,41 +286,52 @@ def _multi(data, kind, section, suffix, fitted, edit, donor):
             _pin(data,section,"PROGRESSIVE_SPRING_RATE",fitted["heaveProgression"],None)
 
 
-def _write(data, kind, key, stock, fitted, edit, donor):
+def _write(data, kind, key, stock, fitted, edit, donor, wheel_rate):
     """Write the selected component only, retaining the receiving suspension layout."""
     axle = suspension.AXLES[key]
     central = stock["central"] or kind=="heave"
     section = "HEAVE_"+axle if central else axle
     suffix = ("H" if central else "[LR]")+key
     if kind in ("dampers","travel","heave"):
-        _multi(data,kind,section,suffix,fitted,edit,donor)
+        _multi(data,kind,section,suffix,fitted,edit,donor,wheel_rate)
         return
-    if ("step" in edit and edit["step"] is None) or ("step" not in edit and not donor):
+    field = "ARB" if kind=="bars" else "SPRING_RATE"
+    if "tune" in edit:
+        if set(edit["tune"]) != {field} or "step" in edit:
+            raise ValueError("Invalid suspension adjustment")
+        rate = _position(fitted,kind,field,edit["tune"][field])
+    elif ("step" in edit and edit["step"] is None) or ("step" not in edit and not donor):
         raise ValueError("Choose a setup step")
-    if kind == "bars":
+    elif kind == "bars":
         if "bars" not in fitted:
             raise ValueError("Missing anti-roll bar data")
         rate = _rate(fitted["bars"],edit.get("step"))
+    else:
+        rate = _rate(fitted,edit.get("step"))
+    if kind == "bars":
         _pin(data,"ARB",axle,rate*1000,"ARB_"+axle)
         return
-    rate = _rate(fitted,edit.get("step"))
     _pin(data,section,"SPRING_RATE",rate*1000,"SPRING_RATE_"+suffix)
     if "PROGRESSIVE_SPRING_RATE" in physics.ini(data,"suspensions")[section] or fitted["progressive"]:
         _pin(data,section,"PROGRESSIVE_SPRING_RATE",fitted["progressive"],None)
 
 
-def apply(data, choices, model, load, kind="springs"):
-    """Resolve each donor on export. Accept only source IDs and discrete step indices."""
+def apply(data, choices, model, load, kind="springs", stance=None, original=None):
+    """Resolve local clicks and normalised controls before writing one component."""
     if (kind not in KINDS or not isinstance(choices,dict)
             or not choices or choices.keys()-suspension.AXLES.keys()):
         raise ValueError("Choose a suspension component and axle")
-    target = describe(data)
+    target = original or describe(data)
+    current = describe(data) if kind=="dampers" else target
     step = "step" if kind in ("springs","bars") else "steps"
     for key, edit in choices.items():
-        if (not isinstance(edit,dict) or set(edit) not in ({"source"},{"source",step})
-                or not isinstance(edit["source"],str) or not edit["source"]):
+        if (not isinstance(edit,dict) or edit.keys()-{"source",step,"tune"}
+                or not isinstance(edit.get("source"),str) or not edit["source"]
+                or "tune" in edit and (not isinstance(edit["tune"],dict) or not edit["tune"])):
             raise ValueError("Invalid suspension selection")
         stock = target[key]
         donor = edit["source"] != model
-        source = describe(load(edit["source"]))[key] if donor else stock
-        _write(data,kind,key,stock,adapt(stock,source),edit,donor)
+        source = describe(load(edit["source"]))[key] if donor else None
+        drop = -(stance or {}).get(key, {}).get("height", 0)
+        fitted = options(stock, source, drop)
+        _write(data,kind,key,stock,fitted,edit,donor,current[key]["rate"])

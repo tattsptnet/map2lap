@@ -13,17 +13,21 @@ import {tintedPart, Spray} from "./garageSpray";
 import {CentreCaps} from "./garageCaps";
 import {WheelSizing, measureWheels, type Axle, type Dimensions, type Sizes} from "./garageSize";
 import {StancePreview, type Stance, type Adjustment} from "./garageStance";
+import {RollerBench, benchLift, type BenchDrive} from "./garageBench";
 import {WheelSpin} from "./garageSpin";
 import {GarageHover} from "./garageHover";
 import {paintValues, type BrakePart, type Brakes, type Coats, type Caps, type Rims, type Finish, type PaintPick, type PaintRegion, type Sidewalls, type Treads} from "./garagePaint";
 import {assemblySpread, PartLayout, type Piece, type PieceInfo, type Inspection} from "./garageLayout";
 
 interface Paint {embeddedMask?:boolean; pigment?: string | null; name: string; shader: string; map: string | null; detail: string | null; detailMid?:number; repeat: number;
-  blend: boolean; cutoff: number; baseColor?: string | null; coat?: Finish; kit?: {metalness: number; roughness: number}}
+  blend: boolean; cutoff: number; stockTint?:string; mattePlaceholder?:boolean; baseColor?: string | null; coat?: Finish; kit?: {metalness: number; roughness: number}}
 export type Compound = {name: string; widthLimits?: Record<Axle,number>;
   sizes: Partial<Record<Axle, Pick<Dimensions,"width" | "diameter" | "rim">>>};
-export type SuspensionAxle = {type:string; controls:(keyof Adjustment)[]; values:Record<string,number>; setup:Record<string,"left" | "right" | "both">};
-export interface Appearance {engine?:boolean; suspension?: {front:SuspensionAxle; rear:SuspensionAxle};
+export type SuspensionAxle = {type:string; geometry?:import("../../components/suspensionGeometry").SuspensionGeometry; controls:(keyof Adjustment)[]; values:Record<string,number>; setup:Record<string,"left" | "right" | "both">};
+export type DriverAid = {levels?:boolean; hz:number; slip:number; minimum?:number|null};
+export type Retrofit = Record<"tc"|"abs",DriverAid>;
+export interface Appearance {retrofit?:Retrofit|null; gearWarning?:string|null; transmission?:boolean; engine?:boolean; suspension?: {front:SuspensionAxle; rear:SuspensionAxle};
+  changes?:Record<string,string[]>; tyreCompoundChanged?:boolean;
   compound?: number; compounds?: Compound[]; geometry: string; materials: Paint[]; skins: string[]; skin: string; tuning: boolean; paintable: boolean}
 export type Angle = "Front" | "Rear" | "Side" | "Reset";
 
@@ -34,7 +38,7 @@ function kitFinish(material: THREE.MeshStandardMaterial, name: string) {
   return material;
 }
 
-function finish({name, shader, blend, cutoff, repeat, kit, coat}: Paint, map: THREE.Texture | null, detail: THREE.Texture | null) {
+function finish({name, shader, blend, cutoff, repeat, kit, coat, stockTint, mattePlaceholder}: Paint, map: THREE.Texture | null, detail: THREE.Texture | null) {
   if (kit) return kitFinish(new THREE.MeshStandardMaterial({map, ...kit}), name);
   const paint = /paint|bodywork|carrozzeria/i.test(name);
   const glass = /glass|window|vetro|windscreen/i.test(name+shader);
@@ -43,9 +47,10 @@ function finish({name, shader, blend, cutoff, repeat, kit, coat}: Paint, map: TH
   const rubber = /rubber|tyre/i.test(name+shader);
   const tinted = /_M2LT_\d+_[0-9A-F]{6}$/i.test(name);
   const tint = tinted ? 0xffffff : cabin ? 0x747474 : rubber && !name.startsWith("M2LP_Tread_") ? 0xb6b6b6 : 0xffffff;
-  const common = {name, map, envMapIntensity: cabin ? .15 : 1, color: map ? tint : 0x929e9d,
+  const common = {name, map, envMapIntensity: cabin ? .15 : 1, color: stockTint ?? (map ? tint : 0x929e9d),
     transparent: blend, depthWrite: !blend, alphaTest: cutoff,
     roughness: glass ? .09 : metal ? .28 : rubber ? .85 : .49, metalness: metal ? .61 : .04};
+  if (mattePlaceholder && !coat) return new THREE.MeshPhysicalMaterial({...common, specularIntensity:0, metalness:0});
   const material = coat ? new THREE.MeshPhysicalMaterial({...common, color: 0xffffff, ...paintValues(coat)}) : paint ? new THREE.MeshPhysicalMaterial({...common, roughness: .28, metalness: .24,
     clearcoat: 1, clearcoatRoughness: .085}) : new THREE.MeshStandardMaterial(common);
   if (map && detail) {
@@ -87,7 +92,7 @@ function disposeTree(group: THREE.Object3D) {
 /** A single car and skin. Part swaps keep the camera, textures and model alive. */
 export function garageView(canvas: HTMLCanvasElement, url: string, report: (message: string) => void,
                            profile: (pieces: PieceInfo[], stockCount: number) => void, pick: (id?: number, paint?: PaintPick) => void,
-                           reportZones: (regions: PaintRegion[]) => void, installed = false) {
+                           reportZones: (regions: PaintRegion[]) => void) {
   const abort = new AbortController(), signal = abort.signal;
   const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false});
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -111,6 +116,8 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   const spray = new Spray(), prints = new SidewallPrints(), hover = new GarageHover();
   const treads = new TyreTreads();
   const caps = new CentreCaps(), sizing = new WheelSizing();
+  const hubs = new Map<Wheel["corner"],Wheel>();
+  let rig:RollerBench|undefined, drive:BenchDrive|undefined;
   let ground = 0;
   spray.group.add(prints.group, caps.group, treads.group);
   const spin = new WheelSpin(), stance = new StancePreview();
@@ -129,7 +136,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   const render = () => {
     if (frame || !ready || signal.aborted) return;
     frame = requestAnimationFrame(time => {
-      spin.update(time,caps.group,rotating);
+      spin.update(time,caps.group,rotating,rig?.advance(time));
       if (layoutDirty && (diagram || inspection)) {
         rebuildLayout();
         present(inspection, diagram, true);
@@ -138,7 +145,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       stance.apply(caps.group,[...rotating,layout.group]);
       renderer.render(scene, camera);
       frame = 0;
-      if (motion || spin.playing) render();
+      if (motion || spin.playing || rig?.moving) render();
     });
   };
   function playback(wheel: Wheel["corner"] | "all" | null, playing: boolean) {
@@ -177,6 +184,27 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     controls.update();
     layout.frame(camera, car.position, canvas.clientWidth || 1, canvas.clientHeight || 1, inspection);
     render();
+  }
+  function bench(next?:BenchDrive) {
+    drive=next;
+    if (next && rig) {
+      rig.set(next);
+      render();
+      return;
+    }
+    if (!patch || !next && !rig) return;
+    rig?.dispose();
+    rig=undefined;
+    sizing.ground(car,ground,alignment);
+    if (next && hubs.size) {
+      rig=new RollerBench([...hubs.values()],car);
+      rig.set(next);
+      scene.add(rig.group);
+      car.position.y+=benchLift;
+    }
+    controls.target.copy(target);
+    if (rig) controls.target.y+=benchLift;
+    position(rig ? "Side" : "Reset");
   }
   function focusPaint(ids: number[] | null, keepView = false, tread = false) {
     if (keepView || inspection?.solo || motion) return;
@@ -483,7 +511,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     let start = 0;
     for (const {geometry, material, pieces, paint, paintStart, solidPanels, details, detailStart, wheel, upright, rim, tread, brake} of model) {
       const mesh = new THREE.Mesh(geometry, placeholder);
-      if (wheel) spin.mount(mesh,wheel);
+      if (wheel) {
+        spin.mount(mesh,wheel);
+        hubs.set(wheel.corner,wheel);
+      }
       const hub = wheel ?? upright;
       if (hub) stance.mount(mesh,hub);
       if (brake && hub) {
@@ -494,10 +525,12 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
       spray.add(mesh, material, start, paint, wheel ?? upright, paintStart, undefined,
         details && detailStart != null ? {start:detailStart,rows:details} : undefined);
       if (solidPanels && paintStart != null) {
-        for (const [i,colour] of Object.entries(solidPanels)) spray.regions[paintStart+Number(i)].solid = colour;
+        for (const [i,colour] of Object.entries(solidPanels)) {
+          const id = paint?.[Number(i)][5]?.id ?? paintStart+Number(i);
+          spray.regions[id].solid = colour;
+        }
       }
       const rubber = !!paint?.some(([,zone]) => zone === "tyres");
-      if (wheel && (rim || rubber)) sizing.add(geometry, wheel, rubber);
       if (wheel && tread && paint && paintStart != null && rubber) {
         const offsets: number[] = [];
         const band = treadGeometry(geometry, wheel.pivot, tread, offsets);
@@ -510,6 +543,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
         const print = prints.add(geometry, wheel);
         if (print) overlays.push({source:mesh, ...print});
       }
+      if (wheel && (rim || rubber)) sizing.add(geometry, wheel, rubber);
       const ranges: Piece[] = pieces ?? [[geometry.index!.count, "body", "other"]];
       originals.push({mesh, ranges, material, start});
       start += ranges.length;
@@ -520,7 +554,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     for (const {mesh,source} of overlays) mesh.pivot = source.pivot;
     const box = new THREE.Box3().setFromObject(stock);
     ground = -box.min.y;
-    sizing.ground(car,ground,alignment,installed);
+    sizing.ground(car,ground,alignment);
     length = Math.max(box.max.z-box.min.z, box.max.x-box.min.x);
     patch = contactPatch(box);
     scene.add(patch);
@@ -530,6 +564,7 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     present(inspection, diagram, true);
     resize();
     position(angle);
+    if (drive) bench(drive);
   }
   const loaded = load();
   async function loadMaps(parts: {finish:Paint}[], maps:Map<string, THREE.Texture>, pending:AbortSignal) {
@@ -742,7 +777,10 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
     stance.set(edits);
     sizing.apply(sizes);
     sizing.caps(caps.group);
-    sizing.ground(car, ground, alignment, installed);
+    // Keep the car transform neutral until the initial model bounds are measured.
+    if (!patch) return;
+    sizing.ground(car, ground, alignment);
+    if (rig) car.position.y+=benchLift;
     layoutDirty = true;
     render();
   }
@@ -756,12 +794,13 @@ export function garageView(canvas: HTMLCanvasElement, url: string, report: (mess
   function tread(styles: Treads, coats: Coats) {
     void treads.apply(styles, coats, signal, renderOverlay, error => { treadError = error; status(); });
   }
-  return {select, paint, tread, playback, resizeWheels, fitRims, fitBrakes, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
+  return {select, paint, tread, playback, bench, resizeWheels, fitRims, fitBrakes, fitCaps, position, inspect, respray, focusPaint, mark, dispose() {
     abort.abort();
     clearHover();
     cancelAnimationFrame(frame);
     observer.disconnect();
     controls.dispose();
+    rig?.dispose();
     releaseStudio?.();
     elevation?.dispose();
     layout.dispose();

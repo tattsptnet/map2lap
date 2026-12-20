@@ -7,6 +7,7 @@ Proton), plus track scripts that handle retired and finished AI.
 
 | What | Where |
 |---|---|
+| Headless Garage Practice, telemetry and session exit | `native/acplugin/bench.h`, [Garage](garage.md#test-bench) |
 | ACP entry points, feature registration, log status | `native/acplugin/plugin.c` |
 | A–B race time from green | `native/acplugin/green_clock.h` |
 | AI retirement on rollover recovery | `native/acplugin/rollover.h` |
@@ -23,7 +24,12 @@ Proton), plus track scripts that handle retired and finished AI.
 
 ## Rules and traps
 
-- **Every feature checks the loaded `acs.exe`** (PE header, CodeView GUID/age, byte fingerprints of the patched
+- **Headless bench:** uses public ACP callbacks and a token-specific CSP limited mapping.
+  Only the armed offline drag Practice in a temporary Garage car can activate the driver.
+  One physics producer writes 43 floats per tick into a 512-row ring. The native reader
+  acknowledges rows after writing them to disk. A full buffer stops the measurement.
+  The terminal flag follows the last row, so the final batch is drained before exit.
+- **Every binary patch checks the loaded `acs.exe`** (PE header, CodeView GUID/age, byte fingerprints of the patched
   places) and the session (`cfg/race.ini`, the track's `data/map2lap.json`). Anything else closes its gate with an
   `off:` reason in `Documents/Assetto Corsa/logs/log.txt`. Shutdown restores the original bytes after verifying them.
 - The gates read AC's own settings, not a launcher's key: Content Manager kept an old custom INI key across sessions.

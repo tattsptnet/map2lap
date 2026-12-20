@@ -30,6 +30,9 @@ same test server, without loading an Editor track. The fixture rejects any `/api
 Editor keyboard isolation use `e2e/fixtures.ts` with the full Editor. The shared `openEditor` wait is a prerequisite for those
 cases; dedicated loading behavior lives in `loading.e2e.ts`. Renderer prototypes live in `probes/` and run with `e2e:probes`.
 
+- Always use the shared toast stack (`src/components/toastStore.ts`) for status messages, including progress,
+  success, warnings and errors. Update the same toast throughout an operation and name the action the user chose
+  (for example Save, Save as or Export). Keep status messages out of panels.
 - Function components and hooks; state lives where it is used, what can be worked out from it is worked out while rendering.
 - An effect only talks to something outside React (server, Leaflet, three.js) and cleans up after itself (`StrictMode` is on).
 - Leaflet through react-leaflet, three.js in `ui/src/editor/scene/`: camera and mesh data stay outside React; only the hover

@@ -37,3 +37,16 @@ test("wheel playback uses the shared hub, leaves uprights fixed and restores all
   for (const part of [rim,tyre,cap,right]) expect(part.rotation.x).toBe(0);
   expect(cap.rotation.y).toBe(-Math.PI/2);
 });
+
+test("bench rotation follows each hub and releases the preview when closed",()=>{
+  const spin=new WheelSpin(), parts=new THREE.Group(), caps=new THREE.Group();
+  const tyre=new THREE.Mesh(),rim=new THREE.Mesh(),other=new THREE.Mesh(),caliper=new THREE.Mesh();
+  spin.mount(tyre,{corner:"LF",pivot:[-1,.3,-1]});
+  rim.pivot=tyre.pivot;
+  spin.mount(other,{corner:"RF",pivot:[1,.3,-1]});
+  parts.add(tyre,rim,other,caliper);
+  spin.update(0,caps,[parts],new Map([["LF",-2],["RF",-1]]));
+  expect(parts.children.map(m=>m.rotation.x)).toEqual([-2,-2,-1,0]);
+  spin.update(1,caps,[parts]);
+  expect(parts.children.map(m=>m.rotation.x)).toEqual([0,0,0,0]);
+});

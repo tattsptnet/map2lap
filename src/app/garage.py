@@ -11,12 +11,13 @@ import threading
 import uuid
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
-from app import (garagebrakes, garagecaps, garagecoats, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
-                 garagephysics as physics, garagerims, garagesidewall, garagesize, garagerates, garagesuspension, garagetread, racecarassets as assets)
+from app import (garagebrakes, garagecaps, garagecoats, garagecontrols, garagedecals, garageengine, garagepaint, garagepaintwrite, garageparts,
+                 garagephysics as physics, garagerims, garagesidewall, garagesize, garagerates, garagesuspension, garagetransmission, garagetread, garagetuning, racecarassets as assets)
 from app.racecarassets import _child, _header, _images, _stamp
 
 PREFIX = "/api/garage/"
 E30 = "bmw_m3_e30"
+BENCH_ID = re.compile(r"m2l_bench_[a-f0-9]{16}")
 _install_lock = threading.Lock()
 
 
@@ -70,13 +71,25 @@ def _finish(root, skin, textures, material):
 
     # Alpha-tested shaders can store a zero reference. Three.js would disable
     # the test entirely and draw the transparent rectangle behind the emblem.
-    cutoff = params.get("ksAlphaRef", 0) or .5
+    # Opaque MultiMap shaders use alpha to mix the detail texture. A zero
+    # reference on the Alfieri's leather must keep the entire seat visible.
+    detail_mask = (params.get("useDetail") and "txDetail" in maps and not material.blend
+                   and material.shader in ("ksPerPixelMultiMap", "ksPerPixelMultiMap_NMDetail"))
+    cutoff = params.get("ksAlphaRef", 0) or (0 if detail_mask else .5)
     finish = dict(name=material.name, shader=material.shader, map=url("txDiffuse"), blend=bool(material.blend),
                   cutoff=cutoff if material.alpha_tested else 0,
                   detail=url("txDetail") if params.get("useDetail") else None, repeat=params.get("detailUVMultiplier", 1))
     # A skin replacement invalidates the solid colours sampled on the original geometry.
     if finish["map"] and textures[maps["txDiffuse"]][0] == "main":
         finish["embeddedMask"] = True
+        # NULL.dds is a white placeholder. Approximate the stock shade under
+        # full studio light with AC's ambient and diffuse contributions.
+        if (maps["txDiffuse"] == "null.dds" and not material.blend and not material.alpha_tested
+                and not finish["detail"] and "ksAmbient" in params and "ksDiffuse" in params):
+            shade = min(255, max(0, round(255 * (params["ksAmbient"] + params["ksDiffuse"]))))
+            finish["stockTint"] = "#" + f"{shade:02x}" * 3
+            if params.get("ksSpecular") == 0 and not params.get("fresnelMaxLevel"):
+                finish["mattePlaceholder"] = True
     if coat := garagecoats.read_coat(material.name):
         finish["coat"] = coat
     elif material.name.startswith("M2L_") and "ksSpecularEXP" in params:
@@ -113,6 +126,44 @@ def _paint_finish(ac, root, skin, textures, material):
     return desc
 
 
+def _showroom_changes(marker):
+    """Group installed choices by system, omitting per-wheel settings and embedded images."""
+    if marker.is_symlink() or not marker.is_file():
+        return {}
+    try:
+        recipe = json.loads(marker.read_bytes())["recipe"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    if not isinstance(recipe, dict):
+        return {}
+    changes = {}
+
+    def fields(key):
+        value = recipe.get(key)
+        return value if isinstance(value, dict) else {}
+
+    def add(label, changed, *sources):
+        if changed:
+            changes[label] = list(dict.fromkeys(s for s in sources
+                                                if isinstance(s, str) and s and s != recipe.get("source")))
+
+    engine, gearbox = fields("engine"), fields("transmission")
+    add("Engine", engine, engine.get("source"))
+    add("Transmission", gearbox or recipe.get("final", "stock") != "stock",
+        gearbox.get("source"), gearbox.get("clutchSource"), gearbox.get("driveSource"))
+    rates = [part for kind in garagerates.KINDS for part in fields(kind).values() if isinstance(part, dict)]
+    add("Suspension", rates or recipe.get("stance"), *(part.get("source") for part in rates))
+    add("Tyres", "compound" in recipe or fields("tyreSetup") or fields("treads") or fields("sizes") or fields("sidewalls"),
+        fields("compound").get("model"), *fields("treads").values())
+    add("Rims", fields("rims") or recipe.get("rimPaint") or fields("caps"), *fields("rims").values())
+    add("Brakes", fields("brakes"), fields("brakes").get("source"))
+    controls = fields("controls")
+    add("Controls", controls, controls.get("tc"), controls.get("abs"))
+    add("Aero", recipe.get("parts"))
+    add("Paint", recipe.get("paint"))
+    return dict(changes=changes, tyreCompoundChanged="compound" in recipe)
+
+
 def appearance(ac, model, skin):
     """The selected main car, colour maps and available skins for the garage."""
     root = _child(Path(ac, "content/cars"), model)
@@ -133,7 +184,12 @@ def appearance(ac, model, skin):
         data = read_data(root)
     except (OSError, ValueError):
         data = {}
-    return dict(**garagesize.compounds(data), **garagesuspension.describe(data), engine=garageengine.available(data),
+    engine = garageengine.available(data)
+    transmission = engine and bool(garagetransmission.describe(data))
+    return dict(**_showroom_changes(root/"map2lap_garage.json"),
+                **garagesize.compounds(data), **garagesuspension.describe(data), engine=engine,
+                retrofit=garagecontrols.RETROFIT if engine else None,
+                transmission=transmission, gearWarning=garagecontrols.gear_support(ac, data) if transmission else None,
                 geometry=_url(model, "geometry", r=revision), materials=paints, skins=skins, skin=skin, tuning=model == E30,
                 paintable=not (root / "map2lap_garage.json").exists())
 
@@ -152,7 +208,8 @@ def _original(folder, name):
 @functools.lru_cache(maxsize=256)
 def _engine(root, revision):
     """Cache only curve data, invalidated on local car or display card changes."""
-    return garageengine.catalogue_entry(root, read_data(root))
+    data = read_data(root)
+    return dict(garageengine.catalogue_entry(root, data), gearbox=garagetransmission.describe(data, gearing=True), **garagecontrols.describe(data))
 
 
 def _engines(ac):
@@ -177,6 +234,7 @@ def _tyre_names(root, revision):
     tyres = garagesize.compounds(read_data(root))
     if tyres:
         return dict(names=[row["name"] for row in tyres["compounds"]], default=tyres["compound"],
+                    widths=[{k:v["width"] for k,v in row["sizes"].items()} for row in tyres["compounds"]],
                     widthLimits=[row["widthLimits"] for row in tyres["compounds"]])
 
 
@@ -201,14 +259,54 @@ def _rate_set(root, revision):
     return garagerates.describe(read_data(root))
 
 
+def _fit_chassis(root, data, paint, kit):
+    """Fit the selected tyres and optional E30 kit in the same order for suggestions and export."""
+    donor_data = None
+    if isinstance(paint, dict) and "compound" in paint:
+        choice = paint["compound"]
+        if isinstance(choice, dict):
+            if set(choice) != {"model", "index"} or choice["model"] == root.name:
+                raise ValueError("Choose another car for the compound")
+            donor = _original(root.parent, choice["model"])
+            donor_data = read_data(donor)
+        else:
+            garagesize.choose_compound(data, choice)
+    if isinstance(paint, dict) and "sizes" in paint:
+        garagesize.adjust(data, paint["sizes"])
+    if donor_data is not None:
+        # A donor curve already describes its own width. Fit it directly to the
+        # final tyre, without scaling through the stock recipient dimensions.
+        garagesize.import_compound(data, donor_data, choice["index"])
+    info = None
+    if kit is not None:
+        data, info = physics.tune(data, *kit)
+    if donor_data is not None:
+        garagesize.match_load(data, donor_data)
+    if isinstance(paint, dict) and "tyreSetup" in paint:
+        garagesize.apply_tyre_setup(data, paint["tyreSetup"])
+    return data, info
+
+
+def _preview_chassis(ac, model, params):
+    """Apply the draft tyres and mass changes in memory using the physics export path."""
+    root = _original(Path(ac,"content/cars"), model)
+    paint = {key:json.loads(params[key]) for key in ("compound","sizes") if key in params}
+    kit = None
+    if model == E30 and any(params.get(k,"stock") != "stock" for k in ("front","rear")):
+        kit = (params.get("front","stock"),params.get("rear","stock"),"stock")
+    return _fit_chassis(root, read_data(root), paint, kit)[0]
+
+
 def _rate_sets(ac, model, params):
     """List the fitted rates for the current car, accounting for installed body parts."""
     folder = Path(ac,"content/cars")
-    data = read_data(_original(folder, model))
-    if model == E30 and any(params.get(k,"stock") != "stock" for k in ("front","rear")):
-        data, _ = physics.tune(data,params.get("front","stock"),params.get("rear","stock"),"stock")
+    data = _preview_chassis(ac, model, params)
     target = garagerates.describe(data)
-    result = {model:target}
+    drop = {k:physics._number(params.get(axle.lower()+"Drop", 0)) for k,axle in garagesuspension.AXLES.items()}
+    if any(abs(v) > garagesuspension.LIMITS["height"] for v in drop.values()):
+        raise ValueError("Invalid suspension drop")
+    dynamics = garagetuning.dynamics(data, target, drop)
+    result = {model:{k:garagerates.options(row, None, drop[k], dynamics.get(k)) for k,row in target.items()}}
     for entry in folder.iterdir():
         if entry.name == model:
             continue
@@ -217,7 +315,7 @@ def _rate_sets(ac, model, params):
             archive = root/"data.acd"
             files = [archive] if archive.is_file() else [root/"data"/name for name in ("car.ini","suspensions.ini","setup.ini")]
             source = _rate_set(root,tuple(_stamp(path) if path.exists() else None for path in files))
-            result[root.name] = {k:garagerates.adapt(target[k],source[k]) for k in target}
+            result[root.name] = {k:garagerates.options(target[k],source[k],drop[k],dynamics.get(k)) for k in target}
         except (OSError,ValueError,KeyError,configparser.Error):
             continue
     return result
@@ -308,6 +406,11 @@ def serve(ac, url):
         return _brakes(ac), "application/json"
     if model == "tyres" and action == "compounds":
         return _tyres(ac), "application/json"
+    if action in ("tyre-values", "tyre-loads"):
+        values = garagesize.tyre_values(_preview_chassis(ac, model, params))
+        if action == "tyre-loads":
+            return {k:v["FZ0"] for k,v in values.items() if v.get("FZ0",0) > 0}, "application/json"
+        return values, "application/json"
     if action == "rates":
         return _rate_sets(ac, model, params), "application/json"
     if action == "tread":
@@ -362,12 +465,12 @@ def serve(ac, url):
     return raw, "application/octet-stream"
 
 
-def _selection(ac, request, *, visual_only=False):
+def _selection(ac, request, *, visual_only=False, bench=False):
     """Check the vehicle and recalculate every value from local source files."""
     if not isinstance(request, dict) or not isinstance(request.get("model"), str):
         raise ValueError("Choose an installed car")
     model = request["model"]
-    if model != E30 and not any(request.get(k) for k in ("paint","stance","engine",*garagerates.KINDS)):
+    if not bench and model != E30 and not any(request.get(k) for k in ("paint","stance","engine","transmission","controls",*garagerates.KINDS)):
         raise ValueError("Choose the original BMW M3 E30")
     root = _child(Path(ac, "content/cars"), model)
     if root.is_symlink() or root.is_junction() or (root / "map2lap_garage.json").exists():
@@ -383,28 +486,16 @@ def _selection(ac, request, *, visual_only=False):
     if visual_only:
         physics.validate_kit(front, rear, final)
         if isinstance(paint, dict) and "sizes" in paint:
-            garagesize.validate(paint["sizes"])
+            choice = paint.get("compound")
+            garagesize.validate(data, paint["sizes"], choice if type(choice) is int else None)
         return root, skin, data, None
     if "engine" in request and request.get("exportMode") == "physics":
         garageengine.apply(data, request["engine"], model, lambda name: read_data(_original(root.parent,name)))
-    donor_data = None
-    if isinstance(paint, dict) and "compound" in paint:
-        choice = paint["compound"]
-        if isinstance(choice, dict):
-            if set(choice) != {"model", "index"} or choice["model"] == root.name:
-                raise ValueError("Choose another car for the compound")
-            donor = _original(root.parent, choice["model"])
-            donor_data = read_data(donor)
-            garagesize.import_compound(data, donor_data, choice["index"])
-        else:
-            garagesize.choose_compound(data, choice)
-    if isinstance(paint, dict) and "sizes" in paint:
-        garagesize.adjust(data, paint["sizes"])
-    info = None
-    if model == E30:
-        data, info = physics.tune(data, front, rear, final)
-    if donor_data is not None:
-        garagesize.match_load(data, donor_data)
+    if "transmission" in request and request.get("exportMode") == "physics":
+        garagetransmission.apply(data,request["transmission"],model,lambda name: read_data(_original(root.parent,name)))
+    if "controls" in request and request.get("exportMode") == "physics":
+        garagecontrols.apply(ac, data, request["controls"], lambda name: read_data(_original(root.parent, name)))
+    data, info = _fit_chassis(root, data, paint, (front, rear, final) if model == E30 else None)
     return root, skin, data, info
 
 
@@ -432,15 +523,17 @@ def _sound(ac, stage, model):
 
 
 def _contents(root, skin):
-    """Fingerprint playable files for one livery. Ignore other skins and AC-generated previews."""
+    """Fingerprint playable files for one livery. With no skin, check the entire temporary copy."""
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*")):
         relative = path.relative_to(root)
         if path.is_symlink() or path.is_junction():
             raise ValueError("Use an original car folder without redirected files")
-        if relative.parts[0] == "skins" and relative.parts[1:2] != (skin,):
+        if skin is not None and relative.parts[0] == "skins" and relative.parts[1:2] != (skin,):
             continue
-        if not path.is_file() or path.name in ("map2lap_garage.json", "preview.jpg", "preview.png"):
+        if not path.is_file() or relative == Path("map2lap_garage.json"):
+            continue
+        if skin is not None and path.name in ("map2lap_garage.json", "preview.jpg", "preview.png"):
             continue
         digest.update(relative.as_posix().encode("utf-8"))
         with path.open("rb") as stream:
@@ -470,15 +563,20 @@ def _draft(folder):
     # to a different source model or to the already split meshes of the copy.
     if recipe.get("sourceHash") and recipe["sourceHash"] != _contents(root,skin):
         return {"error":"The original car or skin has changed since this export. Restore it to reopen the build."}
+    return _saved_build(recipe, geometry, hashlib.sha256(raw).hexdigest())
+
+
+def _saved_build(recipe, geometry, revision):
+    """Project the installed recipe onto editable choices for the source geometry. Pure."""
+    skin = recipe["skin"]
     parts = recipe.get("parts",[])
     front = next((p for p in parts if p in physics.FRONT),"stock")
     rear = next((p for p in parts if p in physics.REAR),"stock")
     final = recipe.get("final","stock")
     physics.validate_kit(front,rear,final)
-    result = dict(source=root.name,skin=skin,front=front,rear=rear,final=final,
-                  revision=hashlib.sha256(raw).hexdigest())
-    result.update({k:recipe[k] for k in ("engine","stance",*garagerates.KINDS) if k in recipe})
-    paint = {k:recipe[k] for k in ("rims","rimPaint","caps","sizes","brakes","sidewalls","compound") if k in recipe}
+    result = dict(source=recipe["source"],skin=skin,front=front,rear=rear,final=final,revision=revision)
+    result.update({k:recipe[k] for k in ("engine","transmission","controls","stance",*garagerates.KINDS) if k in recipe})
+    paint = {k:recipe[k] for k in ("rims","rimPaint","caps","sizes","brakes","sidewalls","compound","tyreSetup","panelVersion") if k in recipe}
     if "treads" in recipe:
         # The receipt's treadSources holds file stamps. The browser stores car IDs there.
         paint["treadSources"] = recipe["treads"]
@@ -488,7 +586,88 @@ def _draft(folder):
     return result
 
 
-def _write_copy(ac, root, stage, skin, keys, data, title, info):
+def _free_number(group):
+    """First free version number among one model's installed copies. Pure."""
+    number = 1
+    while number in group:
+        number += 1
+    return number
+
+
+def is_bench_copy(folder, receipt=None):
+    """Hide a temporary Garage car only when its session receipt matches the folder."""
+    if not BENCH_ID.fullmatch(folder.name):
+        return False
+    if receipt is None:
+        try:
+            receipt = json.loads((folder/"map2lap_garage.json").read_bytes())
+        except (OSError, ValueError):
+            return False
+    return isinstance(receipt, dict) and receipt.get("bench") == folder.name
+
+
+def _build_numbers(cars):
+    """Group Garage copies by source, reserving saved numbers before assigning older copies."""
+    groups = {}
+    legacy = []
+    for path in cars.glob("m2l_*/map2lap_garage.json"):
+        if path.is_symlink() or path.parent.is_symlink() or path.parent.is_junction():
+            continue
+        try:
+            raw = path.read_bytes()
+            receipt = json.loads(raw)
+            if is_bench_copy(path.parent, receipt):
+                continue
+            recipe = receipt["recipe"]
+            model = recipe["source"]
+            if not isinstance(model, str):
+                continue
+            number = receipt.get("number")
+            entry = (path.parent.name, bool(recipe.get("visualOnly")), hashlib.sha256(raw).hexdigest())
+            group = groups.setdefault(model, {})
+            if type(number) is int and number > 0 and number not in group:
+                group[number] = entry
+            else:
+                legacy.append((path.stat().st_mtime_ns, model, entry))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    for _, model, entry in sorted(legacy):
+        group = groups[model]
+        group[_free_number(group)] = entry
+    return groups
+
+
+def _model_title(root):
+    """Read the base name once per model."""
+    card = json.loads((root/"ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)
+    return card.get("name") or root.name
+
+
+def _build_title(model, number, visual_only):
+    """Name a numbered variant independently of the list of modifications. Pure."""
+    label = "Visuals only" if visual_only else "Custom"
+    return f"{model} · {label} {number:02d}"
+
+
+def build_entries(cars):
+    """Return display and comparison identities together from the same receipt bytes as /draft."""
+    entries = {}
+    for model, group in _build_numbers(cars).items():
+        try:
+            base = _model_title(_child(cars, model))
+            for number, (name, visual, revision) in group.items():
+                entries[name] = dict(name=_build_title(base, number, visual), source=model, revision=revision)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return entries
+
+
+def build_titles(cars):
+    """Give older exports the same short Garage names without rewriting their installed files."""
+    return {key: entry["name"] for key, entry in build_entries(cars).items()}
+
+
+def _write_copy(ac, root, stage, skin, keys, data, title, info, number):
     """Populate and verify a new staging folder only. No hard links back to stock files."""
     def skip(folder, names):
         if Path(folder) == root:
@@ -506,7 +685,7 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
     treads = _tread_paths(root, info["treads"]) if info.get("treads") else {}
     brakes = info.get("brakes")
     brake_source = _main(_brake_source(root, brakes["source"])) if brakes and "source" in brakes else None
-    stance = info.get("stance")
+    stance = info.get("visualStance", info.get("stance"))
     custom = layers or sidewalls or rims or caps or sizes or treads or brakes or stance
     if keys or custom:
         lods = physics.ini(data, "lods")
@@ -559,11 +738,13 @@ def _write_copy(ac, root, stage, skin, keys, data, title, info):
             specs.pop(field, None)
         for field in ("powerCurve","torqueCurve"):
             card.pop(field, None)
-    if not info.get("visualOnly") and (keys or info["final"] != "stock" or "engine" in info):
+    if not info.get("visualOnly") and (keys or info["final"] != "stock" or "engine" in info or "transmission" in info):
         for field in ("topspeed", "acceleration", "pwratio"):
             specs.pop(field, None)
     ui.write_text(json.dumps(card, ensure_ascii=False, indent=2), encoding="utf-8")
-    receipt = {"recipe": info, "contents": _contents(stage, skin)}
+    receipt = {"recipe": info, "number": number, "contents": _contents(stage, skin if number is not None else None)}
+    if number is None:
+        receipt["bench"] = stage.name
     (stage / "map2lap_garage.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
 
 
@@ -632,33 +813,108 @@ def _publish(ac, stage, target, request):
     shutil.rmtree(backup, ignore_errors=True)
 
 
-def install(ac, request):
-    """Atomically publish a local variant. Repeat exports reuse only the same verified recipe."""
+def _bench_driver(data):
+    """Add the offline controller to the temporary copy, preserving the car's own physics update."""
+    from app.paths import SRC
+    version = physics.ini(data, "car").get("HEADER", "VERSION", fallback="")
+    if version in ("1","2"):
+        physics._set(data, "car", "HEADER", "VERSION", "extended-"+version)
+    elif not version.startswith("extended-"):
+        raise ValueError("This car needs Manual mode for its physics version.")
+    # Headless Practice can switch back to Street regardless of slot order.
+    # Offer only the selected pair and its thermal curves in this disposable copy.
+    tyres = physics.ini(data, "tyres")
+    index = tyres.getint("COMPOUND_DEFAULT", "INDEX", fallback=0)
+    suffix = f"_{index}" if index else ""
+    if index and not all(axle+suffix in tyres for axle in ("FRONT","REAR")):
+        raise ValueError("Missing selected tyre compound")
+
+    def selected(match):
+        if (match[2] or b"") != suffix.encode("ascii"):
+            return b""
+        return match[1]+match[3]
+
+    sections = rb"(?ims)^(\[(?:THERMAL_)?(?:FRONT|REAR))(_\d+)?(\].*?)(?=^\[|\Z)"
+    data["tyres.ini"] = re.sub(sections, selected, data["tyres.ini"])
+    if index:
+        physics._set(data, "tyres", "COMPOUND_DEFAULT", "INDEX", 0)
+    app = Path(SRC, "acapp/Map2LapBench")
+    name = next((key for key in data if key.lower()=="script.lua"), "script.lua")
+    previous = data.get(name,b"").removeprefix(b"\xef\xbb\xbf")
+    data[name] = (b"do\n" + previous + b"\nend\n" + (app/"physics.lua").read_bytes() +
+                  b"\n" + (app/"Map2LapBench.lua").read_bytes())
+
+
+def bench_copy(ac, model, skin):
+    """Stage an exact installed car and skin with a private auto driver, including saved builds."""
+    with _install_lock:
+        cars = Path(ac, "content/cars")
+        root = _child(cars, model)
+        if (root/"map2lap_garage.json").exists():
+            root, _, _ = _verified_copy(ac,model)
+        else:
+            root = _original(cars,model)
+        if skin not in _skins(root):
+            raise ValueError("Choose an installed skin.")
+        _contents(root, skin)
+        data = read_data(root)
+        _bench_driver(data)
+        name = "m2l_bench_" + uuid.uuid4().hex[:16]
+        with tempfile.TemporaryDirectory(dir=cars, prefix=".m2l-garage-") as tmp:
+            stage = Path(tmp, name)
+            info = dict(source=model, skin=skin, final="stock")
+            _write_copy(ac,root,stage,skin,[],data,_model_title(root)+" · Test bench",info,None)
+            revision = hashlib.sha256((stage/"map2lap_garage.json").read_bytes()).hexdigest()
+            _publish(ac, stage, cars/name, {})
+        return dict(id=name, revision=revision)
+
+
+def install(ac, request, *, bench_model=None, headless=False):
+    """Publish a variant. A draft for bench_model always uses its own temporary car ID."""
     with _install_lock:
         if not isinstance(request, dict) or request.get("exportMode", "physics") not in ("visual", "physics"):
             raise ValueError("Choose an export mode")
+        if bench_model is not None:
+            if "exportMode" not in request or request.keys() & {"replace", "saveAs", "revision"}:
+                raise ValueError("The test bench only accepts unsaved builds.")
+            if request.get("model") != bench_model:
+                _, previous, _ = _verified_copy(ac, bench_model)
+                if previous["source"] != request.get("model"):
+                    raise InstallConflict("This draft belongs to another car.")
         visual_only = request.get("exportMode") == "visual"
-        root, skin, data, info = _selection(ac, request, visual_only=visual_only)
+        root, skin, data, info = _selection(ac, request, visual_only=visual_only, bench=bench_model is not None)
         keys = [k for k in (request["front"], request["rear"]) if k != "stock"]
         # A digest keeps variant IDs short even for long skin names. A foreign directory always wins.
         recipe = dict(source=root.name, sourceHash=_contents(root, skin), skin=skin, parts=keys,
                       final="stock" if visual_only else request["final"], physics=info, version=1)
         if visual_only:
             recipe["visualOnly"] = True
+        if "stance" in request:
+            recipe["stance"] = garagesuspension.validate(data, request["stance"])
+        if "visualStance" in request:
+            visual = garagesuspension.validate(data, request["visualStance"], visual=True)
+            stance = recipe.get("stance", {})
+            if visual.keys() != stance.keys() or any(v["height"] != stance[k]["height"] for k,v in visual.items()):
+                raise ValueError("Visual and physical stance must use the same axle heights")
+            recipe["visualStance"] = visual
         if request.get("exportMode") == "physics":
-            if "engine" in request:
-                recipe["engine"] = request["engine"]
+            for kind in ("engine","transmission","controls"):
+                if kind in request:
+                    recipe[kind] = request[kind]
 
             def donor_data(name):
                 return read_data(_original(root.parent,name))
 
+            # All ranges refer to the unmodified recipient, even after the
+            # first component has changed the effective spring rate.
+            stock = garagerates.describe(data) if request.keys() & set(garagerates.KINDS) else None
             for kind in garagerates.KINDS:
                 if kind in request:
-                    garagerates.apply(data,request[kind],root.name,donor_data,kind)
+                    garagerates.apply(data,request[kind],root.name,donor_data,kind,recipe.get("stance"),stock)
                     recipe[kind] = request[kind]
-        if "stance" in request:
-            recipe["stance"] = garagesuspension.validate(data, request["stance"])
-            if request.get("exportMode") == "physics":
+                    # Re-exporting the same donor choices must not reuse a mass-only copy.
+                    recipe["suspensionVersion"] = 3
+            if "stance" in recipe:
                 garagesuspension.apply_physics(data, recipe["stance"])
                 recipe["stancePhysics"] = True
         if "paint" in request:
@@ -666,11 +922,14 @@ def install(ac, request):
             layers = garagepaint.validate(request["paint"], geometry)
             if layers:
                 recipe["paint"] = layers
+                recipe["panelVersion"] = 1
             if layers or request["paint"].get("brakes"):
                 # Previously installed variants baked dark stock pigments into the new colour.
                 recipe["tintVersion"] = 2
-            if not visual_only and "compound" in request["paint"]:
-                recipe["compound"] = request["paint"]["compound"]
+            if not visual_only:
+                for key in ("compound", "tyreSetup"):
+                    if key in request["paint"]:
+                        recipe[key] = request["paint"][key]
             if "treads" in request["paint"]:
                 paths = _tread_paths(root, request["paint"]["treads"])
                 recipe["treads"] = request["paint"]["treads"]
@@ -692,6 +951,7 @@ def install(ac, request):
                 recipe["sidewalls"] = garagesidewall.selections(request["paint"]["sidewalls"])
             if "rims" in request["paint"]:
                 recipe["rims"] = request["paint"]["rims"]
+                recipe["rimFitVersion"] = 2  # Separate rotor-aware swaps from bead-only copies.
                 paths = _rim_paths(root, recipe["rims"])
                 recipe["rimSources"] = {p.parent.name: _rim_revision(p) for p in set(paths.values())}
             if "caps" in request["paint"]:
@@ -699,57 +959,59 @@ def install(ac, request):
             if "rimPaint" in request["paint"]:
                 recipe["rimPaint"] = garagerims.validate_paint(request["paint"]["rimPaint"], recipe.get("rimSources", {}),
                                                              recipe.get("rims", {}))
-        digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
-        for file in sorted(data):
-            digest.update(data[file])
-        for key in keys:
-            digest.update((garageparts.ASSETS / (key + ".glb")).read_bytes())
-        target, reuse = _destination(ac, request, recipe, digest)
+        if bench_model is not None:
+            if headless:
+                _bench_driver(data)
+            # FMOD events and data.acd both depend on the final folder name.
+            target = root.parent / ("m2l_bench_" + uuid.uuid4().hex[:16])
+            reuse, number, title = False, None, _model_title(root) + " · Test bench"
+        else:
+            digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
+            for file in sorted(data):
+                digest.update(data[file])
+            for key in keys:
+                digest.update((garageparts.ASSETS / (key + ".glb")).read_bytes())
+            target, reuse = _destination(ac, request, recipe, digest)
+            group = _build_numbers(root.parent).get(root.name, {})
+            number = next((n for n, (model, _, _) in group.items() if model == target.name), _free_number(group))
+            title = _build_title(_model_title(root), number, visual_only)
         name = target.name
-        labels = [key.upper() if key == "gt" else key.title() for key in keys]
-        if visual_only:
-            labels.insert(0, "Visuals only")
-        if info:
-            labels.append(f"{info['final']:.2f}")
-        if "paint" in recipe:
-            first = recipe["paint"][0]["coat"]
-            labels.append(first["finish"].title()+" "+first["color"])
-        if "compound" in recipe:
-            tyres = garagesize.compounds(data)
-            labels.append(tyres["compounds"][tyres["compound"]]["name"])
-        if recipe.get("treads"):
-            labels.append("Tread")
-        if recipe.get("sizes"):
-            labels.append("Wheel size")
-        if recipe.get("caps"):
-            labels.append("Caps")
-        if recipe.get("rims"):
-            labels.append("Rims")
-        if "engine" in recipe:
-            labels.append("Engine swap" if recipe["engine"]["source"] != root.name else "Engine tune")
-        if recipe.get("springs"):
-            labels.append("Springs")
-        if recipe.get("dampers"):
-            labels.append("Dampers")
-        if recipe.get("bars"):
-            labels.append("Anti-roll bars")
-        for kind in ("travel","heave"):
-            if recipe.get(kind):
-                labels.append(kind.title())
-        if recipe.get("stance"):
-            labels.append("Stance")
-        if recipe.get("brakes"):
-            labels.append("Brakes")
-        if recipe.get("sidewalls"):
-            labels.append("Sidewalls")
-        car = json.loads((root / "ui/ui_car.json").read_text(encoding="utf-8-sig"), strict=False)
-        title = str(car.get("name") or root.name) + " · " + " / ".join([*labels, skin.replace("_", " ")])
-        if not reuse:
+        result = dict(id=name, name=title, source=root.name)
+        if reuse:
+            result["revision"] = hashlib.sha256((target / "map2lap_garage.json").read_bytes()).hexdigest()
+        else:
             with tempfile.TemporaryDirectory(dir=root.parent, prefix=".m2l-garage-") as tmp:
                 stage = Path(tmp, name)
-                _write_copy(ac, root, stage, skin, keys, data, title, recipe)
+                _write_copy(ac, root, stage, skin, keys, data, title, recipe, number)
+                # Use the exact staged receipt, including platform-specific line endings.
+                revision = hashlib.sha256((stage / "map2lap_garage.json").read_bytes()).hexdigest()
+                result["revision"] = revision
+                if "replace" in request:
+                    geometry = _url(root.name, "geometry", r=_stamp(_main(root)))
+                    result["draft"] = _saved_build(recipe, geometry, revision)
                 _publish(ac, stage, target, request)
-        return dict(id=name, name=title)
+        return result
+
+
+def remove_bench_car(record):
+    """Remove only the intact draft recorded for this Play session, even after a browser exit."""
+    try:
+        folder = Path(record["folder"])
+        marker = folder / "map2lap_garage.json"
+        if (not BENCH_ID.fullmatch(folder.name) or folder.parent.name != "cars" or folder.parent.parent.name != "content"
+                or folder.is_symlink() or folder.is_junction() or marker.is_symlink() or not marker.is_file()):
+            return
+        raw = marker.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != record["revision"]:
+            return
+        receipt = json.loads(raw)
+        if receipt.get("bench") != folder.name or _contents(folder, None) != receipt["contents"]:
+            return
+        with tempfile.TemporaryDirectory(dir=folder.parent, prefix=".m2l-bench-remove-") as tmp:
+            folder.rename(Path(tmp, folder.name))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # A foreign modification or an open handle must not block race.ini recovery.
+        return
 
 
 def delete(ac, model):

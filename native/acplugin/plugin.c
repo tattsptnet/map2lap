@@ -190,6 +190,7 @@ static const wchar_t *race_gate(bool allow_circuit, bool allow_online) {
 #include "spacing.h"
 #include "open_finish.h"
 #include "probe.h"
+#include "bench.h"
 
 typedef struct {
     const wchar_t *name;
@@ -211,6 +212,7 @@ static Feature features[] = {
 
 EXPORT bool acpInit(void *host) {
     acp_host = host;
+    bench_init();
     unsigned char *base = GetModuleHandleW(L"acs.exe");
     bool known = known_image(base);
     for (size_t i = 0; i < COUNT(features); ++i) {
@@ -239,10 +241,12 @@ EXPORT bool acpGetName(wchar_t *out) {
 EXPORT bool acpUpdate(const void *player, float dt) {
     (void)player;
     probe_update(dt);
+    bench_update();
     return true;
 }
 
 EXPORT bool acpShutdown(void) {
+    bench_close();
     bool ok = true;
     for (size_t i = COUNT(features); i > 0; --i) {
         Feature *part = features + i-1;

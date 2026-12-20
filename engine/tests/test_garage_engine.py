@@ -83,9 +83,19 @@ class EngineTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.copy(engine=edit)
 
+    def test_triple_torque_round_trip_keeps_individual_points_and_turbo_limits(self):
+        edit = dict(source="car_b", torque=300, points={"2500":225,"8000":300})
+        copy = self.copy(engine=edit)
+        data = g.read_data(copy)
+        self.assertEqual(data["power.lut"].splitlines(),[b"-250|40",b"0|50",b"2500|225",b"5000|600",b"8000|240"])
+        self.assertEqual(g._draft(copy)["engine"],edit)
+        self.assertEqual(data["engine.ini"],g.read_data(self.donor)["engine.ini"])
+        data = data | {"engine.ini":data["engine.ini"].replace(b"MAX_BOOST=1.5",b"MAX_BOOST=2")}
+        self.assertEqual(g.garageengine.describe(data)["maxBoost"],150)
+
     def test_invalid_engine_requests(self):
         for changes in (dict(source="../"),dict(source=self.root.name,boost=110),dict(boost=151),dict(torque=True),
-                        dict(torque=200),dict(points={"3000":110}),dict(points={"0":110}),dict(points={"5000":-1}),
+                        dict(torque=301),dict(points={"5000":301}),dict(points={"3000":110}),dict(points={"0":110}),dict(points={"5000":-1}),
                         dict(limiter=1000),dict(limiter=8000),dict(files={}),dict(source="missing")):
             with self.subTest(changes), self.assertRaises((ValueError,FileNotFoundError)):
                 self.copy(engine=dict(source="car_b") | changes)

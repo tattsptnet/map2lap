@@ -1,0 +1,10 @@
+.wrap { anchor-scope: --term; }
+.term { anchor-name: --term; cursor: help; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+.term:is(:hover,:focus-visible) { color: var(--accent); text-decoration-color: currentColor; }
+.tip:popover-open {
+  position: fixed; inset: auto; margin: 8px; position-anchor: --term; position-area: left;
+  position-visibility: anchor-visible; position-try-fallbacks: bottom span-right, top span-right;
+  width: min(250px, 85vw); padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--raised); box-shadow: var(--shadow); color: var(--text); white-space: normal;
+  font: 400 13px/1.45 system-ui, sans-serif; text-align: left; pointer-events: none;
+}

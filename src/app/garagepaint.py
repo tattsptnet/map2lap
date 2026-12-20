@@ -16,7 +16,7 @@ def validate(paint, geometry):
         raise ValueError("Car geometry changed. Reload the Garage.")
     layers = paint.get("layers")
     if not isinstance(layers, list) or not (layers or "compound" in paint or any(
-            paint.get(k) for k in ("sidewalls", "rims", "caps", "sizes", "treads", "brakes"))):
+            paint.get(k) for k in ("sidewalls", "rims", "caps", "sizes", "treads", "brakes", "tyreSetup"))):
         raise ValueError("Choose a paint surface")
     return validate_layers(layers)
 
@@ -236,8 +236,54 @@ def _component_regions(key, group, parts, layout):
     return rows
 
 
-def regions(groups, layout, materials, rims=(), nodes=None):
-    """Paintable parts and subregions as [local piece, role, index runs] for each visible batch. Pure."""
+def _panels(entries, additions, i, start, zone, verts, faces, seed):
+    """Keep the original body and roof slots and queue additional paint patches."""
+    from app import garagepanels
+    patches, roof = garagepanels.divide(verts, faces, seed)
+    if seed is None or seed.all():
+        masks = [("roof" if seed is not None else zone, np.ones(len(faces),bool))]
+    elif roof.any() and not roof.all():
+        masks = [(zone, ~roof), ("roof", roof)]
+    else:
+        # A shallow insert may lie wholly on one side of the improved border.
+        # Keep both old IDs addressable, preferring a complete authored patch.
+        label = "roof" if roof.all() else zone
+        if patches.min() == patches.max():
+            entries.append([i, label, _runs(start, ~seed)])
+            entries.append([i, label, _runs(start, seed), None, None, dict(paired=True)])
+            return
+        overlap = np.bincount(patches[seed])
+        seed = patches == np.argmax(overlap)
+        masks = [(label, ~seed), (label, seed)]
+    for name, mask in masks:
+        ids, counts = np.unique(patches[mask],return_counts=True)
+        parent = len(entries)
+        for j, k in enumerate(np.argsort(-counts,kind="stable")):
+            row = [i,name,_runs(start,mask & (patches == ids[k]))]
+            if j:
+                additions.append((parent,row))
+            else:
+                entries.append(row)
+
+
+def partition(groups, layout, materials, rims, nodes, pivots):
+    """Paint ranges and IDs shared by the preview and exporter, including older draft IDs. Pure."""
+    additions = {}
+    paint = _regions(groups, layout, materials, rims, nodes, additions)
+    remaining = details(groups, layout, materials, paint, pivots)
+    cursor = sum(map(len,paint.values())) + sum(len(rows) for _,rows in remaining.values())
+    starts, offset = {}, 0
+    for key, entries in paint.items():
+        starts[key] = offset
+        offset += len(entries)
+        for parent,row in additions.get(key,()):
+            entries.append([*row,None,None,dict(id=cursor,parent=starts[key]+parent)])
+            cursor += 1
+    return paint, remaining, starts
+
+
+def _regions(groups, layout, materials, rims, nodes, additions):
+    """Collect extra patches separately so existing body, wheel and trim IDs stay stable."""
     xyz = np.vstack([v[:, :3] for group in groups.values() for v, _, _ in group])
     base, top = np.quantile(xyz, [.002, .998], axis=0, method="nearest")
     size = np.maximum(top-base, .001)
@@ -279,12 +325,12 @@ def regions(groups, layout, materials, rims=(), nodes=None):
                 xyz = verts[faces, :3]
                 zone = _panel(role, xyz, base, size)
                 roof = _roof(xyz, verts[faces, 3:6], base, size) if zone == "body" else None
-                if roof is None:
-                    entries.append([i, zone, [3*start, n]])
+                # A pair of panels needs at least two quads. Wheel batches
+                # have their own split into rotating and stationary parts.
+                if zone == "body" and not key[0] and (roof is not None or len(faces) >= 4):
+                    _panels(entries, additions.setdefault(key,[]), i, start, zone, verts, faces, roof)
                 else:
-                    if not roof.all():
-                        entries.append([i, zone, _runs(start, ~roof)])
-                    entries.append([i, "roof", _runs(start, roof)])
+                    entries.append([i, zone, [3*start, n]])
             start += n//3
         if entries:
             if kind == "rims" and _additional_rim(materials[key[2]].name):

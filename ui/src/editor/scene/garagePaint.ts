@@ -1,12 +1,12 @@
-import {validSizes, type Sizes} from "./garageSize";
+import {validSizes, type Axle, type Sizes} from "./garageSize";
 import type {Wheel} from "./raceCarAssets";
 import type {Role} from "./garageLayout";
 
 export type PaintZone = Role | "roof" | "carbon" | "grille" | "front_mesh" | "rear_mesh" | `trim:${Role}`;
-export type PaintRange = [piece: number, zone: PaintZone, runs: number[], hardware?:string, axle?:string];
+export type PaintRange = [piece: number, zone: PaintZone, runs: number[], hardware?:string | null, axle?:string | null, panel?:{id?:number; parent?:number; paired?:boolean}];
 export type RimArea = "main" | "hub" | "outer";
 export type FittedPiece = {index: number; revision: string; color?: string | null};
-export type PaintRegion = {tint?:boolean; solid?:string; slat?:boolean; span?:number; centreX?:number; hardware?:string; axle?:string; tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
+export type PaintRegion = {peer?:number; parent?:number; tint?:boolean; solid?:string; slat?:boolean; span?:number; centreX?:number; hardware?:string; axle?:string; tread?: boolean; size?: Wheel["size"]; fitted?: FittedPiece; piece: number; zone: PaintZone; material: number; corner?: Wheel["corner"]; area?: RimArea; centre?: number; sidewall?: boolean};
 /** Order panels by size without changing their saved region IDs. Pure. */
 export function panelParts(members: number[], regions: PaintRegion[]) {
   const size = (id:number) => regions[id]?.span ?? 0;
@@ -41,6 +41,23 @@ function validBrakes(brakes: Brakes) {
     Object.entries(brakes).every(([key, value]) => key === "source" ? typeof value === "string" && !!value :
       (key === "discs" || key === "calipers") && !!value && typeof value === "object" && Object.keys(value).length > 0 &&
       Object.entries(value).every(([side, color]) => ["LF","RF","LR","RR"].includes(side) && /^#[a-f0-9]{6}$/i.test(color)));
+}
+
+// Match garagesize.TYRE_RANGES. Only overrides are saved, so unedited fields still track width and mass.
+export const tyreRanges = {
+  FZ0:[100,15000,1], DX_REF:[.1,3,.001], DY_REF:[.1,3,.001],
+  LS_EXPX:[.0001,.9999,.0001], LS_EXPY:[.0001,.9999,.0001],
+} as const;
+export type TyreField = keyof typeof tyreRanges;
+export type TyreSetup = Partial<Record<Axle,Partial<Record<TyreField,number>>>>;
+
+function validTyreSetup(setup:TyreSetup) {
+  return !!setup && Object.keys(setup).length > 0 && Object.entries(setup).every(([axle,row]) =>
+    (axle==="F" || axle==="R") && !!row && Object.keys(row).length > 0 && Object.entries(row).every(([key,value])=>{
+      if (!Object.hasOwn(tyreRanges,key) || !Number.isFinite(value)) return false;
+      const [min,max] = tyreRanges[key as TyreField];
+      return value >= min && value <= max;
+    }));
 }
 
 export type CompoundChoice = number | {model: string; index: number};
@@ -123,7 +140,7 @@ export function savedCoats(raw: string): Finish[] {
 }
 
 /** A saved assignment refers to the same geometry revision and the same regions only. */
-export function readPaint(raw: string, geometry: string, count: number, skin: string, skins: string[]) {
+export function readPaint(raw: string, geometry: string, count: number, skin: string, skins: string[], regions: PaintRegion[] = []) {
   try {
     const data = JSON.parse(raw);
     if (data.version !== 1 || data.geometry !== geometry || !Array.isArray(data.layers)) return null;
@@ -135,6 +152,11 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
         coats[id] = coat;
       }
     }
+    // A pre-split coat covered every child. A restored child in a new draft
+    // must stay stock even if its parent is still painted.
+    if (!data.panelVersion) regions.forEach(({parent},id) => {
+      if (parent != null && coats[parent]) coats[id] ??= coats[parent];
+    });
     // Old generated pattern IDs are not installed car IDs. Keep the rest of the draft.
     const treads: Treads = data.treadSources ?? {};
     if (typeof treads !== "object" || Array.isArray(treads) || Object.entries(treads).some(([corner, model]) =>
@@ -145,6 +167,8 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
       if (!Number.isInteger(index) || index < 0 || (typeof compound !== "number" &&
           (typeof compound.model !== "string" || !compound.model || Object.keys(compound).length !== 2))) return null;
     }
+    const tyreSetup: TyreSetup | undefined = data.tyreSetup;
+    if (tyreSetup !== undefined && !validTyreSetup(tyreSetup)) return null;
     const brakes: Brakes | undefined = data.brakes;
     if (brakes !== undefined && !validBrakes(brakes)) return null;
     const sizes: Sizes = data.sizes ?? {};
@@ -182,9 +206,9 @@ export function readPaint(raw: string, geometry: string, count: number, skin: st
     }
     // Existing drafts used the currently selected skin. Pin it before the first livery change.
     const base = data.skin ?? skin;
-    if (!skins.includes(base) || (!brakes && compound === undefined &&
+    if (!skins.includes(base) || (!brakes && !tyreSetup && compound === undefined &&
       [sizes, coats, sidewalls, rims, caps, treads].every(group => !Object.keys(group).length))) return null;
-    return {coats, sizes, caps, treads, brakes, compound, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
+    return {coats, sizes, caps, treads, brakes, compound, tyreSetup, rimPaint, rims: rims as Rims, sidewalls: sidewalls as Sidewalls, skin: base as string, active: data.active !== false};
   } catch { return null; }
 }
 

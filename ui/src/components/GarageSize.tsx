@@ -17,16 +17,18 @@ function Fit({seats, edit}: {seats: Dimensions[]; edit: SizeChange}) {
   </span>;
 }
 
-function widthNote(width: number, change: number, limit: number) {
+function widthNote(width: number, reference: number, limit: number) {
   if (!limit) return "Width leaves the load response unchanged";
-  const ratio = Math.log((width + change) / width);
+  if (width===reference) return "Original compound width";
+  const ratio = Math.log(width / reference);
   if (Math.abs(ratio) <= limit) return "Estimated load response";
-  return "Estimated load response capped at "+Math.round(width*Math.exp(Math.sign(ratio)*limit))+" mm";
+  return "Estimated load response capped at "+Math.round(reference*Math.exp(Math.sign(ratio)*limit))+" mm";
 }
 
-export function GarageSize({regions, sizes, set, focus, nominal, widthLimits}: {
+export function GarageSize({regions, sizes, set, focus, nominal, widthLimits, donorWidths}: {
   nominal?: Compound["sizes"];
   widthLimits?: Compound["widthLimits"];
+  donorWidths?: Record<Axle,number>;
   regions: PaintRegion[]; sizes: Sizes; set: (axle: Axle, edit?: SizeChange) => void; focus: (axle: Axle) => void;
 }) {
   const wheels = new Map<Corner,Dimensions>();
@@ -58,7 +60,8 @@ export function GarageSize({regions, sizes, set, focus, nominal, widthLimits}: {
             </label>;
           })}
           {size.track != null && <span className={styles.help}>Track width {Math.round((size.track - 2*edit.offset)*1000)/1000} mm</span>}
-          {!!edit.width && widthLimits && <span className={styles.help}>{widthNote(size.width, edit.width, widthLimits[axle])}</span>}
+          {(!!edit.width || donorWidths?.[axle]!=null && donorWidths[axle]!==size.width) && widthLimits &&
+            <span className={styles.help}>{widthNote(size.width+edit.width, donorWidths?.[axle] ?? size.width, widthLimits[axle])}</span>}
         </>}
       </div>;
     })}

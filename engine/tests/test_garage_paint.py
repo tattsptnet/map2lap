@@ -53,6 +53,73 @@ class GaragePaintTest(unittest.TestCase):
         self.root = make_e30(self.ac)
         panels(self.root)
 
+    def test_roof_follows_the_fold_instead_of_cutting_diagonals(self):
+        from app import garagepanels
+        # The normal on the gutter is shared. Only one triangle of each
+        # sloping quad qualifies by height, even though both are below the fold.
+        verts = np.array([(x,y,z,0,1,0,0,0) for x,y in [(-.55,1),(.55,1),(.64,.77),(.7,.3)]
+                          for z in (-.6,0,.6)])
+        faces = np.array([face for a in (0,1,3,4,6,7) for face in ((a,a+1,a+3),(a+1,a+4,a+3))])
+        seed = verts[faces,1].mean(axis=1) > .89
+        self.assertEqual(seed.sum(),6)
+        _, roof = garagepanels.divide(verts, faces, seed)
+        np.testing.assert_array_equal(roof, np.arange(len(faces)) < 4)
+
+    def test_welded_body_panels_have_separate_coats_after_existing_detail_ids(self):
+        # The artist's seam between front and back disappears in the welded inspector.
+        for path in self.root.glob("*.kn5"):
+            model = kn5.read(path)
+            body = model["root"].children[0]
+            v = np.zeros(8, kn5.VERTEX)
+            v["pos"] = [(x,.45,z) for a,b in ((-1,0),(0,1)) for z in (a,b) for x in (-.8,.8)]
+            v["uv"] = [(x,y) for _ in range(2) for y in (0,1) for x in (0,1)]
+            body.vertices = v
+            body.indices = np.array([0,1,2, 4,5,6, 2,1,3, 6,5,7])
+            kn5.write(path,[(k,b) for k,_,b in model["textures"]],model["materials"],model["root"])
+        request = paint_request(self.ac,self.root.name,(BLUE,[2]))
+        raw,_ = garage.serve(self.ac,request["paint"]["geometry"])
+        size, = struct.unpack_from("<I",raw)
+        body, glass = json.loads(raw[4:4+size])
+        self.assertEqual(glass["detailStart"],1)
+        self.assertEqual(len(body["pieces"]),1)
+        self.assertEqual(len(body["paint"]),2)
+        self.assertEqual(body["paint"][1][5],dict(id=2,parent=0))
+        self.assertEqual([r[2] for r in body["paint"]],[[0,3,6,3],[3,3,9,3]])
+        out = garage.install(self.ac,request)
+        for path in (self.root.parent/out["id"]).glob("*.kn5"):
+            stock, painted, glass = kn5.read(path)["root"].children
+            self.assertEqual((stock.material,glass.material),(0,1))
+            self.assertNotEqual(painted.material,0)
+            self.assertEqual(len(painted.indices),6)
+            self.assertEqual(painted.vertices["pos"][:,2].min(),0)
+        draft,_ = garage.serve(self.ac,"/api/garage/"+out["id"]+"/draft")
+        self.assertEqual(draft["paint"]["panelVersion"],1)
+
+    def test_roof_does_not_leave_a_separate_paint_strip_on_the_window_lip(self):
+        from app import garagepanels
+        # The upper sheet ends at a UV seam. The rear window surround has
+        # a two millimetre horizontal return before turning downwards.
+        verts = np.array([(x,y,z,0,1,0,x,t) for y,z,t in
+                          [(1,-1,0),(1,0,1),(1,0,0),(1,.002,.01),(.5,.2,1)] for x in (-.5,.5)])
+        faces = np.array([[i,i+1,i+2] if j==0 else [i+2,i+1,i+3] for i in (0,4,6) for j in (0,1)])
+        labels, roof = garagepanels.divide(verts,faces,np.arange(6)<4)
+        self.assertEqual(len(np.unique(labels)),2)
+        np.testing.assert_array_equal(roof,np.arange(6)<2)
+
+    def test_split_vertex_buffer_alone_does_not_make_triangular_panels(self):
+        from app import garagepanels
+        verts = np.array([(x,1,z,0,1,0,x,z) for x,z in [(0,0),(1,0),(0,1),(0,1),(1,0),(1,1)]])
+        panels, _ = garagepanels.divide(verts,np.arange(6).reshape(2,3),None)
+        self.assertEqual(len(np.unique(panels)),1)
+
+    def test_mirrored_uv_halves_are_one_panel(self):
+        from app import garagepanels
+        verts = np.array([(x,1,z,0,1,0,u,v) for a,b in ((-1,0),(0,1)) for v,z in enumerate((0,1))
+                          for u,x in enumerate((a,b))])
+        faces = np.array([[0,1,2],[2,1,3],[4,5,6],[6,5,7]])
+        panels, _ = garagepanels.divide(verts,faces,None)
+        self.assertEqual(len(np.unique(panels)),1)
+
     def test_opaque_skin_recolours_pigment_and_preserves_carbon_and_print(self):
         from app import garagecoats
         props = [(k, v, (0, 0), (0, 0, 0), (0, 0, 0, 0)) for k,v in (("useDetail",1),("detailUVMultiplier",12))]
@@ -116,15 +183,41 @@ class GaragePaintTest(unittest.TestCase):
                 self.assertGreater(low[2],low[0])
                 self.assertGreater(high[2],high[0])
 
-    def test_carbon_diffuse_preserves_threads_unless_hardware_requests_full_coverage(self):
+    def test_solid_carbon_replaces_weave_and_disables_thread_normals_only(self):
         from app import garagecoats
-        mat = kn5.Material("EXT_Carbon", "ksPerPixel", 0, 0, 0, [], [("txDiffuse", 0, "carbon_diff.dds")])
+        props = [(k,v,(0,0),(0,0,0),(0,0,0,0)) for k,v in
+                 (("useDetail",1),("detailUVMultiplier",20),("detailNormalBlend",.5))]
+        mat = kn5.Material("EXT_Carbon","ksPerPixelMultiMap_NMDetail",0,0,0,props,
+                           [("txDiffuse",0,"base.dds"),("txNormal",1,"body_nm.dds"),
+                            ("txDetail",3,"carbon.dds"),("txNormalDetail",4,"carbon_nm.dds")])
+        coat = BLUE | dict(cover=True,flakes=50)
+        painted, images = garagecoats.material(mat,0,coat,lambda _: self.fail("Solid paint needs no weave"))
+        params = {k:v for k,v,*_ in painted.props}
+        self.assertEqual(params["detailNormalBlend"],0)
+        self.assertEqual(params["detailUVMultiplier"],46)
+        maps = {k:f for k,_,f in painted.maps}
+        self.assertEqual(maps["txNormal"],"body_nm.dds")
+        self.assertIn(maps["txDetail"],dict(images))
+        with Image.open(BytesIO(dict(images)[maps["txDiffuse"]])) as image:
+            self.assertEqual(image.getpixel((0,0)),(255,255,255,0))
+        self.assertEqual(garagecoats.read_coat(painted.name),coat)
+
+    def test_carbon_diffuse_preserves_threads_unless_full_coverage_is_selected(self):
+        from app import garagecoats
+        mat = kn5.Material("EXT_Carbon", "ksPerPixelNM", 0, 0, 0, [],
+                           [("txDiffuse", 0, "carbon_diff.dds"),("txNormal",1,"carbon_diff_NM.dds")])
         weave = Image.new("RGBA", (4,4), (32,32,32,200))
         weave.putpixel((0,0), (0,0,0,7))
         raw = BytesIO()
         weave.save(raw,"DDS")
         for coat, alpha in ((BLUE, 7), (BLUE | dict(cover=True), 255)):
-            _, images = garagecoats.material(mat,0,coat,lambda _:raw.getvalue())
+            finish, images = garagecoats.material(mat,0,coat,lambda _:raw.getvalue())
+            normal = dict((k,f) for k,_,f in finish.maps)["txNormal"]
+            if coat.get("cover"):
+                with Image.open(BytesIO(dict(images)[normal])) as flat:
+                    self.assertEqual(flat.getpixel((0,0)),(128,128,255,255))
+            else:
+                self.assertEqual(normal,"carbon_diff_NM.dds")
             with Image.open(BytesIO(images[0][1])) as painted:
                 self.assertEqual(painted.getpixel((0,0))[3], alpha)
                 if alpha == 7:

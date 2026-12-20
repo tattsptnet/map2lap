@@ -357,7 +357,27 @@ def _remove_session_files(record):
         folder.rmdir()
 
 
-def prepare_session(path, ini, *, password=None, precipitation=None, disabled_assists=(), shuffle=None, live_folder=None):
+def _headless_block(token):
+    """CSP override owned by a single automatic bench run. Pure."""
+    return ("\r\n; Map2Lap bench "+token+"\r\n[HEADLESS_MODE]\r\nACTIVE=1\r\nENABLED=1\r\n").encode("ascii")
+
+
+def _restore_display(path, record):
+    """Remove only our CSP override, preserving any other edits during the run."""
+    general = path.parent/"extension/general.ini"
+    if not general.is_file():
+        return
+    raw = general.read_bytes()
+    block = _headless_block(record["token"])
+    if block in raw:
+        clean = raw.replace(block, b"", 1)
+        if clean or record["exists"]:
+            _write(general, clean)
+        else:
+            general.unlink()
+
+
+def prepare_session(path, ini, *, password=None, precipitation=None, disabled_assists=(), shuffle=None, live_folder=None, bench_car=None):
     """Back up race.ini and install a temporary session with its requested weather and driving assists."""
     from app import weather
     with _files:
@@ -367,6 +387,15 @@ def prepare_session(path, ini, *, password=None, precipitation=None, disabled_as
         data = _ini_bytes(ini)
         saved = dict(original=base64.b64encode(original).decode() if original is not None else None, started=time.time(),
                      digest=hashlib.sha256(data).hexdigest(), secret=hashlib.sha256(password.encode()).hexdigest() if password else None)
+        if bench_car and ini.get("RACE", "__MAP2LAP_HEADLESS", fallback="") == "1":
+            general = path.parent/"extension/general.ini"
+            original_cfg = general.read_bytes() if general.exists() else b""
+            if re.search(rb"(?im)^\s*\[HEADLESS_MODE\]", original_cfg):
+                raise Refused("A separate CSP headless configuration is already active.")
+            token = ini["RACE"]["__MAP2LAP_BENCH"]
+            saved["headless"] = dict(token=token, exists=general.exists())
+        if bench_car:
+            saved["bench_car"] = bench_car
         if live_folder:
             # Only the session's own files. A user file added mid-drive keeps its parent.
             saved["live"] = dict(folder=str(live_folder), files=[
@@ -400,6 +429,9 @@ def prepare_session(path, ini, *, password=None, precipitation=None, disabled_as
                 _write(ext / script, source)
                 before = config.read_bytes() if config.exists() else b""
                 _write(config, before + _weather_block(script))
+            if "headless" in saved:
+                general.parent.mkdir(exist_ok=True)
+                _write(general, original_cfg + _headless_block(token))
             _write(path, data)
         except OSError:
             restore(path)
@@ -413,6 +445,8 @@ def restore(path):
         if not backup.is_file():
             return
         saved = json.loads(backup.read_bytes())
+        if "headless" in saved:
+            _restore_display(path, saved["headless"])
         if "assists" in saved:
             _restore_assists(path.with_name("assists.ini"), saved["assists"], saved.get("assist_keys", _DAMAGE_FUEL))
         if saved.get("weather"):
@@ -441,6 +475,9 @@ def restore(path):
                 stream = io.StringIO()
                 ini.write(stream, space_around_delimiters=False)
                 _write(path, stream.getvalue().encode())
+        if saved.get("bench_car"):
+            from app import garage
+            garage.remove_bench_car(saved["bench_car"])
         backup.unlink()
 
 

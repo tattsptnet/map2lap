@@ -1,0 +1,14 @@
+.settings { display: grid; gap: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.line { display: flex; align-items: center; gap: 7px; min-height: 20px; }
+.line strong { font-size: 15px; margin-right: auto; }
+.line small { font-size: 11px; color: var(--muted); margin-right: auto; }
+.settings .line button { font-size: 12px; color: var(--accent); font-weight: 600; }
+.settings .line button:hover { text-decoration: underline; }
+.settings .control button { font-size: 17px; width: 22px; line-height: 20px; }
+.line output { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.control { display: grid; gap: 3px; }
+.control input { height: 13px; cursor: pointer; }
+.settings .axles button { padding: 6px; }
+@media (max-height: 790px) {
+  .settings { gap: 8px; padding-top: 10px; }
+}

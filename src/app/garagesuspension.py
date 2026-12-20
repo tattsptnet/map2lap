@@ -23,6 +23,25 @@ def _adjustable(setup, name):
         return False
 
 
+def _geometry(section):
+    """Get the independent axle's linkage points in AC metres for the static preview. Pure."""
+    kind = section.get("TYPE")
+    if kind not in ("DWB", "STRUT"):
+        return None
+    fields = dict(bottomFront="WBCAR_BOTTOM_FRONT", bottomRear="WBCAR_BOTTOM_REAR",
+                  bottom="WBTYRE_BOTTOM", rack="WBCAR_STEER", steer="WBTYRE_STEER")
+    if kind == "DWB":
+        fields.update(topFront="WBCAR_TOP_FRONT", topRear="WBCAR_TOP_REAR", top="WBTYRE_TOP")
+    else:
+        fields.update(strutCar="STRUT_CAR", strutTyre="STRUT_TYRE")
+    try:
+        points = {key: garagephysics._xyz(section[field]) for key, field in fields.items()}
+        return dict(type=kind, camber=garagephysics._number(section["STATIC_CAMBER"]),
+                    toe=garagephysics._number(section["TOE_OUT"]), **points)
+    except (KeyError, ValueError):
+        return None
+
+
 def _axle(suspension, setup, axle):
     """Read the stock axle and identify controls defined for either or both sides. Pure."""
     values, controls = {}, {}
@@ -49,8 +68,11 @@ def _axle(suspension, setup, axle):
         left, right = (_adjustable(setup, prefix+"_"+side+axle[0]) for side in "LR")
         if left or right:
             controls[key] = "both" if left and right else "left" if left else "right"
-    return dict(type=suspension[axle].get("TYPE", ""), values=values, setup=controls,
-                controls=_controls(suspension, axle, values))
+    result = dict(type=suspension[axle].get("TYPE", ""), values=values, setup=controls,
+                  controls=_controls(suspension, axle, values))
+    if geometry := _geometry(suspension[axle]):
+        result["geometry"] = geometry
+    return result
 
 
 def read_setup(data):
@@ -75,9 +97,10 @@ def describe(data):
     return dict(suspension=axles) if any(a["values"] for a in axles.values()) else {}
 
 
-# Deltas about stock, shared with the Garage controls. Beyond a large spring
-# drop or several degrees of alignment the rigid upright preview loses meaning.
-LIMITS = {"height":80, "camber":6, "toe":1.5}
+# Physical corrections can exceed the requested angle. Returning a wheel with
+# +12° of bump camber to -30° needs -42°. Reject folded or extreme corrections.
+LIMITS = {"height":80, "camber":60, "toe":15}
+TARGETS = {"camber":30, "toe":5}
 AXLES = {"F":"FRONT", "R":"REAR"}
 
 
@@ -120,24 +143,38 @@ def _controls(suspension, axle, values):
     return result
 
 
-def validate(data, stance):
-    """Check all submitted axle deltas against the receiving car. Pure."""
+def validate(data, stance, *, visual=False):
+    """Check axle corrections and optional resting targets against the receiving car. Pure."""
     specs = describe(data).get("suspension", {})
     if not isinstance(stance, dict) or not stance or not specs:
         raise ValueError("Missing suspension settings")
     for key, edit in stance.items():
-        if key not in AXLES or not isinstance(edit, dict) or edit.keys() != LIMITS.keys():
+        if key not in AXLES or not isinstance(edit, dict) or edit.keys()-{"target"} != LIMITS.keys():
             raise ValueError("Invalid stance settings")
         controls = specs[AXLES[key].lower()]["controls"]
-        for field, value in edit.items():
-            if (type(value) not in (int,float) or not -LIMITS[field] <= value <= LIMITS[field]
+        for field, limit in LIMITS.items():
+            value = edit[field]
+            if (type(value) not in (int,float) or not -limit <= value <= limit
                     or (value and field not in controls)):
                 raise ValueError("Unsupported suspension adjustment")
+        if "target" in edit:
+            target = edit["target"]
+            if (visual or not isinstance(target,dict) or not target or any(
+                    field not in controls or field not in TARGETS or type(value) not in (int,float)
+                    or not -TARGETS[field] <= value <= TARGETS[field] for field,value in target.items())):
+                raise ValueError("Invalid wheel alignment target")
     return stance
 
 
+def remove_setup(data, controls):
+    """Remove only matching AC setup sections so their click ranges cannot clamp a chosen setting."""
+    if controls and "setup.ini" in data:
+        pattern = rf"(?ims)^[ \t]*\[{controls}\].*?(?=^[ \t]*\[|\Z)"
+        data["setup.ini"] = re.sub(pattern.encode(), b"", data["setup.ini"])
+
+
 def apply_physics(data, stance):
-    """Apply validated deltas to the copy's suspension data, retaining the car's setup definitions."""
+    """Apply validated corrections to the copy, leaving unedited AC adjusters available."""
     cfg = garagephysics.ini(data, "suspensions")
 
     def add(section, key, delta):
@@ -146,6 +183,7 @@ def apply_physics(data, stance):
 
     for key, edit in stance.items():
         axle = AXLES[key]
+        target = edit.get("target", {})
         if edit["height"]:
             # When a central spring carries the entire axle its two wheel
             # rates are zero. With parallel springs move both rest lengths.
@@ -153,12 +191,18 @@ def apply_physics(data, stance):
             has_central = cfg.has_option(central, "ROD_LENGTH")
             if not has_central or (cfg.has_option(axle,"ROD_LENGTH") and cfg.getfloat(axle,"SPRING_RATE", fallback=0)):
                 add(axle, "ROD_LENGTH", edit["height"]/1000)
+                remove_setup(data, "ROD_LENGTH_[LR]"+key)
             if has_central:
                 add(central, "ROD_LENGTH", edit["height"]/1000)
+                remove_setup(data, "ROD_LENGTH_H"+key)
         if edit["camber"]:
             add(axle, "STATIC_CAMBER", edit["camber"])
         if edit["toe"]:
             add(axle, "TOE_OUT", _toe_change(cfg[axle], edit["toe"]))
+        if edit["camber"] or "camber" in target:
+            remove_setup(data, "CAMBER_[LR]"+key)
+        if edit["toe"] or "toe" in target:
+            remove_setup(data, "TOE_OUT_[LR]"+key)
 
 
 def pose(root, pivots, stance, main):

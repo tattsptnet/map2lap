@@ -45,7 +45,7 @@ from app import (acplugin, ailanejobs, builtroad, csp, debugapp, feedback, mapca
                  trackdetail, trackinspect, trackpaint, trackview, updater, version, weather)
 from app.paths import ROOT, SRC  # noqa: E402
 from track import songpresets  # noqa: E402
-from app import garage, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
+from app import garage, garagebench, garagesidewall, musicsource, musictrack, multiplayer, official, racecarassets, raceview, sitefeed  # noqa: E402
 from app import kunosimport, kunostracks, kunosview, lobby, lobbydigest, lobbyfresh  # noqa: E402
 from server_editor import EditorHandlers, IMAGE_TYPES  # noqa: E402
 from server_library import LibraryHandlers, MATERIAL_UPLOADS  # noqa: E402
@@ -601,9 +601,11 @@ def car_name(model):
 def cars():
     """Installed cars with skins, identifying Garage copies by their export receipt."""
     root = os.path.join(settings.ac_path(), "content", "cars")
-    out = [{"id": d, "name": car_name(d), "edited": os.path.isfile(os.path.join(root, d, "map2lap_garage.json"))}
+    entries = garage.build_entries(Path(root))
+    out = [{"id": d, "edited": os.path.isfile(os.path.join(root, d, "map2lap_garage.json")),
+            **(entries.get(d) or {"name": car_name(d)})}
            for d in (os.listdir(root) if os.path.isdir(root) else [])
-           if os.path.isdir(os.path.join(root, d, "skins"))]
+           if os.path.isdir(os.path.join(root, d, "skins")) and not garage.is_bench_copy(Path(root, d))]
     return sorted(out, key=lambda c: c["name"].lower())
 
 
@@ -1231,16 +1233,62 @@ def shutdown():
     hosting.close()
 
 
-def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False, stock=False, disabled_assists=(), music_oncoming=False, live=None):
+def start_bench(body):
+    """Run an installed car on the Kunos 2 km straight in still, dry conditions."""
+    model = body.get("model") if isinstance(body, dict) else None
+    if not isinstance(model, str) or not model:
+        return 400, {"error": "Choose an installed car."}
+    mode, test = body.get("mode", "auto"), body.get("test", "full")
+    if mode not in ("auto", "manual") or test not in ("full", "zeroTo100", "fortyTo80", "brake80", "zeroTo200", "eightyTo160"):
+        return 400, {"error": "Choose a test bench driving mode and measurement."}
+    build = body.get("build")
+    if "build" in body and not isinstance(build, dict):
+        return 400, {"error": "Choose a valid test bench draft."}
+    if not csp.inspect(settings.ac_path()).get("enabled"):
+        return 409, {"error": "Enable CSP before starting the test bench."}
+    return play("ks_drag", 13, {}, model, session="practice", stock_layout="drag2000",
+                skin=body.get("skin") if build is None else None, grip="Optimum", bench=(mode, test, build))
+
+
+def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, timed, record=False, stock=False, disabled_assists=(), music_oncoming=False, live=None, bench=False):
     """Prepare the track and launch one AC session while status requests remain independent."""
     name = ini.get("RACE", "TRACK")
     live_folder = None
+    bench_car = None
     if not play_lock.acquire(blocking=False):
         return 409, {"error": "A drive is already being prepared"}
     try:
         with lock:
             if error := _play_blocker():
                 return 409, {"error": error}
+        ini.remove_option("RACE", "__MAP2LAP_HEADLESS")
+        if bench:
+            mode, test, draft = bench
+            # CSP 0.2.11 is the first build verified with the limited physics channel.
+            headless = mode == "auto" and (csp.inspect(ac).get("build") or 0) >= 3465
+            selected = ini["RACE"]["MODEL"]
+            if draft is not None or headless:
+                # Export under play_lock, outside the status lock. A continuation
+                # can select a livery that only exists on the original donor.
+                try:
+                    if headless:
+                        if not acplugin.install(ac):
+                            return 409, {"error":"Close Assetto Corsa before starting the bench."}
+                        ini["RACE"]["__MAP2LAP_HEADLESS"] = "1"
+                    skin = draft["skin"] if draft is not None else ini["RACE"]["SKIN"]
+                    if draft is None:
+                        copy = garage.bench_copy(ac, selected, skin)
+                    else:
+                        copy = garage.install(ac, draft, bench_model=selected, headless=headless)
+                except garage.InstallConflict as error:
+                    return 409, {"error": str(error)}
+                except (OSError, ValueError, KeyError, AttributeError, TypeError, EOFError,
+                        struct.error, configparser.Error, AssertionError, ImportError):
+                    return 400, {"error": "Could not prepare the draft for AC. Check the original car and its parts."}
+                bench_car = dict(folder=str(Path(ac, "content/cars", copy["id"])), revision=copy["revision"])
+                ini["RACE"].update(MODEL=copy["id"], SKIN=skin)
+                player = next(section for section in ini.sections() if section.upper() == "CAR_0")
+                ini[player]["SKIN"] = skin
         try:
             track_dir = os.path.dirname(track_file)
             shuffle = None
@@ -1291,13 +1339,13 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 except (OSError, UnicodeError) as error:
                     print(f"AC timing plugin could not be installed: {error}", flush=True)
             def start():
-                nonlocal live_folder
+                nonlocal live_folder, bench_car
                 if stock or disabled_assists or shuffle or ini.get("RACE", "__CM_CUSTOM_MODE", fallback="") == musictrack.TRAFFIC_MODE:
                     path = Path(race_file)
                     precipitation = Path(track_dir) if stock and effects and selected_weather["kind"] in ("rain", "snow") else None
                     multiplayer.prepare_session(path, ini, precipitation=precipitation, disabled_assists=disabled_assists,
-                                                shuffle=shuffle, live_folder=live_folder)
-                    live_folder = None  # The session receipt owns cleanup from here.
+                                                shuffle=shuffle, live_folder=live_folder, bench_car=bench_car)
+                    live_folder = bench_car = None  # The session receipt owns cleanup from here.
                     _start_temporary_session(ac, path, effects, shuffle[0] if shuffle else None)
                     return
                 with open(race_file, "w", encoding="utf-8") as f:
@@ -1305,6 +1353,16 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
                 system.start_ac(ac, weather_effects=effects)
             ini.remove_option("RACE", "__MAP2LAP_RECORDING")
             ini.remove_option("RACE", "__MAP2LAP_STAGE")
+            ini.remove_option("RACE", "__MAP2LAP_BENCH")
+            ini.remove_option("RACE", "__MAP2LAP_BENCH_EXPIRES")
+            ini.remove_option("RACE", "__MAP2LAP_BENCH_MODE")
+            ini.remove_option("RACE", "__MAP2LAP_BENCH_TEST")
+            if bench:
+                try:
+                    token = garagebench.launch(ac, race_file, ini, start, mode, test, model=selected)
+                    return 200, {"token": token, "model": selected}
+                except (OSError, ValueError, multiplayer.Refused) as error:
+                    return 409, {"error": str(error)}
             if record:
                 from app import recordingpractice
                 try:
@@ -1318,11 +1376,13 @@ def _launch_play(ac, track_file, race_file, ini, selected_weather, effects, *, t
     finally:
         if live_folder:
             shutil.rmtree(live_folder, ignore_errors=True)
+        if bench_car:
+            garage.remove_bench_car(bench_car)
         play_lock.release()
     return 200, {"ok": True}
 
 
-def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, skin=None,
+def play(name, clock=None, weather_options=None, car=None, *, session=None, laps=None, ai=None, grip=None, record=False, stock_layout=None, skin=None, bench=False,
          music_no_damage=False, music_no_fuel=False, music_traffic=False, music_oncoming=False, music_density="light", music_speed="default", music_balance=50,
          music_shuffle=False, music_off=False, music_live=None):
     """Drive the track in AC (My tracks and the Editor, "Play"): race.ini the way Content Manager writes it, with the last
@@ -1393,6 +1453,8 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     if stock:
         options = kunostracks.play_options(ac, name, stock_layout or "")
         if options is None:
+            if bench:
+                return 404, {"error": "The test bench requires the Kunos Drag 2000m layout in Assetto Corsa."}
             return 404, {"error": "This Kunos track or layout is not installed"}
         if session not in options["sessions"] or record:
             return 400, {"error": "This session is unavailable for the selected Kunos layout"}
@@ -1439,7 +1501,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
     _previous_best(ac, race_file, ini)
     player = next((section for section in ini.sections() if section.upper() == "CAR_0"), "CAR_0")
     model = play_car()[0] if car is None else (last_car() if car == "" else car)
-    if model and (model != ini.get("RACE", "MODEL") or skin is not None):
+    if model and (bench or model != ini.get("RACE", "MODEL") or skin is not None):
         skin = skin or next(iter(_car_skins(ac, model)), "")
         for k, v in (("MODEL", model), ("MODEL_CONFIG", ""), ("SKIN", skin)):
             ini.set("RACE", k, v)
@@ -1533,7 +1595,7 @@ def play(name, clock=None, weather_options=None, car=None, *, session=None, laps
 
     def launch():
         return _launch_play(ac, track_file, race_file, ini, selected_weather, effects, timed=not stock and (circuit or timed_route),
-                            record=record, stock=stock, disabled_assists=disabled_assists, music_oncoming=music_oncoming, live=music_live)
+                            record=record, stock=stock, disabled_assists=disabled_assists, music_oncoming=music_oncoming, live=music_live, bench=bench)
 
     if not stock and session == "race" and ai[0]:
         return ailanejobs.race(Path(track_file), circuit, lane_choice, launch)
@@ -2000,6 +2062,13 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in LOCAL_HOSTS:
                 return self._send(403, {"error": "Open Garage in Map2Lap"})
             try:
+                if urlsplit(self.path).path == "/api/garage/bench":
+                    token = parse_qs(urlsplit(self.path).query).get("token", [""])[0]
+                    try:
+                        result = garagebench.result(token)
+                    except ValueError as error:
+                        return self._send(404, {"error": str(error)})
+                    return self._send(200, result, headers={"Cache-Control": "no-store"})
                 body, mime = garage.serve(settings.ac_path(), self.path)
                 return self._send(200, body, mime, headers={"Cache-Control": "private, no-cache"})
             except (OSError, ValueError, KeyError, TypeError, struct.error, configparser.Error, AssertionError):
@@ -2232,11 +2301,21 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
             self._send(400, {"error": str(error)})
 
     def do_POST(self):
-        if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall", "/api/garage/caps"):
+        if self.path in ("/api/garage/preview", "/api/garage/export", "/api/garage/delete", "/api/garage/sidewall",
+                         "/api/garage/caps", "/api/garage/bench", "/api/garage/bench/start", "/api/garage/bench/cancel"):
             if not self._own_page():
                 return self._send(403, {"error": "Open Garage in Map2Lap"})
             try:
                 body = self._body()
+                if self.path.endswith(("/bench", "/bench/start")):
+                    return self._send(*start_bench(body))
+                if self.path.endswith("/bench/cancel"):
+                    try:
+                        return self._send(200, garagebench.cancel(body.get("token")))
+                    except ValueError as error:
+                        return self._send(404, {"error": str(error)})
+                    except OSError:
+                        return self._send(409, {"error": "Could not signal the test bench. Press Esc in AC."})
                 if self.path.endswith("/caps"):
                     return self._send(200, garage.cap_preview(settings.ac_path(), body))
                 if self.path.endswith("/sidewall"):
@@ -2247,7 +2326,12 @@ class Handler(EditorHandlers, LibraryHandlers, RoadToolHandlers, BaseHTTPRequest
                     deleting = self.path.endswith("/delete")
                     if system.running("acs.exe"):
                         action = "deleting" if deleting else "exporting"
-                        return self._send(409, {"error": f"Close Assetto Corsa before {action}"})
+                        if not deleting and isinstance(body, dict):
+                            if body.get("replace"):
+                                action = "saving"
+                            elif body.get("saveAs"):
+                                action = "saving a copy"
+                        return self._send(409, {"error": f"Close Assetto Corsa before {action}."})
                     if deleting:
                         return self._send(200, garage.delete(settings.ac_path(), body.get("model")))
                     return self._send(200, garage.install(settings.ac_path(), body))

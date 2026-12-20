@@ -280,8 +280,8 @@ def material(source, index, coat, read):
 
     # A spring can be a cylinder with gaps cut out by the diffuse alpha.
     cover = coat.get("cover") and not source.alpha_tested
-    # Suspension hardware can share a carbon atlas and explicitly requests a solid coat.
-    carbon = None if cover else garagepaint.carbon_slot(source)
+    weave = garagepaint.carbon_slot(source)
+    carbon = weave if not cover else None
 
     def diffuse(slot):
         raw = read(slots[slot]) if slot in slots and not cover else None
@@ -307,8 +307,19 @@ def material(source, index, coat, read):
     values = _values(coat)
     if pigment or carbon:
         del values["detailUVMultiplier"]  # Keep the original carbon weave scale.
+    if cover and weave == "txDetail" and "carbon" in slots.get("txNormalDetail", "").casefold():
+        # A second map can still show the fibres in reflections. Keep the panel's base normals.
+        values["detailNormalBlend"] = 0
     props = [(k, values.get(k, v), *rest) for k, v, *rest in source.props]
     images = [(filename, _dds(swatch))]
+    if cover and weave == "txDiffuse" and "txNormal" in slots and not params.get("nmObjectSpace"):
+        # Single-texture carbon can pair its diffuse with a tangent-space weave normal.
+        # Only flatten a matching pair, leaving unrelated geometry normals intact.
+        stem = slots["txDiffuse"].casefold().removesuffix(".dds")
+        if slots["txNormal"].casefold() == stem + "_nm.dds":
+            flat = name+"_flat.dds"
+            maps = [(k, pos, flat if k == "txNormal" else fn) for k, pos, fn in maps]
+            images.append((flat, _dds(Image.new("RGBA", (4, 4), (128, 128, 255, 255)))))
     if tyre and "txBlur" in slots:
         # AC blends to this texture as the wheel spins. Keep both normal maps and dirt intact.
         blur = name+"_blur.dds"

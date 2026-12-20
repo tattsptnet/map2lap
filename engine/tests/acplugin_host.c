@@ -7,6 +7,39 @@
 #define __declspec(x)
 #include "../../native/acplugin/plugin.c"
 
+static Bench channel;
+static bool quitting, test_bench;
+static unsigned long bytes;
+uint64_t GetTickCount64(void) { return 100; }
+void GetSystemTimeAsFileTime(uint64_t *now) { *now=0; }
+void PostQuitMessage(int code) { assert(test_bench && code==0); quitting=true; }
+void *OpenFileMappingW(unsigned long access, int inherit, const wchar_t *path) {
+    (void)access; (void)inherit; (void)path;
+    assert(test_bench);
+    return &channel;
+}
+void *MapViewOfFile(void *f, unsigned long a, unsigned long h, unsigned long l, size_t n) {
+    (void)a; (void)h; (void)l;
+    assert(f==&channel && n==276+512*43*4);
+    return f;
+}
+int UnmapViewOfFile(const void *p) { assert(p==&channel); return 1; }
+
+static void check_bench(void) {
+    test_bench=true;
+    bench_running=true;
+    bench_update();
+    assert(channel.active==1 && !quitting);
+    channel.written=514;
+    channel.read=511;
+    channel.done=1;
+    strcpy(channel.status,"finishing");
+    bench_update();
+    assert(quitting && bytes==3*43*4 && channel.read==514 && !channel.active);
+    bench_close();
+    test_bench=false;
+}
+
 static unsigned char image[0x15e1000];
 static const wchar_t *track = L"drau_bruecke_test", *type = L"3";
 static const wchar_t *remote = L"0", *replay = L"0";
@@ -30,6 +63,10 @@ static const wchar_t *laps = L"1", *race_laps = L"1";
 void *CreateFileW(const wchar_t *path, unsigned long access, unsigned long share, void *security,
                   unsigned long disposition, unsigned long flags, void *template) {
     (void)access; (void)share; (void)security; (void)disposition; (void)flags; (void)template;
+    if (test_bench) {
+        if (access==0x80000000) return (void *)-1;
+        return access==4 ? (void *)&bytes : (void *)&channel;
+    }
     assert(!wcscmp(path, L"C:\\AC\\content\\tracks\\drau_bruecke_test\\data\\map2lap.json"));
     return missing_file ? (void *)(intptr_t)-1 : (void *)metadata;
 }
@@ -41,6 +78,12 @@ int ReadFile(void *file, void *dest, unsigned long size, unsigned long *got, voi
 }
 int WriteFile(void *file, const void *data, unsigned long size, unsigned long *wrote, void *overlap) {
     (void)file; (void)data; (void)size; (void)overlap;
+    if (test_bench) {
+        if (file==&bytes) bytes+=size;
+        else assert(size==9 && !memcmp(data,"finishing",9));
+        *wrote=size;
+        return 1;
+    }
     assert(0 && "The timing fixture has no probe log");
     *wrote = 0;
     return 0;
@@ -132,6 +175,7 @@ static void inactive(void) {
     assert(acpShutdown() && !protects);
 }
 int main(int argc, char **argv) {
+    check_bench();
     check_recovery_selection();
     check_open_finish_decision();
     wchar_t pending[80];

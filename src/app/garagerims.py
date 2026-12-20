@@ -18,6 +18,7 @@ class Mount:
     meshes: list = field(default_factory=list)
     separate: list = field(default_factory=list)
     tyre_width: float = 0.
+    hardware: list = field(default_factory=list)
 
     def seat(self):
         """Radius and axial limits where the stock rim meets the rubber. Pure."""
@@ -110,24 +111,34 @@ def _classify(mount, outside, materials):
 
 def _mounts(model):
     """Find both rim states and the meshes that rotate continuously beside them. Pure."""
-    mounts, outside = {}, {}
+    mounts, outside, discs, hardware = {}, {}, {}, {}
 
-    def visit(node, frame, wheel=None, mount=None, parent=None):
+    def visit(node, frame, wheel=None, mount=None, parent=None, hub=None):
         name = node.name.upper()
         if node.cls == 1:
             frame = np.asarray(node.matrix).reshape(4, 4) @ frame
             if name in ("WHEEL_LF", "WHEEL_RF", "WHEEL_LR", "WHEEL_RR"):
                 wheel = name[-2:], frame[3, :3]
+            if match := racecarassets.HUB.fullmatch(name):
+                hub = match.groups()
             if wheel and name in ("RIM_"+wheel[0], "RIM_BLUR_"+wheel[0]):
                 mount = Mount(node, frame, wheel[1])
                 mounts[wheel[0], "BLUR" in name] = mount
-        elif wheel and node.visible and node.renderable and len(node.indices):
+        elif hub and node.visible and node.renderable and len(node.indices):
             if mount:
                 mount.meshes.append((node, frame))
             elif node.cls == 2 and node.active and not node.children and "BLUR" not in name:
-                outside.setdefault(wheel[0], []).append((parent, node, frame))
+                if wheel:
+                    outside.setdefault(wheel[0], []).append((parent, node, frame))
+                # DISC can be a sibling of WHEEL and may use a blended rotor texture.
+                kind, corner = hub
+                shader = model["materials"][node.material].shader.lower()
+                if kind=="DISC" or shader=="ksbrakedisc" or re.search(r"(^|_)DIS[CK](_|$)",name):
+                    discs.setdefault(corner, []).append((node, frame))
+                elif shader!="kstyres":
+                    hardware.setdefault(corner, []).append((node, frame))
         for child in node.children:
-            visit(child, frame, wheel, mount, node)
+            visit(child, frame, wheel, mount, node, hub)
 
     visit(model["root"], np.eye(4))
     mounts = {key: mount for key, mount in mounts.items() if mount.meshes}
@@ -141,6 +152,11 @@ def _mounts(model):
                 mount.meshes.extend(sharp.meshes[-len(sharp.separate):])
         else:
             _classify(mount, outside.get(corner, ()), model["materials"])
+            # Drums and inboard brakes can leave just the hub on the upright.
+            # Exclude every mesh that will disappear with the original rim.
+            removed = {id(mesh) for mesh, _ in mount.meshes}
+            mount.hardware = [(mesh, frame) for mesh, frame in discs.get(corner) or hardware.get(corner, ())
+                              if id(mesh) not in removed]
     return mounts
 
 
@@ -163,6 +179,75 @@ def _mapping(source, target):
     scale = np.diag([new_width/width, new_radius/radius, new_radius/radius, 1.])
     scale[3, :3] = np.r_[new_x, target.pivot[1:]] - np.r_[x, source.pivot[1:]] @ scale[:3, :3]
     return scale
+
+
+def _hub_fit(source, target, mapping):
+    """Seat the donor centre in front of the recipient rotor, in car coordinates. Pure."""
+    if not target.hardware or source is target:
+        return None
+    sign = np.sign(target.pivot[0])
+    lip, width, centre = target.seat()
+
+    def depths(meshes, transform=None):
+        batches = []
+        for mesh, frame in meshes:
+            matrix = frame if transform is None else frame @ transform
+            batches.append(mesh.vertices["pos"] @ matrix[:3,:3]+matrix[3,:3])
+        points = np.vstack(batches)
+        # Match the protected bolt area in garagesize. Exclude the barrel and rotor edge.
+        inner = np.linalg.norm(points[:,1:]-target.pivot[1:], axis=1) <= .5*lip
+        return sign*points[inner,0]
+
+    rotor = depths(target.hardware)
+    donor = depths(source.meshes, mapping)
+    if not rotor.size or not donor.size or not sign:
+        return None
+    # A half millimetre separates coplanar faces at showroom depth precision.
+    face = rotor.max()+.0005
+    back = donor.min()
+    if back >= face:
+        return None
+    # Keep a deep centre lock within the original rim's envelope. Moving it as
+    # a rigid unit can push the whole boss several centimetres past the tyre.
+    tip = donor.max()
+    outer = max(sign*centre+width/2, depths(target.meshes).max(initial=-np.inf), tip)
+    if outer <= face:
+        return None
+    scale = min(1., (outer-face)/(tip-back)) if tip>back else 1.
+    return target.pivot, lip, scale, sign*(face-scale*back)
+
+
+def _seated(mesh, frame, fit):
+    """Blend the fitted centre into the spokes, retaining both tyre beads. Pure."""
+    if fit is None:
+        return mesh
+    pivot, lip, scale, offset = fit
+    basis = frame[:3,:3]
+    points = mesh.vertices["pos"] @ basis+frame[3,:3]
+    yz = points[:,1:]-pivot[1:]
+    radius = np.linalg.norm(yz,axis=1,keepdims=True)
+    # The outer tenth is the measured flange in Mount.seat. The inner half
+    # includes the bolt circle and cap and gets a single axial transform.
+    t = np.clip((.9*lip-radius)/(.4*lip),0,1)
+    if not t.any():
+        return mesh
+    weight = t*t*(3-2*t)
+    shift = (scale-1)*points[:,:1]+offset
+    points[:,:1] += weight*shift
+    inverse = np.linalg.inv(basis)
+    vertices = mesh.vertices.copy()
+    vertices["pos"] = (points-frame[3,:3]) @ inverse
+    slope = 1+weight*(scale-1)
+    shear = -6*t*(1-t)*shift/(.4*lip)*yz/np.maximum(radius,1e-12)
+    # Transform tangents by the deformation gradient and normals by its inverse transpose.
+    normal = vertices["normal"] @ inverse.T
+    normal[:,:1] /= slope
+    normal[:,1:] -= shear*normal[:,:1]
+    tangent = vertices["tangent"] @ basis
+    tangent[:,:1] = tangent[:,:1]*slope+(tangent[:,1:]*shear).sum(axis=1,keepdims=True)
+    for key, vec in (("normal",normal @ basis.T),("tangent",tangent @ inverse)):
+        vertices[key] = vec/np.maximum(np.linalg.norm(vec,axis=1,keepdims=True),1e-12)
+    return replace(mesh, vertices=vertices)
 
 
 def _mesh(node, transform, material, name):
@@ -244,6 +329,7 @@ def fit(model, donors, build, *, main):
             continue
         try:
             mapping = _mapping(source, sharp)
+            hub = _hub_fit(source, sharp, mapping)
         except ValueError:
             if main:
                 raise
@@ -259,6 +345,7 @@ def fit(model, donors, build, *, main):
             transform = mapping @ np.linalg.inv(target.frame)
             children = []
             for i, (mesh, frame) in enumerate(donor.meshes):
+                mesh = _seated(mesh, frame @ mapping, hub)
                 source_mat = materials[mesh.material]
                 counts = []
                 if not blur and garagepaint.material_kind(source_mat) in ("rims", "tyres"):

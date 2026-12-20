@@ -3,10 +3,14 @@ import type {Wheel} from "./raceCarAssets";
 import type {Axle} from "./garageSize";
 
 export type Adjustment = {height:number; camber:number; toe:number};
-export type Stance = Partial<Record<Axle, Adjustment>>;
+export type Angles = Pick<Adjustment,"camber"|"toe">;
+export type AxleEdit = Adjustment & {target?:Partial<Angles>};
+export type Stance = Partial<Record<Axle, AxleEdit>>;
 export const standard: Adjustment = {height:0, camber:0, toe:0};
-// Match the server's rigid preview limits. These are deltas, not homologated setup ranges.
-export const bounds = {height:80, camber:6, toe:1.5};
+// Correcting bump steer or tilt on a lifted axle can take a larger change
+// than the requested resting angle. Keep these in sync with garagesuspension.
+export const limits = {height:80, camber:60, toe:15};
+export const bounds = {height:80, camber:30, toe:5};
 export const fields = Object.keys(bounds) as (keyof Adjustment)[];
 
 export function readStance(raw:string): Stance {
@@ -14,8 +18,12 @@ export function readStance(raw:string): Stance {
     const data = JSON.parse(raw);
     if (data && typeof data === "object" && !Array.isArray(data) && Object.keys(data).every(a => {
       const row = data[a];
-      return (a === "F" || a === "R") && row && Object.keys(row).length === fields.length &&
-        fields.every(k => Number.isFinite(row[k]) && Math.abs(row[k]) <= bounds[k]);
+      if ((a !== "F" && a !== "R") || !row || typeof row !== "object" ||
+          Object.keys(row).length !== fields.length+Number("target" in row) ||
+          !fields.every(k => Number.isFinite(row[k]) && Math.abs(row[k]) <= limits[k])) return false;
+      const {target} = row;
+      return !("target" in row) || (target && Object.keys(target).length>0 && Object.keys(target).every(k=>
+        (k==="camber" || k==="toe") && Number.isFinite(target[k]) && Math.abs(target[k])<=bounds[k]));
     })) return data;
   } catch { /* An incomplete local draft opens at stock. */ }
   return {};
