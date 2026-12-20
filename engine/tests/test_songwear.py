@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -49,6 +49,21 @@ class KilometresTest(unittest.TestCase):
         self.assertLessEqual(abs(marks[0].centre - 2000.), 50.)
         self.assertEqual(marks[1].centre, 4000.)
         self.assertEqual(wear.kilometres((0., 1900.), []), [])
+
+    def test_the_alpine_pass_wears_lettering_but_no_enamel(self):
+        d = np.arange(0., 4001., 2.)
+        deck, uv = np.zeros((len(d), 3, 3)), np.zeros((len(d), 3, 2))
+        deck[:, :, 0], deck[:, :, 2] = [-6., 0., 6.], -d[:, None]
+        uv[:, :, 0], uv[:, :, 1] = [0., .5, 1.], d[:, None]/16
+        patches = [wear.Patch(kind, 1, 100.*k, 100.*k+20.) for k, kind in enumerate(("worn", "swapped", "dust", "slow"), 1)]
+        analysis = dict(duration=220., window_dt=1., energy=[.5]*220)
+        with tempfile.TemporaryDirectory() as temp, patch.object(wear, "plan", return_value=patches):
+            left = wear.write(Path(temp), deck, uv, 3, 4., d, analysis, "route", "100", enamel=False)
+            with Image.open(Path(temp, "map2lap_roadwear.png")) as image:
+                mask = np.array(image)
+        self.assertEqual([p.kind for p in left], ["slow"])
+        self.assertFalse(mask[..., 0].any() or mask[:, :-1, 1].any() or (mask[..., 3] < 255).any())
+        self.assertTrue(mask[:, :-1, 2].any())
 
     def test_distance_paint_repeats_in_every_continuous_lane(self):
         d = np.arange(-200., 6501., 2.)

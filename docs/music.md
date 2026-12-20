@@ -20,6 +20,7 @@ effects. The audio helpers are in [rust.md](rust.md#csp-music-helper).
 | Worlds (terrain per design) | `track/songmars.py` (`planet`, `LANDSCAPES`, kerbs), `songice`, `songlava`, `songjungle`, `songocean`, `songalien`, `songpolar`, `songlandscape`, `songcanopy`, `songaquarium`, `songground` |
 | Ocean | `songocean.py` (reef, schools, passages), `songaquarium.py` (tube, backdrop and sand), `map2lap_swim.lua`, `map2lap_ocean.lua` and `map2lap_ocean.hlsl` |
 | Desert | `track/songdesert.py` (dunes, salt pans, verge, pump pivots and modular oil works), `map2lap_desert.lua` (pump drive, wind and flares) |
+| Alpine | `track/songalpine.py` (massifs, rock styles, photo ground, GrassFX, trees), `songalpinepit.py` (pit village, grandstand, gates), `songalpinepaving.py` (the pit lane's painted floor), `songalpinevillage.py` (village, inn, cable car, flyers), `songalpinefarm.py` (farms, chapels, herds, flowers, boulders, pasture fence, marker posts) + `map2lap_alpine.lua` (instances), `map2lap_alpineair.lua` (moving cabins, gliders, balloons, birds), `map2lap_alpinesky.lua` (panorama) |
 | City | `track/songfrontages.py`, `songcity.py`, `songskyline.py`, `songoverhead.py`, `songunderpass.py`, `map2lap_neoncity.lua`, `map2lap_shops.hlsl` |
 | Tunnels, portals, fans | `track/songstructures.py` (`tunnel_layout`, `_vault`), `songportal.py`, `songglacier.py`, `songlavatube.py` |
 | Installed Route barriers | `track/songbarriers.py` (models and placements), `map2lap_barriers.lua` (CSP rendering) |
@@ -70,6 +71,26 @@ effects. The audio helpers are in [rust.md](rust.md#csp-music-helper).
   The freighter's plasma core and blue ring share one textured surface. Rebuild the packed library and the
   matching `map2lap_plasma.png` together so older freighters can pick up the same artwork on Play.
   The live script drops the bearing and face references when their road piece retires.
+- Alpine is daylight: `songalpine.daylight` replaces the neon deck's self-lit materials by name, so a new glowing
+  material on the shared deck needs an entry in `DAYLIGHT`. Alpine is only chosen, never drawn by a song's hash, and
+  live drives fall back to another design. Play starts it at 13:00.
+- Alpine's mountains get their look from shape and one baked map, not from photos: `songalpine.furrows` cuts branching
+  erosion gullies down the slopes, `_macro` bakes beds, stains, debris and shade over the whole terrain, and `GRADE`
+  flattens each photo so its repeat never shows across the valley. A rock style must not let a direction vary with the
+  place and multiply it by a coordinate: far from the origin its steps crowd into a comb.
+- Alpine's cliffs are a mesh of their own, and its border with the ground zigzags along the grid's triangles. Both sides
+  must show the same there: `_faces` paints a map and a layer mask for all cliffs that start at the border with the
+  ground's own pixels. Never colour the cliff material on its own. The terrain casts shadows only at a low sun
+  (`CONFIG`), and photos go in as DDS with calmer mip levels (`mipped`), or far rock flickers.
+- Alpine's Blender models hold geometry, UVs in metres and material names. `songalpinepit.SURFACES` maps the names to
+  photos in `assets/textures`. Buildings, fence bays and posts are stored once in `map2lap_alpine.kn5`; add a model
+  there and placement rows, never baked copies. The pasture fence stands on the invisible collision line.
+- Alpine's village is founded before the farms: `songalpinevillage.settle` levels a plot under each building, so whatever
+  follows reads the returned ground, never the one before. The cable car is a search for a line that clears ground, road
+  and pit; a mountain without one gets none, and a track holds its own ropes as the model `cable`.
+- Alpine's pit floor is one picture four boxes long. `songalpinepaving.lay` maps it onto the shared pit lane, so its
+  paint and wear line up with the boxes only as long as `songpit.BAY` and the working lines stay what they are.
+- The Alpine panorama is turned once, at the start, to AC's sun. Its mountains keep their place when the sun moves on.
 - Desert assemblies use the same local pivots on the installed and live roads. Live prepends the Desert script
   to its own so a retired road piece releases all its particle sources and bearings. The portal sign and old
   collision lining stay fixed when the seed selects different side equipment, crossings and portal crowns.

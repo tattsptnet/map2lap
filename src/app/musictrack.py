@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 from app import debugapp, musicsource, mytracks, weather
 from app.paths import SRC
-from track import songpresets, songsky
+from track import songalpine, songpresets, songsky
 
 MARKER = Path(mytracks.MUSIC_FILE)
 STEADY_LIGHT = "map2lap_steadylight.lua"    # (in a published song track: tools/publish_track.py)
@@ -278,7 +278,9 @@ def _own_config(raw):
 def _generated(folder, model):
     """SHA-256 by relative path of the generated files that only a driver's own edit changes.
 
-    Play refreshes extension/map2lap_*, and Content Manager edits the track's details under ui. The AI line has its own check."""
+    Play refreshes extension/map2lap_*, and Content Manager edits the track's details under ui. The AI line has its own check.
+    AC itself bakes shade into the tree models when it loads the track."""
+    from scenery import treefx
     digests = {}
     for path in sorted(folder.rglob("*")):
         name = "model" if path == model else path.relative_to(folder).as_posix()
@@ -286,10 +288,17 @@ def _generated(folder, model):
             continue
         if name == "extension/ext_config.ini":
             digests[name] = hashlib.sha256(_own_config(path.read_bytes())).hexdigest()
+        elif _tree_model(name):
+            digests[name] = treefx.fingerprint(path)
         else:
             with path.open("rb") as stream:
                 digests[name] = hashlib.file_digest(stream, "sha256").hexdigest()
     return digests
+
+
+def _tree_model(name):
+    """Whether the file called name within a track is a TreeFX model. Pure."""
+    return name.startswith("extension/trees/") and name.endswith(".bin")
 
 
 def _untouched(folder, made):
@@ -322,6 +331,7 @@ def remove(folder):
 
 def _same_stage(folder, model, previous):
     """Check all newly generated files against the last install, including a renamed model on a name collision."""
+    from scenery import treefx
     config = folder / "extension/ext_config.ini"
     # AC also loads splines in Practice. An unverified extra spline needs a fresh install.
     if (folder/"ai/fast_lane.ai").is_file() != (previous/"ai/fast_lane.ai").is_file():
@@ -335,6 +345,9 @@ def _same_stage(folder, model, previous):
         if source == config:
             # Play adds the managed weather include beside the stage lighting.
             if weather.without_config(source.read_bytes()) != weather.without_config(target.read_bytes()):
+                return False
+        elif _tree_model(source.relative_to(folder).as_posix()):
+            if treefx.fingerprint(source) != treefx.fingerprint(target):
                 return False
         elif not filecmp.cmp(source, target, shallow=False):
             return False
@@ -573,7 +586,8 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
     crew = "map2lap_pitcrew.lua"
     # Use the installed scene even if the song was built before underwater Circuits.
     worlds = {_track_ui(folder).get("map2lap_music_world"), *following}
-    starfield = graphics.starfield and worlds != {"ocean"}
+    # Underwater and on the daylight Alpine pass there is no starfield: they bring their own sky.
+    starfield = graphics.starfield and not worlds <= {"ocean", "alpine"}
     names = ["map2lap_soundtrack.lua"]
     if "ice" in worlds or (ext/"map2lap_sand.png").is_file():
         names.append("map2lap_flurry.lua")
@@ -595,9 +609,13 @@ def prepare_playback(folder, song_id=None, *, ac=None, preset="space", live=Fals
         names.append("map2lap_orbital.lua")
         if installed:
             names.append("map2lap_plasma.png")
-    for library in ("map2lap_barriers", "map2lap_runoff"):
+    for library in ("map2lap_barriers", "map2lap_runoff", "map2lap_alpine"):
         if (ext / (library+".json")).is_file() and (ext / (library+".kn5")).is_file():
             names.append(library+".lua")
+    if (ext / "map2lap_alpineair.json").is_file():
+        names.append("map2lap_alpineair.lua")
+    if (ext / songalpine.SKY).is_file():
+        names.append("map2lap_alpinesky.lua")
     if (ext / "map2lap_medusa.lua").is_file():
         names.append("map2lap_medusa.lua")
     if (ext / "map2lap_swim.json").is_file():
@@ -757,6 +775,9 @@ def prepare_live(ac, folder, live, alternatives):
         try:
             design = songtrack.resolve_design(live["kind"], key, world) if world else songmars.planet(key)
         except ValueError:
+            design = songmars.planet(key)
+        # Live drives have no Alpine world: such a song drives on its automatic planet.
+        if design == "alpine":
             design = songmars.planet(key)
         _, other = musicsource.analysis(key)
         _live_sky(ext, skies, key, index, design)

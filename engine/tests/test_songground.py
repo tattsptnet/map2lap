@@ -15,7 +15,8 @@ class GroundTest(unittest.TestCase):
     def test_all_runoffs_and_banks_have_fine_grain_on_long_tracks(self):
         from track import songground
         details = set()
-        for world in songmars.LANDSCAPES:
+        # The Alpine pass has photo ground and shoulders of its own (songalpine.finish).
+        for world in songmars.LANDSCAPES.keys() - {"alpine"}:
             with self.subTest(world=world):
                 base = songscenery._light_material("rock", (.5, .4, .3), "planet.jpg", lit=True)
                 span = np.array([2700., 7900.])

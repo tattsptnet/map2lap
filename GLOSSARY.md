@@ -268,7 +268,7 @@ An older song track with a closed loop and sweeping bends. Existing Highways can
 [Song tracks](docs/music.md)
 
 **Design**:
-A song track's world (Alien, City, Desert, Ice, Jungle, Lava, Ocean, Space): surroundings, runoff, tunnels and effects,
+A song track's world (Alien, Alpine, City, Desert, Ice, Jungle, Lava, Ocean, Space): surroundings, runoff, tunnels and effects,
 independent of the layout (`songtrack.resolve_design`). _Avoid_: preset (the graphics preset for playback).
 
 **Shuffle**:

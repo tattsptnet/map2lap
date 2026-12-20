@@ -1,4 +1,5 @@
 """Build AC circuits and point-to-point tracks from song analysis or baked ride frames."""
+from dataclasses import replace
 from functools import partial
 import hashlib
 import io
@@ -13,7 +14,7 @@ from PIL import Image, ImageDraw
 
 from app import version
 from scenery import gates
-from track import kn5, make_track_folder, obj_to_kn5, songaquarium, songbarriers, songcassette, songcity, songcourse, songdesert, songfrontages, songjet, songjungle, songline, songmars, songorbit, songpit, songpresets, songrace, songroute, songrunoff, songscenery, songstructures, songtraffic, songwear, songwet
+from track import kn5, make_track_folder, obj_to_kn5, songalpine, songalpinefarm, songalpinepaving, songalpinepit, songaquarium, songbarriers, songcassette, songcity, songcourse, songdesert, songfrontages, songjet, songjungle, songline, songmars, songorbit, songpit, songpresets, songrace, songroute, songrunoff, songscenery, songstructures, songtraffic, songwear, songwet
 
 
 def _frames(rows):
@@ -321,9 +322,16 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             scene = resolve_design(kind, seed, design)
             world = scene if scene in songmars.LANDSCAPES else None
             say(f"Design: {scene.title()}")
+            if scene == "alpine":
+                # The pass has its own pit village, grandstand and gates (songalpinepit) and no alien crew.
+                preset = replace(preset, garage=None, marshal=None)
         wet = scene in ("city", "ocean", "ice")
-        material, texture = _road_material(racing, panels, cassettes=preset.space_structures, wet=wet)
-        materials, textures = [material], [texture]
+        if scene == "alpine":
+            material, textures = songalpine.road_material(panels)
+        else:
+            material, texture = _road_material(racing, panels, cassettes=preset.space_structures, wet=wet)
+            textures = [texture]
+        materials = [material]
         root = kn5.Node(1, "map2lap", 1, matrix=tuple(np.eye(4).ravel()))
         if changing_width:
             deck = vertices.reshape(-1, 3, 3)
@@ -331,6 +339,8 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             uv[:,0] = panel_u(width, usual, panels).ravel()
         road_name = "1ROAD_deck_music" if racing else "1ROAD_music_ride"
         surface = _race_surface(vertices, uv) if racing else (vertices, uv, faces)
+        if scene == "alpine":
+            surface = surface[0], songalpine.edge_inset(surface[1], songline.DECK_STRIPS+1, panels), surface[2]
         root.children = obj_to_kn5.mesh_nodes(road_name, 0, True, *surface)
         grid, pit = [], None
         if racing:
@@ -355,11 +365,12 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
                     paint, sheet = songmars.race_finish()
                     materials.append(paint)
                     textures.append(sheet)
-            effects = []
+            effects, plan = [], {}
             if world:
                 swim_paths = {}
                 finishes, sheets, planet = songmars.scenery(pit, left, right, len(materials), seed, world,
-                                                           swim_paths=swim_paths, layout=layout, effects=effects)
+                                                           swim_paths=swim_paths, layout=layout, effects=effects,
+                                                           plan=plan)
                 materials.extend(finishes)
                 textures.extend(sheets)
                 root.children.extend(planet)
@@ -381,8 +392,13 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             if preset.marshal:
                 songpit.write_ai_marshal(folder/"extension/map2lap_ai_marshal.kn5", preset.marshal)
             by_name = {m.name: i for i, m in enumerate(materials)}
-            fixtures, swatches, garages = songpit.fittings(pit, len(materials), preset,
-                base_material=by_name["music_arch"], line_material=by_name["music_pit_paint"])
+            if scene == "alpine":
+                fixtures, swatches, garages = songalpinepit.fittings(pit, len(materials), by_name["music_pit_paint"])
+                songalpinepaving.lay(root.children, pit)
+                songalpine.lay_flat(root.children)
+            else:
+                fixtures, swatches, garages = songpit.fittings(pit, len(materials), preset,
+                    base_material=by_name["music_arch"], line_material=by_name["music_pit_paint"])
             materials.extend(fixtures)
             textures.extend(swatches)
             root.children.extend(garages)
@@ -401,7 +417,8 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
             if kind == "route" and world in songbarriers.KINDS:
                 songbarriers.write(folder/"extension", pit, left, right, seed, world)
                 scripts.append("map2lap_barriers.lua")
-            if kind == "route" and world:
+            # The Alpine pass has no runoff props yet: its library holds none.
+            if kind == "route" and world and world != "alpine":
                 songrunoff.write(folder/"extension", pit, left, right, seed, world)
                 scripts.append("map2lap_runoff.lua")
             if scene == "desert":
@@ -419,6 +436,23 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
                 scripts.append("map2lap_fireflies.lua")
             if scene == "lava":
                 scripts.extend(("map2lap_magma.lua", "map2lap_embers.lua"))
+            if scene == "alpine":
+                say(songalpine.write(folder/"extension", plan))
+                songalpinefarm.write(folder/"extension", songalpinefarm.placements(pit, left, right, plan),
+                                     plan.get("air"))
+                scripts.extend(("map2lap_alpine.lua", "map2lap_alpineair.lua", "map2lap_alpinesky.lua"))
+                config += songalpine.CONFIG+songscenery.STANDALONE_BOX_LIGHTING
+                for build in (partial(songalpinepit.grandstand, pit, left, right, title=title),
+                              partial(songalpinepit.gates, pit, title, folder/"data")):
+                    fixtures, swatches, buildings = build(first_material=len(materials))
+                    materials.extend(fixtures)
+                    # The buildings share their photo textures: each goes into the KN5 once.
+                    known = {name for name, _ in textures}
+                    textures.extend(item for item in swatches if item[0] not in known)
+                    root.children.extend(buildings)
+                materials, images = songalpine.daylight(materials)
+                known = {name for name, _ in textures}
+                textures.extend(item for item in images.items() if item[0] not in known)
             if scene == "ice":
                 scripts.extend(("map2lap_frost.lua", "map2lap_flurry.lua"))
                 songwet.glacier(folder/"extension", scenery)
@@ -462,14 +496,15 @@ def _write(rows, title, output, racing, kind="route", setting=None, lanes=2, mix
                     songaquarium.effects(folder/"extension", pit, left, right, seed)
                     (folder/"extension/map2lap_swim.json").write_text(json.dumps(swim_paths, allow_nan=False))
                     scripts.extend(("map2lap_drips.lua", "map2lap_swim.lua", "map2lap_ocean.lua", "map2lap_flurry.lua"))
-                else:
+                elif world != "alpine":
                     say(songorbit.write(folder/"extension", seed, pit, field, left, right, analysis, kind, setting,
                                         design=scene))
-                root.children.extend(songjet.boards(folder/"extension", title, rows, circuit, by_name, garages))
-                root.children.extend(songjet.start_lights(folder/"data", materials))
-                scripts.append("map2lap_jet.lua")
+                if scene != "alpine":
+                    root.children.extend(songjet.boards(folder/"extension", title, rows, circuit, by_name, garages))
+                    root.children.extend(songjet.start_lights(folder/"data", materials))
+                    scripts.append("map2lap_jet.lua")
                 patches = songwear.write(folder/"extension", vertices.reshape(-1, 3, 3), uv, panels, pitch, d,
-                                         analysis, kind, setting, wet=wet)
+                                         analysis, kind, setting, wet=wet, enamel=scene != "alpine")
                 scripts.append("map2lap_roadwear.lua")
                 say(f"Road wear: {sum(p.kind != 'slow' for p in patches)} patches, "
                     f"{len({p.start for p in patches if p.kind == 'slow'})} SLOW")

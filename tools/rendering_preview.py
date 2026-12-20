@@ -138,7 +138,8 @@ def start(args):
             'SESSION_0': {'NAME': 'Practice', 'TYPE': 1, 'DURATION_MINUTES': 0, 'SPAWN_SET': 'START'},
             'REMOTE': {'ACTIVE': 0}, 'REPLAY': {'ACTIVE': 0}, 'BENCHMARK': {'ACTIVE': 0},
             'RESTART': {'ACTIVE': 0}, '__PREVIEW_GENERATION': {'ACTIVE': 0},
-            'LIGHTING': {'SUN_ANGLE': round(16*(args.clock-13), 2), '__CM_WEATHER_TYPE': 15, '__CM_WEATHER_CONTROLLER': 'base'},
+            'LIGHTING': {'SUN_ANGLE': round(16*(args.clock-13), 2), '__CM_WEATHER_TYPE': 15, '__CM_WEATHER_CONTROLLER': 'map2lap' if args.played else 'base',
+                         '__MAP2LAP_WEATHER_EFFECTS': int(args.played)},
             'WEATHER': {'NAME': '3_clear'}, 'WIND': {'SPEED_KMH_MIN': 0, 'SPEED_KMH_MAX': 0}}),
         video: ini_bytes(video.read_bytes(), {'VIDEO': {'FULLSCREEN': 0, 'WIDTH': 1600, 'HEIGHT': 900}}),
     }
@@ -159,7 +160,7 @@ def start(args):
         import os
         dump = run / 'shaders'; dump.mkdir()
         os.environ['DXVK_SHADER_DUMP_PATH'] = str(dump)
-    system.start_ac(str(ac), weather_effects=False)
+    system.start_ac(str(ac), weather_effects=args.played)
     for _ in range(30):
         found = [pid for pid, name, _ in system._processes() if name.lower() == 'acs.exe']
         if found and (run / 'ready.txt').exists():
@@ -242,6 +243,7 @@ def main():
     launch.add_argument('--fixed', type=float, metavar='EXPOSURE', help='Disable auto exposure using a temporary default PP copy (e.g. 0.28)')
     # 16 degrees an hour from 13:00, as server.sun_angle writes it; music stages start at 22.
     launch.add_argument('--clock', type=float, default=11., help='Local hour (11 = sun angle -32; 22 for music stages)')
+    launch.add_argument('--played', action='store_true', help="Map2Lap's own weather and its effects, as Play starts them")
     launch.add_argument('--dump-shaders', action='store_true', help='Linux/DXVK: save executed DXBC and SPIR-V under this session')
     snap = actions.add_parser('capture', help='Set a repeatable camera and save a renderer PNG')
     snap.add_argument('name')

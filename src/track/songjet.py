@@ -76,12 +76,16 @@ def _board(role, frame, materials, pane):
     return mount
 
 
-def start_lights(data, materials):
-    """Add six independent AC lamp materials and return their meshes at the start plane."""
-    # AC updates KS_START_LIGHT_n only with startinglights.ini present. The HUD has
-    # six lamps and AC divides the sequence by the number of track lights it finds.
+def enable_start_lights(data):
+    """Write the file without which AC leaves the KS_START_LIGHT_n meshes dark."""
     (data/"startinglights.ini").write_text(
         "[SETTINGS]\nEMISSIVE=255,0,0,255\nINTENSITY=2\nDIFFUSE=0.3\n", encoding="ascii")
+
+
+def start_lights(data, materials):
+    """Add six independent AC lamp materials and return their meshes at the start plane."""
+    # The HUD has six lamps and AC divides the sequence by the number of track lights it finds.
+    enable_start_lights(data)
     # Keep one small triangle per signal inside the deck at the origin. Only the
     # hologram draws the visible lenses. Shared materials would couple their colours.
     p = np.array([[0., -.10, 0.], [.01, -.10, 0.], [0., -.11, 0.]])

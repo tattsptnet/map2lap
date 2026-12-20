@@ -4,8 +4,8 @@ import io
 import numpy as np
 from PIL import Image
 
-from track import (obj_to_kn5, songalien, songaquarium, songbarriers, songcanopy, songdesert, songground, songice, songjungle,
-                   songlandscape, songlava, songocean,
+from track import (obj_to_kn5, songalien, songalpine, songaquarium, songbarriers, songcanopy, songdesert, songground, songice,
+                   songjungle, songlandscape, songlava, songocean,
                    songorbit, songscenery, songsky, songstructures, songwear)
 
 # Two metres of red and two of white. Leave a metre of flat shoulder before loose sand.
@@ -281,8 +281,10 @@ def _dunes(x, z, clearance, seed):
     return relief, ridge*horizon**2*(3.-2.*horizon)
 
 
-def terrain(deck, seed, *, rims=None):
-    """Grid axes, height and road clearance. Open Routes supply both barrier lines in rims. Pure."""
+def terrain(deck, seed, *, rims=None, world=None):
+    """Grid axes, height and road clearance. Open Routes supply both barrier lines in rims. Pure.
+
+    world: "alpine" raises limestone massifs (songalpine.relief) instead of dunes and keeps steeper slopes."""
     # Keep a 600 m apron inside the 750 m sky box. Coarsen distant sand on long songs to bound the mesh.
     lo, hi = deck.centre.min(axis=0)-600., deck.centre.max(axis=0)+600.
     # On a pass keep 10 m cells for twice the area: two road edges 30 m
@@ -291,7 +293,9 @@ def terrain(deck, seed, *, rims=None):
     pitch = max(10., np.sqrt((hi[0]-lo[0])*(hi[2]-lo[2])/cells))
     x, z = (np.linspace(lo[i], hi[i], int(np.ceil((hi[i]-lo[i])/pitch))+1) for i in (0, 2))
     clearance, ceiling = _corridor(deck, x, z, closed=rims is None)
-    relief, ridge = _dunes(x, z, clearance, seed)
+    alpine = world == "alpine"
+    relief, ridge = songalpine.relief(x, z, clearance, seed) if alpine else _dunes(x, z, clearance, seed)
+    steepest = songalpine.STEEPEST if alpine else .67
     # Blend in the dunes between 50 and 120 m, beyond the garage apron.
     follow = np.clip((120.-clearance)/70., 0., 1.)
     if rims is not None:
@@ -299,13 +303,13 @@ def terrain(deck, seed, *, rims=None):
         # Limit the dunes alone: the hillside must reach both roads.
         heights = _route_heights(deck, rims, x, z)
         fade = 1.-follow
-        detail = _slopes(relief+ridge, x, z, .67)*fade**2*(3.-2.*fade)
+        detail = _slopes(relief+ridge, x, z, steepest)*fade**2*(3.-2.*fade)
         return x, z, _mountainside(heights)+np.where(np.isfinite(heights), 0., detail), clearance
     surface = deck.centre[:, 1].mean()+relief+ridge
     # Bring the basin up with the road grade. Blend back to the song's dunes beyond the walls.
     surface += follow*(ceiling-surface)
     # Keep dune profiles below 34 degrees along each grid axis.
-    surface = _slopes(np.minimum(surface, ceiling), x, z, .67)
+    surface = _slopes(np.minimum(surface, ceiling), x, z, steepest)
     # Ease the cutoff into the ground beyond the field. The average cannot exceed the road ceiling.
     for axis in (0, 1):
         p = np.pad(surface, ((1, 1), (0, 0)) if axis == 0 else ((0, 0), (1, 1)), mode="edge")
@@ -378,8 +382,10 @@ def _sand_uv(points, x, z):
     return np.column_stack(((points[:, 0]-x[0])/np.ptp(x), -(points[:, 2]-z[0])/np.ptp(z)))
 
 
-def _runoff(pit, left, right, x, z, y, material, loose, *, ice=False):
-    """Continue the banked shoulders to the walls and close the ground behind each barrier. Pure."""
+def _runoff(pit, left, right, x, z, y, material, loose, *, ice=False, meadow=False):
+    """Continue the banked shoulders to the walls and close the ground behind each barrier. Pure.
+
+    meadow: the verge is grass in the ground material (the Alpine pass) instead of loose gravel in material loose."""
     deck = pit.deck
     nodes = []
     cells = _grid(len(deck.centre), 2).reshape(-1, 3)
@@ -391,7 +397,8 @@ def _runoff(pit, left, right, x, z, y, material, loose, *, ice=False):
         toe = rim+sign*(5. if pit.circuit else ROUTE_BANK)*deck.right
         i, j = np.searchsorted(x, toe[:, 0]), np.searchsorted(z, toe[:, 2])
         toe[:, 1] = np.minimum.reduce([y[j+dz, i+dx] for dz in (-1, 0) for dx in (-1, 0)])-.15
-        for name, a, b, slot in (("1GRAVEL_music_sand_", edge, rim, loose), ("nocol_mars_bank_", rim, toe, material)):
+        verge, surface = ("1GRASS_alpine_verge_", material) if meadow else ("1GRAVEL_music_sand_", loose)
+        for name, a, b, slot in ((verge, edge, rim, surface), ("nocol_mars_bank_", rim, toe, material)):
             points = np.stack((a, b), axis=1).reshape(-1, 3)
             triangles = cells
             if ice and slot == material:
@@ -422,14 +429,17 @@ def _desert(x, z, y, clearance, seed, material):
     return paint, images, nodes
 
 
-# The order determines which planet an existing song gets when it is rebuilt.
 LANDSCAPES = {"lava": songlava.landscape, "alien": songalien.landscape, "desert": _desert,
-              "jungle": songjungle.landscape, "ocean": songocean.landscape, "ice": songice.landscape}
+              "jungle": songjungle.landscape, "ocean": songocean.landscape, "ice": songice.landscape,
+              "alpine": songalpine.landscape}
+# The worlds an auto-design Circuit gets, by hash. The order and size determine which planet an existing song gets
+# when it is rebuilt: never change them. Newer worlds (Alpine) are only chosen, never assigned.
+PLANETS = ("lava", "alien", "desert", "jungle", "ocean", "ice")
 
 
 def planet(seed):
     """Stable landscape for a song, independent of lane changes or shuffle. Pure."""
-    return tuple(LANDSCAPES)[songsky._seed(f"planet/{seed}") % len(LANDSCAPES)]
+    return PLANETS[songsky._seed(f"planet/{seed}") % len(PLANETS)]
 
 
 def race_finish():
@@ -448,18 +458,25 @@ def _race_furniture(pit, left, right, first_material, world, layout):
     return [race, wire], [sheet], nodes
 
 
-def scenery(pit, left, right, first_material, seed, world="desert", *, swim_paths=None, layout=None, effects=None):
-    """Build the track furniture and the landscape up to both shoulders."""
-    if not pit.circuit and world in songbarriers.KINDS:
-        finishes, atlases, nodes = [], [], []  # CSP places the barrier library from songtrack.
+def scenery(pit, left, right, first_material, seed, world="desert", *, swim_paths=None, layout=None, effects=None,
+            plan=None):
+    """Build the track furniture and the landscape up to both shoulders.
+
+    plan: a dict the Alpine landscape fills with what the extension folder needs (songalpine.write)."""
+    if not pit.circuit and (world in songbarriers.KINDS or world == "alpine"):
+        # CSP places the barrier library from songtrack. The Alpine pass has no planet furniture.
+        finishes, atlases, nodes = [], [], []
     else:
         finishes, atlases, nodes = _race_furniture(pit, left, right, first_material, world, layout)
     ground = first_material+len(finishes)
-    x, z, y, clearance = terrain(pit.deck, seed, rims=None if pit.circuit else (left, right))
+    x, z, y, clearance = terrain(pit.deck, seed, rims=None if pit.circuit else (left, right), world=world)
     # Each planet sculpts the same grid in place. Its first material also covers the bank.
     options = dict(paths=swim_paths) if world == "ocean" else {}
     if world == "ice":
         options["outposts"] = True
+    if world == "alpine":
+        options["plan"] = {} if plan is None else plan
+        options["verge"] = (pit, left, right)
     paint, images, props = LANDSCAPES[world](x, z, y, clearance, seed, ground, **options)
     xx, zz = np.meshgrid(x, z)
     points = np.stack((xx, y, zz), axis=2).reshape(-1, 3)
@@ -499,12 +516,25 @@ def scenery(pit, left, right, first_material, seed, world="desert", *, swim_path
         paint.append(water)
         images.append(panorama)
         nodes.extend(tube+backdrop)
-    nodes += obj_to_kn5.mesh_nodes(name, ground, True, points, _sand_uv(points, x, z), triangles)
-    paint[0], runoff, extra = songground.finish(world, paint[0], np.ptp(x), np.ptp(z))
+    # The Alpine landscape meshes its own refined terrain (props).
+    if world != "alpine":
+        nodes += obj_to_kn5.mesh_nodes(name, ground, True, points, _sand_uv(points, x, z), triangles)
+    if world == "alpine":
+        # A mountain road runs between meadows: its verge is grass in the terrain's own material.
+        paint[0], extra = songalpine.finish(paint[0], np.ptp(x), np.ptp(z))
+        runoff = None
+    else:
+        paint[0], runoff, extra = songground.finish(world, paint[0], np.ptp(x), np.ptp(z))
     images.extend(extra)
-    nodes += _runoff(pit, left, right, x, z, y, ground, ground+len(paint), ice=world == "ice")
-    paint.append(runoff)
-    nodes += props
+    nodes += _runoff(pit, left, right, x, z, y, ground, ground+len(paint), ice=world == "ice",
+                     meadow=world == "alpine")
+    if runoff:
+        paint.append(runoff)
+    if world != "alpine":
+        nodes += props
     for node in nodes:
         node.cast_shadows = 0
+    if world == "alpine":
+        # Long shadows of its ridges at a low sun (songalpine.CONFIG keeps them away by day).
+        nodes += props
     return finishes+paint, atlases+images, nodes

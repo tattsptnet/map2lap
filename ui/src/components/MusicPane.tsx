@@ -15,7 +15,7 @@ interface LayoutInfo {setting: string; design?: string; profile?: ElevationProfi
                       built?: number; kn5_bytes?: number; best_lap?: BestLap}
 type Variants = Partial<Record<string, Partial<Record<Layout, LayoutInfo & {name: string}>>>>;
 interface Song {variants?: Variants; planet?: string; id: string; title: string; duration?: number; bpm?: number; track?: string; circuit?: string; route_info?: LayoutInfo; circuit_info?: LayoutInfo}
-const designs = ["Alien", "City", "Desert", "Ice", "Jungle", "Lava", "Ocean", "Space"];
+const designs = ["Alien", "Alpine", "City", "Desert", "Ice", "Jungle", "Lava", "Ocean", "Space"];
 const layouts = LAYOUTS.map(([key]) => key);
 const fewest = 2, most = 6;
 const maxLength = 500;
@@ -481,7 +481,7 @@ export function MusicPane({view, detailsHost, details, status, busy, acOk, start
                     title={busy && !ownBuild ? "Another track is building." : undefined}
                     onClick={() => void generate()}>{hasTrack ? "Regenerate track" : "Generate track"}</button>}
         <button type="button" className={playable ? styles.primary : undefined} disabled={!playable || !acOk || locked || starting}
-                onClick={() => { if (playable) play(installed, {kind, lanes, mixed_lanes: mixed}); }}>{starting ? "Starting …" : "Play"}</button>
+                onClick={() => { if (playable) play(installed, {kind, lanes, mixed_lanes: mixed, world: installedDesign}); }}>{starting ? "Starting …" : "Play"}</button>
         {installed && song && <button type="button" className={styles.delete} disabled={locked || starting}
                 onClick={() => void removeTrack(installed, `${song.title} · ${KIND_LABELS[kind]}`)}>Delete track</button>}
       </div>

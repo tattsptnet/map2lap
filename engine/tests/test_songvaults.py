@@ -61,7 +61,7 @@ class VaultTest(unittest.TestCase):
 
     def test_six_rotors_have_different_blades_and_clear_the_duct(self):
         blades = set()
-        for world in songmars.LANDSCAPES:
+        for world in songmars.LANDSCAPES.keys() - {"alpine"}:     # (a mountain pass under the open sky, without vaults)
             parts = songstructures._parts("vault_"+world)
             self.assertTrue({"fan_case", "fan_rim", "fan_rotor", "fan_tip", "fan_light"} <= set(parts))
             for role in ("fan_rotor", "fan_tip"):

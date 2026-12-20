@@ -82,7 +82,7 @@ class RiftTest(unittest.TestCase):
         analysis = dict(energy=[.7]*90, window_dt=1., duration=90.)
         surfaces = set()
         shapes = set()
-        themes = ["highway", "route"] + [w for w in songmars.LANDSCAPES if w not in ("ice", "ocean")]
+        themes = ["highway", "route"] + [w for w in songmars.LANDSCAPES if w not in ("ice", "ocean", "alpine")]
         with tempfile.TemporaryDirectory() as temp:
             ext = Path(temp)
             for theme in themes:

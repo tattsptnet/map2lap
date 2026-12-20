@@ -91,13 +91,27 @@ def install(track, season='summer'):
         species = treefx.generated_species(tree)
         if not species:
             continue
+        marked = tree.get('seasonal', {})
+        if treefx.spotless(path):
+            # A design's own trees (songalpine.write): its greens, and no dark spots that slide over the mountains. They
+            # stay as built and are played in their own season; another season's model leaves the spots out as well.
+            raw = path.read_bytes()
+            if marked.get('season') == season:
+                name = f'm2l_runtime_{path.stem}_{hashlib.sha256(raw).hexdigest()[:16]}.bin'
+            else:
+                name = treefx.runtime_name(species, season, bright_snow=bright_snow)[:-4] + '_spotless.bin'
+                raw = None
+            runtime = path.with_name(name)
+            if not runtime.exists():
+                _replace(runtime, raw or treefx.without_spots(treefx.bin_bytes(species, season, bright_snow=bright_snow)))
+            aliases[path] = runtime
+            continue
         runtime = path.with_name(treefx.runtime_name(species, season, bright_snow=bright_snow))
         # CSP writes baked AO into these files. Returning to a season keeps its bake;
         # a different generated payload gets a new name without deleting global caches.
         if not runtime.exists():
             _replace(runtime, treefx.bin_bytes(species, season, bright_snow=bright_snow))
         aliases[path] = runtime
-        marked = tree.get('seasonal', {})
         if marked.get('season') == season and marked.get('format') == treefx.model_format(species):
             continue                         # CSP may have added AO/cache data; retain it for the same season.
         _replace(path, treefx.bin_bytes(species, season))

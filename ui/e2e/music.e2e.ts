@@ -753,7 +753,7 @@ test("Design is independent of the layout and restores the built choice", async 
     await expect(select).toHaveValue(saved);
     const caption = new RegExp(kind + " · " + saved, "i");
     await expect(preview).toContainText(caption);
-    await expect(select.locator("option")).toHaveText(["Alien", "City", "Desert", "Ice", "Jungle", "Lava", "Ocean", "Space"]);
+    await expect(select.locator("option")).toHaveText(["Alien", "Alpine", "City", "Desert", "Ice", "Jungle", "Lava", "Ocean", "Space"]);
     const length = page.getByRole("slider", {name: /length$/});
     const lanes = page.getByRole("slider", {name: "Lanes", exact: true});
     await expect(length).toHaveAttribute("min", "100");
