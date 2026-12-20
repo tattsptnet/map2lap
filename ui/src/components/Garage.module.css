@@ -5,7 +5,8 @@
 .car button[aria-selected=true] { color: var(--accent); }
 .car small { margin-left: 4px; font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
 .mode { display: grid; grid-template-columns: repeat(2, 1fr); border-bottom: 1px solid var(--line); }
-.panel .mode { grid-template-columns: auto auto auto; }
+.submode { font-size: 13px; }
+.submode button[aria-pressed=true] { color: var(--accent); }
 .panel .mode button { padding-inline: 5px; font-size: 14px; }
 .mode button { color: var(--muted); font-weight: 600; border: 0; border-bottom: 2px solid transparent;
                background: none; padding: 4px 8px 10px; }
@@ -21,6 +22,13 @@
 .choices button:hover { color: var(--text); background: var(--panel); }
 .choices button[aria-pressed=true], .primary { color: var(--accent-ink); background: var(--accent); font-weight: 650; }
 .actions { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.saveActions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.saveActions button { border-radius: 9px; font-weight: 650; }
+.saveActions button:not(.primary) { background: var(--raised); border: 1px solid var(--line); color: var(--text); }
+.saveActions button:not(.primary):enabled:hover { border-color: var(--accent); }
+.play { display: flex; align-items: center; justify-content: center; gap: 7px; color: var(--ok);
+  border: 1px solid currentColor; border-radius: 9px; font-weight: 650; padding: 9px; background: transparent; }
+.play:enabled:hover { background: var(--ok); color: var(--ok-ink); border-color: var(--ok); }
 .primary { padding: 11px 6px; border: 0; border-radius: 9px; }
 .primary:enabled:hover { filter: brightness(1.09); }
 .reset { font-size: 13px; font-weight: 600; color: var(--accent); border: none; background: transparent; }
@@ -114,6 +122,26 @@
 .dialog h2 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
 .dialog p { font-size: 14px; line-height: 1.5; }
 .dialog small { color: var(--muted); }
+.exportOption { display: grid; grid-template-columns: auto 1fr; gap: 5px 10px; padding: 13px;
+  margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.exportOption:has(input:checked) { border-color: var(--accent); background: var(--raised); }
+.exportOption input { margin: 2px 0; align-self: start; accent-color: var(--accent); cursor: pointer; }
+.exportOption strong { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.exportOption small { color: var(--warn); background: var(--warn-soft); border-radius: 5px; padding: 2px 6px; font-size: 11px; }
+.exportOption span { grid-column: 2; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--muted); }
 .footer { display: flex; justify-content: end; gap: 8px; margin-top: 20px; }
 .footer button { min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .footer .delete { border-color: var(--error); }
+.footer .primary { background: var(--accent); border-color: var(--accent); }
+
+.sections { display: grid; gap: 3px; border-block: 1px solid var(--line); padding-block: 7px; }
+.sections button { display: flex; align-items: center; gap: 10px; text-align: left; border: 0;
+  background: transparent; padding: 10px; color: var(--text); font-size: 14px; font-weight: 580; border-radius: 7px; }
+.sections svg { flex: none; color: var(--muted); }
+.sections span { margin-left: auto; font-size: 12px; font-weight: 450; color: var(--muted); text-align: right; }
+.sections button:hover { background: var(--raised); }
+.sections button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); }
+.sections button[aria-pressed=true] svg { color: inherit; }
+@media (max-height: 790px) {
+  .sections button { padding: 6px 8px; }
+}

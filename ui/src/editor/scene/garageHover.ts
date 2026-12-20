@@ -1,5 +1,12 @@
 import * as THREE from "three";
 
+/** Hover and Parts own their indices. Disposing borrowed vertex attributes also deletes
+ * the live car's GPU buffers, leaving existing draws bound to the last uploaded wheel size. */
+export function disposeIndexView(geometry: THREE.BufferGeometry) {
+  for (const name of Object.keys(geometry.attributes)) geometry.deleteAttribute(name);
+  geometry.dispose();
+}
+
 /** A transient tint over visible triangles. Reuse the stock positions and one scratch index per touched mesh. */
 export class GarageHover {
   readonly group = new THREE.Group();
@@ -21,6 +28,8 @@ export class GarageHover {
     }
     const geometry = copy.geometry;
     if (!copy.parent) {
+      copy.userData.corner = source.userData.corner;
+      copy.pivot = source.pivot;
       copy.position.copy(shift);
       geometry.setDrawRange(0, 0);
       this.group.add(copy);
@@ -32,10 +41,14 @@ export class GarageHover {
 
   clear() { this.group.clear(); }
 
-  dispose() {
+  reset() {
     this.clear();
-    for (const mesh of this.copies.values()) mesh.geometry.dispose();
+    for (const mesh of this.copies.values()) disposeIndexView(mesh.geometry);
     this.copies.clear();
+  }
+
+  dispose() {
+    this.reset();
     this.tint.dispose();
   }
 }

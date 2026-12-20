@@ -1,0 +1,13 @@
+.panel { display: grid; gap: 10px; }
+.panel label { display: grid; gap: 6px; font-weight: 580; }
+.panel select { width: 100%; min-width: 0; font-weight: 400; text-overflow: ellipsis; }
+.panel .hide { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.hide input { accent-color: var(--accent); margin: 0; }
+.panel p { color: var(--muted); line-height: 1.4; font-size: 12px; margin: 0; }
+.specs { display: flex; gap: 6px; justify-content: space-between; color: var(--muted); font-size: 12px;
+  padding: 10px 0; border-block: 1px solid var(--line); }
+.specs strong { display: block; color: var(--text); font-size: 14px; margin-top: 3px; }
+.parts { display: flex; gap: 14px; border-bottom: 1px solid var(--line); }
+.parts button { color: var(--muted); font-weight: 600; padding: 5px 0 7px; border-bottom: 2px solid transparent; }
+.parts button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.parts .restore { margin-left: auto; color: var(--accent); }

@@ -123,10 +123,15 @@ def _aero(data, keys, origin):
         data["aero.ini"] += ("\r\n\r\n" + "\r\n".join(block) + "\r\n").encode()
 
 
-def tune(source, front, rear, final):
-    """Return AC file bytes and a dry, driver-included reference calculation for one kit. Pure."""
+def validate_kit(front, rear, final):
+    """Check the requested parts before building meshes or tuning physics. Pure."""
     if front not in FRONT or rear not in REAR or not isinstance(final, str) or final not in RATIOS:
         raise ValueError("Choose compatible E30 parts")
+
+
+def tune(source, front, rear, final):
+    """Return AC file bytes and a dry, driver-included reference calculation for one kit. Pure."""
+    validate_kit(front, rear, final)
     data = source.copy()
     keys = [key for key in (front, rear) if key != "stock"]
     parts = [PARTS[key] for key in keys]
@@ -137,7 +142,9 @@ def tune(source, front, rear, final):
     wheelbase = _number(chassis["WHEELBASE"])
     gears = ini(data, "drivetrain")["GEARS"]
     rpm = _number(ini(data, "engine")["ENGINE_DATA"]["LIMITER"])
-    radius = _number(ini(data, "tyres")["REAR"]["RADIUS"])
+    tyres = ini(data, "tyres")
+    compound = tyres.getint("COMPOUND_DEFAULT", "INDEX", fallback=0)
+    radius = _number(tyres["REAR_"+str(compound) if compound else "REAR"]["RADIUS"])
     ratio = RATIOS[final] or _number(gears["FINAL"])
     ratios = [_number(gears[f"GEAR_{i+1}"]) for i in range(int(gears["COUNT"]))]
     if not ratios or min(mass, wheelbase, rpm, radius, ratio, *ratios) <= 0 or not 0 < fraction < 1:

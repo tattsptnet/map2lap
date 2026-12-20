@@ -478,6 +478,20 @@ def read(path, *, bind_pose=False, skin_bytes=None):
             "end": r.i, "size": len(r.b)}
 
 
+def skinned_part(raw, source, part, used):
+    """Rebuild a subset of a skinned mesh with the original bones and weighted vertices. Pure."""
+    # The static VERTEX view omits 32 bytes of bone influences per vertex.
+    # Work backwards from the four material, layer and LOD fields after the indices.
+    stride = source.vertices.strides[0]
+    vertex_start = len(raw) - 16 - source.indices.nbytes - 4 - len(source.vertices)*stride
+    flags = 8 + struct.unpack_from("<i",raw,4)[0] + 4
+    vertices = np.frombuffer(raw, dtype=f"V{stride}", count=len(source.vertices), offset=vertex_start)
+    return (struct.pack("<i",3) + _s(part.name) + struct.pack("<i",len(part.children))
+            + raw[flags:vertex_start-4] + struct.pack("<i",len(used)) + vertices[used].tobytes()
+            + struct.pack("<i",len(part.indices)) + part.indices.astype("<u2").tobytes()
+            + struct.pack("<i",part.material) + raw[-12:])
+
+
 def _s(s):
     b = s.encode("utf-8")
     return struct.pack("<i", len(b)) + b

@@ -1,0 +1,31 @@
+.controls { padding: 0; border: 0; margin: 0; min-inline-size: 0; }
+.axle { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.axle + .axle { margin-top: 16px; }
+.heading, .rate, .meta { display: flex; justify-content: space-between; align-items: baseline; gap: 5px; flex-wrap: wrap; }
+.heading { font-size: 15px; }
+.heading button { background: transparent; padding: 0; border: 0; color: var(--accent); font-size: 12px; font-weight: 600; }
+.heading button:hover { text-decoration: underline; }
+.axle label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-top: 10px; }
+.axle select { width: 100%; min-width: 0; text-overflow: ellipsis; }
+.rate { margin: 12px 0 5px; }
+.rate strong { color: var(--accent); font-size: 16px; }
+.axle input { width: 100%; cursor: pointer; margin: 0; height: 15px; }
+.meta { color: var(--muted); font-size: 12px; margin-top: 5px; }
+.summary { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 8px; margin-block: 16px; }
+.summary div { display: contents; }
+.summary span { color: var(--muted); font-size: 12px; }
+.summary div span:first-child { color: var(--text); }
+.controls .hint { margin: 0 0 8px; }
+.component { border-top: 1px solid var(--line); }
+.axleTitle { position: sticky; top: -14px; z-index: 1; background: var(--panel); display: block; padding-block: 8px; font-size: 15px; }
+.component :is(button,input,select) { scroll-margin-block-start: 44px; }
+.component:has(.toggle[aria-expanded=true], .rate) { padding-bottom: 12px; }
+.component .heading { flex-wrap: nowrap; align-items: center; gap: 10px; }
+.heading .toggle { display: flex; flex: 1; gap: 8px; align-items: center; min-width: 0; padding-block: 11px;
+  color: var(--text); font-size: 13px; white-space: nowrap; }
+.heading .toggle:hover { color: var(--accent); text-decoration: none; }
+.toggle::before { content: ""; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); margin: 0 3px 0 1px; flex-shrink: 0; }
+.toggle[aria-expanded=true]::before { transform: translateY(-2px) rotate(45deg); border-color: var(--accent); }
+.toggle span { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: 450; overflow: hidden; text-overflow: ellipsis; }
+.component .heading + div .rate { margin-top: 0; }

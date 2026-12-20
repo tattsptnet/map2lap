@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from garage_fixture import make_e30
@@ -21,6 +22,42 @@ class GarageTest(unittest.TestCase):
         self.root = make_e30(self.ac)
         self.data = garage.read_data(self.root)
         self.choice = dict(model="bmw_m3_e30", skin="red", front="club", rear="gt", final="short")
+
+    def test_suspension_separates_stock_values_from_setup_availability(self):
+        path = self.root/"data"
+        original = (path/"suspensions.ini").read_text()
+        (path/"suspensions.ini").write_text(original.replace("[REAR]",
+            "STATIC_CAMBER=-1.65\nTOE_OUT=-0.00015\nROD_LENGTH=0.15\n[REAR]")+
+            "STATIC_CAMBER=-2\nSPRING_RATE=nan\n[ARB]\nFRONT=12000\nREAR=0\n")
+        adjustable = "MIN=-2\nMAX=0\nSTEP=1\n"
+        (path/"setup.ini").write_text("//// alignment\n[CAMBER_LF]\n"+adjustable+"[CAMBER_RF]\n"+adjustable+
+            "[TOE_OUT_LF]\n"+adjustable+"[CAMBER_LR]\nMIN=2\nMAX=2\nSTEP=1\n[ARB_REAR]\n"+adjustable)
+        data = garage.read_data(self.root)
+        values = garage.appearance(self.ac, self.root.name, "red")["suspension"]
+        front, rear = values["front"], values["rear"]
+        self.assertEqual(front["type"], "STRUT")
+        self.assertEqual(front["values"]["STATIC_CAMBER"], -1.65)
+        self.assertEqual(front["values"]["TOE_OUT"], -.00015)
+        self.assertEqual(front["values"]["ROD_LENGTH"], .15)
+        self.assertEqual(front["setup"], {"STATIC_CAMBER":"both", "TOE_OUT":"left"})
+        self.assertEqual(rear["setup"], {"ARB":"both"})
+        self.assertEqual(rear["values"]["ARB"], 0)
+        self.assertNotIn("SPRING_RATE", rear["values"])
+        self.assertEqual(garage.read_data(self.root), data)
+        (path/"setup.ini").write_text("broken")
+        self.assertEqual(garage.appearance(self.ac, self.root.name, "red")["suspension"]["front"]["setup"], {})
+        (path/"suspensions.ini").unlink()
+        self.assertNotIn("suspension", garage.appearance(self.ac, self.root.name, "red"))
+
+    def test_central_heave_controls_are_separate_from_wheel_settings(self):
+        path = self.root/"data"
+        with (path/"suspensions.ini").open("a") as f:
+            f.write("[HEAVE_FRONT]\nROD_LENGTH=0\nSPRING_RATE=80000\n")
+        (path/"setup.ini").write_text("[ROD_LENGTH_HF]\nMIN=-200\nMAX=200\nSTEP=10\n")
+        values = garage.appearance(self.ac, self.root.name, "red")["suspension"]
+        self.assertEqual(values["front"]["values"]["HEAVE_SPRING_RATE"], 80000)
+        self.assertEqual(values["front"]["setup"], {"HEAVE_ROD_LENGTH":"both"})
+        self.assertNotIn("HEAVE_ROD_LENGTH", values["rear"]["values"])
 
     def test_stock_is_identity_and_changes_are_relative_to_stock(self):
         stock, info = physics.tune(self.data, "stock", "stock", "stock")
@@ -90,6 +127,67 @@ class GarageTest(unittest.TestCase):
             self.assertTrue(any("gt" in m for m in meshes))
         self.assertEqual(out["name"], json.loads((copy/"ui/ui_car.json").read_text(encoding="utf-8"))["name"])
         self.assertEqual(out, garage.install(self.ac, self.choice))
+
+    def test_visual_kit_keeps_stock_data_specs_and_gear_ratio(self):
+        request = self.choice | {"exportMode":"visual"}
+        out = garage.install(self.ac, request)
+        copy = self.root.parent / out["id"]
+        self.assertEqual(garage.read_data(copy), self.data)
+        self.assertIn("Visuals only", out["name"])
+        self.assertEqual(json.loads((copy/"ui/ui_car.json").read_text())["specs"],
+                         json.loads((self.root/"ui/ui_car.json").read_text())["specs"])
+        full = garage.install(self.ac, self.choice | {"exportMode":"physics"})
+        self.assertEqual(full, garage.install(self.ac, self.choice))
+        self.assertNotEqual(full["id"], out["id"])
+        self.assertEqual(garage.install(self.ac, request | {"final":"long"}), out)
+        for path in copy.glob("*.kn5"):
+            self.assertEqual(path.read_bytes(), (self.root.parent/full["id"]/path.name).read_bytes())
+
+    def test_save_updates_only_this_id_and_save_as_always_creates_a_copy(self):
+        first = garage.install(self.ac, self.choice)
+        name = first["id"]
+        url = f"/api/garage/{name}/draft"
+        draft = garage.serve(self.ac, url)[0]
+        changed = self.choice | dict(front="race")
+        request = changed | dict(replace=name, revision=draft["revision"])
+        updated = garage.install(self.ac, request)
+        self.assertEqual(updated["id"], name)
+        self.assertNotEqual(updated["name"], first["name"])
+        folder = self.root.parent/name
+        self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
+        self.assertEqual(garage.read_data(folder), physics.tune(self.data, "race", "gt", "short")[0])
+        self.assertTrue((folder/"sfx"/(name+".bank")).exists())
+        with self.assertRaises(garage.InstallConflict):
+            garage.install(self.ac, request)
+        again = garage.install(self.ac, self.choice)
+        self.assertNotEqual(again["id"], name)
+        self.assertEqual(garage.install(self.ac, self.choice), again)
+        copy = garage.install(self.ac, self.choice | dict(saveAs=True))
+        self.assertNotIn(copy["id"], (name,again["id"]))
+        self.assertEqual(garage.serve(self.ac, url)[0]["front"], "race")
+        self.assertEqual(garage.read_data(self.root), self.data)
+
+    def test_save_rejects_foreign_or_changed_target_and_rolls_back_a_failed_publish(self):
+        name = garage.install(self.ac, self.choice)["id"]
+        folder = self.root.parent/name
+        draft = garage.serve(self.ac, f"/api/garage/{name}/draft")[0]
+        request = self.choice | dict(front="race", replace=name, revision=draft["revision"])
+        for target in (self.root.name, "../"+name, "m2l_e30_0000000000"):
+            with self.assertRaises(garage.InstallConflict):
+                garage.install(self.ac, request | dict(replace=target))
+        rename = Path.rename
+        def locked(stage, target):
+            if target == folder and stage.name == name and stage.parent.name.startswith(".m2l-garage-"):
+                raise PermissionError("locked")
+            return rename(stage, target)
+        with patch.object(Path, "rename", locked), self.assertRaises(PermissionError):
+            garage.install(self.ac, request)
+        self.assertEqual(garage.serve(self.ac, f"/api/garage/{name}/draft")[0], draft)
+        extra = folder/"custom.ini"
+        extra.write_text("external")
+        with self.assertRaises(garage.InstallConflict):
+            garage.install(self.ac, request)
+        self.assertEqual(extra.read_text(), "external")
 
     def test_delete_owns_only_the_selected_export(self):
         before = garage._contents(self.root, self.choice["skin"])
@@ -176,7 +274,8 @@ class GarageTest(unittest.TestCase):
                          physics.tune(self.data, "club", "gt", "short")[0])
 
     def test_invalid_or_incompatible_selections_create_nothing(self):
-        for edit in (dict(model="other"), dict(front="gt"), dict(rear="../test"), dict(skin=".."), dict(final=3.99)):
+        for edit in (dict(model="other"), dict(front="gt"), dict(rear="../test"), dict(skin=".."), dict(final=3.99),
+                     dict(exportMode="unknown"), dict(exportMode="visual", rear="../test")):
             with self.assertRaises(ValueError):
                 garage.install(self.ac, self.choice | edit)
         self.assertEqual(list(self.root.parent.iterdir()), [self.root])

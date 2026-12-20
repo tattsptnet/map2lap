@@ -88,7 +88,8 @@ def _parts(node, parent, groups, pivots, corner=None, upright=False, *, showroom
         if hub and (corner is None or hub[1] == "SUSP" or upright and hub[1] == "WHEEL"):
             kind, corner = hub.groups()
             upright = kind == "SUSP"
-            if kind == "WHEEL":
+            # Some LODs append an empty WHEEL_LF1 at the car origin after the real hub.
+            if kind == "WHEEL" and node.children:
                 pivots[corner] = parent[3, :3].copy()
     elif node.visible and node.renderable and len(node.indices):
         linear = parent[:3, :3]
@@ -113,18 +114,23 @@ def _geometry(path, revision):
     return geometry(path, showroom=False)
 
 
-def geometry(path, *, showroom, hints=True):
+def geometry(path, *, showroom, hints=True, sizes=None):
     """Read a local KN5 into preview batches. Keep the model origin for fitted Garage parts."""
     model = kn5.read(path, bind_pose=True)
-    groups, pivots = {}, {}
-    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots, showroom=showroom)
+    groups, pivots, nodes = {}, {}, {}
+    _parts(model["root"], np.diag([-1., 1., -1., 1.]), groups, pivots, showroom=showroom,
+           mesh_nodes=nodes if showroom else None)
     if not groups:
         raise ValueError("Empty car exterior")
     if showroom:
-        from app import garageassemblies, garagepaint, garagesidewall
+        from app import garageassemblies, garagebrakes, garagecoats, garagepaint, garagerims, garagesidewall, garagesize, garagetread
+        rims = garagerims.rim_vertices(model, groups, nodes)
         layout = garageassemblies.analyse(groups, model["materials"], hints=hints)
-        paint = garagepaint.regions(groups, layout, model["materials"])
-        sidewalls = garagesidewall.profiles(groups, pivots, model["materials"])
+        paint = garagepaint.regions(groups, layout, model["materials"], rims, nodes)
+        details = garagepaint.details(groups, layout, model["materials"], paint, pivots)
+        sidewalls = garagesidewall.profiles(groups, pivots, model["materials"], rims)
+        seats = garagesize.profiles(groups, pivots, model["materials"], rims, sidewalls) if sizes else {}
+        textures = {name.casefold(): raw for name, _, raw in model["textures"]}
         starts, cursor = {}, 0
         for key, entries in paint.items():
             starts[key] = cursor
@@ -140,6 +146,8 @@ def geometry(path, *, showroom, hints=True):
             wheels[corner] = dict(corner=corner, pivot=(pivot - [0., ground, 0.]).tolist(), radius=float(radius))
             if showroom and corner in sidewalls:
                 wheels[corner]["sidewall"] = sidewalls[corner]
+                if corner in seats and corner[1] in sizes:
+                    wheels[corner]["size"] = seats[corner] | sizes[corner[1]]
     description, body = [], []
     for (corner, upright, material), group in groups.items():
         vertices = np.concatenate([v for v, _, _ in group]).astype("<f4")
@@ -152,13 +160,58 @@ def geometry(path, *, showroom, hints=True):
         part = dict(material=material, vertices=len(vertices), indices=indices.size)
         if showroom:
             part["pieces"] = pieces
+            detail_start, remaining = details.get((corner,upright,material), (0, ()))
+            if hints:
+                for piece, zone, *_ in remaining:
+                    if zone == "suspension":
+                        pieces[piece][1:] = ["suspension","shape"]
+            if corner in wheels:
+                brake = garagebrakes.kind((corner, upright, material), group, model["materials"][material])
+                if brake:
+                    part["brake"] = brake
             if zones := paint.get((corner, upright, material)):
+                # The inspector and paint layout must spread the same rigid links,
+                # including unnamed meshes identified by their suspension atlas.
+                if hints:
+                    for piece, zone, *_ in zones:
+                        if zone == "suspension":
+                            pieces[piece][1:] = ["suspension", "name"]
+                if solid := garagecoats.solid_panels(model["materials"][material], textures, vertices, indices, zones):
+                    part["solidPanels"] = solid
                 part["paint"] = zones
                 part["paintStart"] = starts[corner, upright, material]
-        if corner in wheels and (not upright or corner.endswith("F")):
+        if corner in wheels and (showroom or not upright or corner.endswith("F")):
             part["upright" if upright else "wheel"] = wheels[corner]
-        description.append(part)
-        body.extend([vertices.tobytes(), indices.astype("<u4").tobytes()])
+        if "brake" in part:
+            draws = garagebrakes.draws(part, vertices, indices, pivots[corner], hints)
+        elif showroom and "wheel" in part:
+            draws = garagerims.draws(part, vertices, indices, group, rims)
+        else:
+            draws = [(part, vertices, indices)]
+        first = offset = cursor = 0
+        for desc, v, f in draws:
+            if showroom and remaining:
+                # A shared hub/rotor or rim/tyre draw can be split after indexing.
+                end = first + len(desc["pieces"])
+                rows = []
+                while cursor < len(remaining) and remaining[cursor][0] < end:
+                    piece, zone, (start, count), *labels = remaining[cursor]
+                    rows.append([piece-first, zone, [start-offset,count], *labels])
+                    cursor += 1
+                if rows:
+                    desc.update(details=rows, detailStart=detail_start+cursor-len(rows))
+                first, offset = end, offset+f.size
+            if (showroom and "wheel" in desc and not desc.get("rim") and corner in sidewalls
+                    and garagepaint.material_kind(model["materials"][material]) == "tyres"):
+                if band := garagetread.band(v, f, pivots[corner], sidewalls[corner]["radius"]):
+                    desc["tread"] = band
+            description.append(desc)
+            body.extend([v.tobytes(), f.astype("<u4").tobytes()])
+    return pack_batches(description, body)
+
+
+def pack_batches(description, body):
+    """Length-prefixed manifest followed by aligned vertex and index arrays. Pure."""
     header = json.dumps(description, separators=(",", ":")).encode()
     header += b" " * (-len(header) % 4)
     return b"".join([struct.pack("<I", len(header)), header, *body])

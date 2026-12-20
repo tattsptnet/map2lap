@@ -139,6 +139,28 @@ class SidewallTest(unittest.TestCase):
         self.assertTrue(any(((img[...,0] > 170) & (img[...,1] < 80) & (img[...,3] > 128)).any() for img in textures))
         self.assertTrue(any(((img[...,0] < 60) & (img[...,1] > 180) & (img[...,3] > 128)).any() for img in textures))
 
+    def test_letter_height_and_spacing_control_the_print_independently(self):
+        from app import garagesidewall
+        design = RACE | dict(style="letters", repeat=1, text="IIII", symbol="none")
+
+        def dimensions(**change):
+            data = garagesidewall.preview({"inner": 70, "design": design | change})
+            y, x = np.where(np.asarray(Image.open(BytesIO(data)))[..., 3])
+            return np.ptp(np.hypot(x-511.5, y-511.5)), np.ptp(x)
+
+        height, width = dimensions()
+        self.assertEqual(dimensions(letterHeight=100, letterSpacing=0), (height, width))
+        self.assertGreater(dimensions(letterHeight=140)[0], height*1.35)
+        self.assertLess(dimensions(letterHeight=60)[0], height*.65)
+        self.assertLess(dimensions(letterSpacing=-10)[1], width)
+        spaced, wider = dimensions(letterSpacing=30)
+        self.assertAlmostEqual(spaced, height, delta=2)
+        self.assertGreater(wider, width)
+        self.request["paint"]["sidewalls"] = {"LF": design, "RF": design | dict(letterHeight=125, letterSpacing=30)}
+        copy = self.root.parent/garage.install(self.ac, self.request)["id"]
+        left, right = kn5.read(copy/"bmw_m3_e30.kn5")["root"].children
+        self.assertNotEqual(left.children[1].material, right.children[1].material)
+
     def test_import_colour_size_rotation_and_position(self):
         from app import garagesidewall
         buf = BytesIO()
@@ -168,6 +190,7 @@ class SidewallTest(unittest.TestCase):
         for edit in (dict(repeat=0), dict(repeat=5), dict(width=-1), dict(style="bad"), dict(ink="red"),
                      dict(text="too long"*12), dict(text="a\nb"), dict(symbol="file"), dict(symbol="game-unknown"),
                      dict(symbol="upload", image="data:image/png;base64,AAAA"), dict(symbol="upload"),
+                     dict(letterHeight=151), dict(letterHeight=True), dict(letterSpacing=-11), dict(letterSpacing=51),
                      dict(symbolSize=0), dict(rotation=181), dict(symbolInk="red"), dict(position="bad")):
             self.request["paint"]["sidewalls"] = {"LF": RACE | edit}
             with self.subTest(edit=edit), self.assertRaises(ValueError):

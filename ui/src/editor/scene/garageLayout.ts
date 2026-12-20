@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type {GarageHover} from "./garageHover";
+import {disposeIndexView, type GarageHover} from "./garageHover";
+import {paintHit, type PaintedSurface} from "./garageSpray";
 
 /** These roles are shared with app/garageassemblies.py. A piece is one connected triangle island. */
 export const names = {
@@ -13,6 +14,8 @@ export const names = {
 export type Role = keyof typeof names;
 export type Piece = [indices: number, role: Role, evidence: "name" | "shape" | "other"];
 export interface PieceInfo {
+  stockId?: number;
+  label?: string;
   role: Role;
   source: Piece[2];
   material: number;
@@ -42,6 +45,11 @@ export interface Inspection {
   edits: Assignments;
 }
 
+/** Ease the assembly offsets to rest at both ends, including a mid-flight reversal. */
+export function assemblySpread(from: number, to: number, progress: number) {
+  return THREE.MathUtils.lerp(from, to, THREE.MathUtils.smoothstep(progress, 0, 1));
+}
+
 // Maximum display offsets in metres, away from the chassis on the side of each part.
 // These transforms are for inspection only. The original model stays in its own frame.
 const shifts: Record<Role, [number, number, number]> = {
@@ -53,8 +61,8 @@ const shifts: Record<Role, [number, number, number]> = {
   wipers: [0,.78,-.13], plates: [0,.15,1.6], cockpit: [0,0,0], steering: [0,.55,-.06],
 };
 type Surface = THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
-type Segment = {id: number; indices: THREE.TypedArray; side: number; end: number};
-type Slice = {role: Role; surface: Surface; shift: THREE.Vector3; pieces: Segment[]};
+type Segment = {id: number; offset: number; indices: THREE.TypedArray; side: number; end: number};
+type Slice = {role: Role; surface: Surface; coat?: THREE.MeshStandardMaterial; shift: THREE.Vector3; pieces: Segment[]};
 
 function displacement(out: THREE.Vector3, role: Role, piece: Segment) {
   const [x, y, z] = shifts[role];
@@ -72,12 +80,45 @@ export class PartLayout {
   private readonly sources = new Map<Surface, Segment[]>();
   private readonly slices = new Map<Surface, Slice>();
   private readonly framing = new THREE.Box2();
+  private centred = false;
   private readonly accent = new THREE.MeshStandardMaterial({
     color: 0x3be4d3, emissive: 0x08605b, roughness: .34, metalness: .28, side: THREE.DoubleSide,
   });
   private previous: Inspection | null = null;
+  private painted: ReadonlyMap<Surface, PaintedSurface> = new Map();
+  private readonly overlays = new Set<Surface>();
+  private readonly mounted: THREE.BufferGeometry[] = [];
 
-  add(mesh: Surface, ranges: Piece[], material: number) {
+  paint(painted: ReadonlyMap<Surface, PaintedSurface>) {
+    this.painted = painted;
+    this.previous = null;
+  }
+
+  /** Bake only the add-on's local transform. Its assembled mesh remains untouched. */
+  mount(mesh: Surface, transform: THREE.Matrix4, role: Role, label: string) {
+    const geometry = mesh.geometry.clone().applyMatrix4(transform);
+    if (!geometry.index) geometry.setIndex(Array.from({length:geometry.attributes.position.count}, (_,i) => i));
+    this.mounted.push(geometry);
+    const copy = new THREE.Mesh(geometry,mesh.material);
+    copy.userData.corner = mesh.userData.corner;
+    copy.userData.cap = mesh.userData.cap;
+    copy.castShadow = mesh.castShadow;
+    copy.receiveShadow = mesh.receiveShadow;
+    this.add(copy, [[geometry.index!.count, role, "name"]], -1, label);
+  }
+
+  surfaces() {
+    return [...this.sources.keys()].filter(mesh => !this.overlays.has(mesh));
+  }
+
+  rim(mesh: Surface, counts: number[], corner: string) {
+    // Donor emblems and hardware can use their own non-paintable material.
+    // They arrive without paint islands but still travel with the rim.
+    const islands = counts.length ? counts : [mesh.geometry.index!.count];
+    this.add(mesh, islands.map(n => [n,"rims","shape"]), -1, "Fitted rim · "+corner);
+  }
+
+  add(mesh: Surface, ranges: Piece[], material: number, origin: number | string = this.profile.length) {
     const {index, attributes: {position}} = mesh.geometry;
     const sections: Segment[] = [];
     let start = 0;
@@ -93,17 +134,34 @@ export class PartLayout {
         x += vertex.x;
         z += vertex.z;
       }
-      sections.push({id: this.profile.length, indices, side: x < 0 ? -1 : 1, end: z < 0 ? -1 : 1});
-      this.profile.push({role, source, material, min: box.min.toArray(), max: box.max.toArray()});
+      sections.push({id: this.profile.length, offset:start, indices, side: x < 0 ? -1 : 1, end: z < 0 ? -1 : 1});
+      const identity = typeof origin === "string" ? {label:origin} : {stockId:origin+sections.length-1};
+      this.profile.push({...identity, role, source, material, min: box.min.toArray(), max: box.max.toArray()});
       start += count;
     }
     if (start !== index!.count) throw new Error("Missing garage geometry");
     this.sources.set(mesh, sections);
   }
 
+  /** Tread and lettering share their underlying tyre's piece IDs. The overlay's
+   * triangles follow the source order, even when they have separate UVs. */
+  overlay(source: Surface, mesh: Surface, offsets: number[]) {
+    const pieces: Segment[] = [];
+    const index = mesh.geometry.index?.array ?? Uint32Array.from({length:offsets.length*3}, (_,i) => i);
+    let end = 0, cursor = 0;
+    for (const piece of this.sources.get(source)!) {
+      end += piece.indices.length;
+      const first = cursor;
+      while (cursor < offsets.length && offsets[cursor] < end) cursor++;
+      if (first < cursor) pieces.push({...piece, indices:index.subarray(first*3, cursor*3)});
+    }
+    this.sources.set(mesh, pieces);
+    this.overlays.add(mesh);
+  }
+
   private clear() {
     this.group.clear();
-    for (const mesh of this.slices.keys()) mesh.geometry.dispose();
+    for (const mesh of this.slices.keys()) disposeIndexView(mesh.geometry);
     this.slices.clear();
   }
 
@@ -112,13 +170,30 @@ export class PartLayout {
     const shift = new THREE.Vector3();
     for (const [surface, pieces] of this.sources) {
       const batches = new Map<string, Slice>();
+      const paint = this.painted.get(surface);
+      let start = 0;
       for (const piece of pieces) {
+        const offset = start;
+        start += piece.indices.length;
         if (state.hidden.has(piece.id)) continue;
         const role = state.edits[piece.id] ?? this.profile[piece.id].role;
         displacement(shift, role, piece);
         const key = [role, shift.x, shift.z, state.picked === piece.id].join("/");
-        if (!batches.has(key)) batches.set(key, {role, surface, shift: shift.clone(), pieces: []});
-        batches.get(key)!.pieces.push(piece);
+        // Paint ranges can cut across a connected island. Split its draws by
+        // material while retaining one inspector ID for all of its triangles.
+        for (let i=offset; i<start;) {
+          const slot = paint?.slots[i] ?? 0;
+          let end = start;
+          if (paint) {
+            end = i+3;
+            while (end < start && paint.slots[end] === slot) end += 3;
+          }
+          const batch = key+"/"+slot;
+          if (!batches.has(batch)) batches.set(batch, {role, surface, coat:paint?.materials[slot], shift:shift.clone(), pieces:[]});
+          batches.get(batch)!.pieces.push(i === offset && end === start ? piece :
+            {...piece, offset:i, indices:piece.indices.subarray(i-offset,end-offset)});
+          i = end;
+        }
       }
       for (const slice of batches.values()) {
         const geometry = new THREE.BufferGeometry();
@@ -128,6 +203,9 @@ export class PartLayout {
         for (const p of slice.pieces) { indices.set(p.indices, offset); offset += p.indices.length; }
         geometry.setIndex(new THREE.BufferAttribute(indices, 1));
         const mesh = new THREE.Mesh(geometry, surface.material);
+        mesh.userData.corner = surface.userData.corner;
+        mesh.userData.paintDetail = surface.userData.paintDetail;
+        mesh.pivot = surface.pivot;
         this.group.add(mesh);
         this.slices.set(mesh, slice);
       }
@@ -140,9 +218,9 @@ export class PartLayout {
     this.previous = state;
     for (const [mesh, slice] of this.slices) {
       const focused = selected(state, slice.role, slice.pieces[0].id);
-      mesh.visible = !state.solo || focused;
+      mesh.visible = (!state.solo || focused) && (!this.overlays.has(slice.surface) || slice.surface.visible);
       mesh.position.copy(slice.shift).multiplyScalar(state.spread);
-      mesh.material = focused && !state.solo ? this.accent : slice.surface.material;
+      mesh.material = focused && !state.solo ? this.accent : slice.coat ?? slice.surface.material;
       mesh.castShadow = slice.surface.castShadow;
       mesh.receiveShadow = slice.surface.receiveShadow;
     }
@@ -152,13 +230,14 @@ export class PartLayout {
   selection() {
     const result: THREE.BufferGeometry[] = [];
     if (this.previous) for (const [mesh, slice] of this.slices)
-      if (selected(this.previous, slice.role, slice.pieces[0].id)) result.push(mesh.geometry);
+      if (!this.overlays.has(slice.surface) && selected(this.previous, slice.role, slice.pieces[0].id)) result.push(mesh.geometry);
     return result;
   }
 
   /** Fit the camera to the projected corners of each piece. Keep the same framing
    * while hiding pieces so restoring a bumper or spoiler never puts it offscreen. */
   frame(camera: THREE.PerspectiveCamera, origin: THREE.Vector3, width: number, height: number, state: Inspection | null) {
+    this.centred = false;
     camera.updateMatrixWorld();
     const box = this.framing.makeEmpty(), corner = new THREE.Vector3(), shift = new THREE.Vector3();
     const projected = new THREE.Vector2();
@@ -179,6 +258,7 @@ export class PartLayout {
 
   /** A square around the orbit target keeps a small paint detail centred as the view resizes. */
   closeUp(camera: THREE.PerspectiveCamera, width: number, height: number, span: number, distance: number) {
+    this.centred = true;
     const half = span/(2*distance);
     this.framing.min.set(-half, -half);
     this.framing.max.set(half, half);
@@ -198,7 +278,14 @@ export class PartLayout {
     const size = box.getSize(new THREE.Vector2());
     const pixels = Math.min(width * .86 / size.x, (height-top-bottom) / size.y, height * 3);
     camera.fov = THREE.MathUtils.radToDeg(2*Math.atan(height/(2*pixels)));
-    camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + (bottom-top)/2, width, height);
+    const shift = this.centred ? 0 : (bottom-top)/2;
+    camera.setViewOffset(width, height, centre.x*pixels, -centre.y*pixels + shift, width, height);
+  }
+
+  /** Rims and rubber travel different distances from the same hub when exploded. */
+  wheelOffset(corner: string, role: Role) {
+    for (const [mesh,slice] of this.slices)
+      if (mesh.visible && mesh.userData.corner === corner && slice.role === role) return mesh.position;
   }
 
   /** The exploded view only translates pieces, so each local box stays axis-aligned. */
@@ -215,30 +302,42 @@ export class PartLayout {
   }
 
   pick(ray: THREE.Raycaster) {
-    const targets = this.group.children.filter(child => child.visible);
-    const hit = ray.intersectObjects(targets, false)[0];
+    return this.hit(ray)?.id;
+  }
+
+  hit(ray: THREE.Raycaster, painting = false) {
+    const targets = [...this.slices].filter(([mesh,slice]) => mesh.visible && !this.overlays.has(slice.surface)).map(([mesh]) => mesh);
+    const hits = ray.intersectObjects(targets, false);
+    const hit = paintHit(hits, painting);
     if (!hit || hit.faceIndex == null) return;
     let offset = hit.faceIndex * 3;
-    for (const piece of this.slices.get(hit.object as Surface)!.pieces) {
-      if (offset < piece.indices.length) return piece.id;
+    const {surface, pieces} = this.slices.get(hit.object as Surface)!;
+    for (const piece of pieces) {
+      if (offset < piece.indices.length) return {id:piece.id, surface, offset:piece.offset+offset,
+        point:hit.object.worldToLocal(hit.point)};
       offset -= piece.indices.length;
     }
   }
 
   preview(id: number, hover: GarageHover) {
     for (const [mesh, slice] of this.slices) {
-      if (!mesh.visible) continue;
-      const piece = slice.pieces.find(p => p.id === id);
-      if (piece) {
-        hover.add(slice.surface, piece.indices, mesh.position);
-        return;
-      }
+      if (!mesh.visible || this.overlays.has(slice.surface)) continue;
+      for (const piece of slice.pieces) if (piece.id === id) hover.add(slice.surface, piece.indices, mesh.position);
     }
   }
 
-  dispose() {
+  reset() {
     this.clear();
+    for (const geometry of this.mounted) geometry.dispose();
+    this.mounted.length = 0;
     this.sources.clear();
+    this.overlays.clear();
+    this.profile.length = 0;
+    this.previous = null;
+  }
+
+  dispose() {
+    this.reset();
     this.accent.dispose();
   }
 }

@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {get} from "../api";
 import {MAX_WIND_KMH, effectiveSeason, type WeatherOptions} from "../editor/scene/weather";
-import type {GripEdits, PlaySession, SessionMode} from "../hooks/usePlay";
+import type {GripEdits, PlaySession, SessionMode, TestTrack} from "../hooks/usePlay";
 import {useStored} from "../hooks/useStored";
 import {DEFAULT_LANES} from "../musicSettings";
 import type {SongDrive, TimedMode} from "../types";
@@ -26,7 +26,8 @@ function oncomingHint(song: SongDrive) {
 }
 
 /** Configure one drive while the Editor may be saving its track. */
-export function PlayDialog({name, layout, song, radio, timedMode, initialCar, initialClock, initialWeather, saving, saveFailed, onStart, onCancel}: {
+export function PlayDialog({name, layout, song, radio, timedMode, initialCar, initialClock, initialWeather, saving, saveFailed, onStart, onCancel, testTracks, onTrack}: {
+  testTracks?:TestTrack[]; onTrack?:(track:TestTrack)=>void;
   name: string; layout?: string; song?: SongDrive; radio: boolean; timedMode?: TimedMode; initialCar?: string; initialClock?: number; initialWeather: WeatherOptions; saving: boolean; saveFailed: boolean;
   onStart: (session: PlaySession) => Promise<{ok?: boolean; error?: string; lane?: "manual" | "failed"; token?: string}>; onCancel: () => void;
 }) {
@@ -128,6 +129,16 @@ export function PlayDialog({name, layout, song, radio, timedMode, initialCar, in
         <div className={styles.body} role="tabpanel" id="play-panel-session" aria-labelledby="play-tab-session" hidden={tab !== "session"}>
           <section className={styles.section} aria-label="Drive">
             <h3>Drive</h3>
+            {testTracks && <label className={styles.field}>Test track
+              <select aria-label="Test track" value={name} onChange={e => {
+                setMaxOpponents(null);
+                setGridError(false);
+                setAnswer({});
+                onTrack?.(testTracks[e.target.selectedIndex]);
+              }}>
+                {testTracks.map(t => <option key={t.name} value={t.name}>{t.title}</option>)}
+              </select>
+            </label>}
             {timedMode && <label className={styles.field}>Session
               <select aria-label="Session" value={mode} disabled={layout !== undefined && stockSessions.length === 1} onChange={e => setSessionMode(e.target.value as SessionMode)}>
                 {(layout === undefined ? Object.keys(MODES) as SessionMode[] : stockSessions).map(value => <option key={value} value={value}>{MODES[value]}</option>)}

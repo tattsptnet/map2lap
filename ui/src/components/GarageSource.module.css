@@ -1,0 +1,6 @@
+.menu:popover-open { position: fixed; inset: auto; margin: 0; width: max-content; max-width: min(390px, 94vw);
+  height: auto; max-height: 36vh; padding: 5px; background: var(--raised); box-shadow: var(--shadow);
+  color: var(--text); font-size: 13px; font-weight: 400; }
+.menu option { padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.menu option:hover { background: var(--accent-soft); }
+.menu option:checked { background: var(--accent); color: var(--accent-ink); }

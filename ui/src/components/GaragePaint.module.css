@@ -1,7 +1,6 @@
-.list { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
 .editor { min-inline-size: 0; margin: 0; padding: 16px 18px 22px; border: 0; overflow: auto;
           font-size: 13px; font-variant-numeric: tabular-nums; scrollbar-gutter: stable; }
-.editor button, .list button { background: none; border: 0; padding: 0; color: inherit; }
+.editor button { background: none; border: 0; padding: 0; color: inherit; }
 .head, .current, .saved > div { display: flex; align-items: center; gap: 9px; }
 .head, .saved > div { justify-content: space-between; }
 .head b, .editor h3 { font-size: 14px; font-weight: 600; }
@@ -11,14 +10,11 @@
 .editor .note { margin-top: 8px; }
 .head button, .editor .saved .head button { color: var(--accent); font-size: 12px; font-weight: 600; }
 .head button:hover { text-decoration: underline; }
-.targets { min-height: 0; overflow: auto; border-top: 1px solid var(--line); padding-top: 6px; }
-.targets button { display: flex; gap: 10px; align-items: center; font-size: 14px; width: 100%; padding: 8px; border-radius: 6px; }
-.targets button:hover { background: var(--raised); }
-.targets button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); font-weight: 580; }
-.targets button span { margin-left: auto; color: var(--muted); font-size: 12px; }
-.targets i, .current i, .saved i { display: block; flex: none; width: 15px; height: 15px; border-radius: 50%;
+.panels { display: grid; gap: 8px; padding-bottom: 14px; margin-bottom: 14px; border-bottom: 1px solid var(--line); }
+.panels label { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); }
+.panels select { width: 100%; min-width: 0; text-overflow: ellipsis; font-size: 13px; }
+.current i, .saved i { display: block; flex: none; width: 15px; height: 15px; border-radius: 50%;
   border: 1px solid color-mix(in srgb, var(--text) 29%, transparent); }
-.targets i:not([style]) { background: linear-gradient(135deg, transparent 46%, var(--muted) 48% 52%, transparent 54%); }
 .current i { width: 24px; height: 24px; border-radius: 6px; }
 .editor h3, .saved { margin: 0; padding: 14px 0 0; border-top: 1px solid var(--line); }
 .finishes { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); margin: 10px -5px 15px; }
@@ -44,21 +40,27 @@
 .saved button:hover { color: var(--accent); }
 @media (max-width: 1079px), (max-height: 790px) {
   .editor { padding: 12px 14px; }
-  .targets button { padding: 6px; }
   .knobs { gap: 5px; }
 }
-@media (max-width: 929px) {
-  .targets { max-height: 40vh; }
-}
 .cover + .note { margin: -8px 0 12px; }
-.wheels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; background: var(--raised);
-          border-radius: 9px; padding: 4px; margin: -6px 0 16px; }
-.wheels button { padding: 6px 2px; font-size: 13px; color: var(--muted); border-radius: 6px; }
-.wheels button[data-wheel=all], .wheels button[data-wheel=other] { grid-column: 1/-1; }
-.wheels button:hover { color: var(--text); background: var(--panel); }
-.wheels button[aria-pressed=true] { color: var(--accent-ink); background: var(--accent); font-weight: 650; }
+.wheels { display: grid; gap: 6px; margin: -4px 0 16px; }
+.wheelRow { display: flex; align-items: center; gap: 6px; }
+.wheelRow label { flex: 1; min-width: 0; }
+.wheelRow .play { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px;
+  background: var(--raised); border: 1px solid var(--line); }
+.wheelRow .play:hover { color: var(--accent); border-color: var(--accent); }
+.wheels label { display: grid; grid-template-columns: 78px minmax(0, 1fr); align-items: center; gap: 8px; color: var(--muted); }
+.wheels select { width: 100%; min-width: 0; text-overflow: ellipsis; font-size: 13px; }
 .surface { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--raised); border-radius: 9px;
            padding: 4px; gap: 4px; margin-bottom: 16px; position: sticky; top: 0; z-index: 1;
            box-shadow: 0 0 0 6px var(--panel), 0 -16px 0 6px var(--panel); }
-.surface button { padding: 7px; color: var(--muted); font-weight: 600; border-radius: 6px; }
+.surface button { padding: 7px 1px; font-size: 12px; color: var(--muted); font-weight: 600; border-radius: 6px; }
 .surface button[aria-pressed=true] { color: var(--accent-ink); background: var(--accent); }
+.subTabs { display: flex; gap: 16px; margin-top: 4px; border-bottom: 1px solid var(--line); }
+.subTabs button { padding: 5px 0 7px; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
+.subTabs + label { margin-top: 6px; }
+.subTabs button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.tyreSource { display: grid; gap: 12px; margin: 14px 0; }
+.tyreSource label { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+.tyreSource select { min-width: 0; width: 100%; text-overflow: ellipsis; font-weight: 400; }
+.tyreSource span { margin-top: -7px; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
