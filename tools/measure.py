@@ -895,6 +895,7 @@ def measure(track, start=None, end=None, installed=False):
             "warp_m": int((warp > EDGE_M).sum()), "max_warp": round(float(warp.max()), 2),
             "max_warp_at_m": float(ss[int(warp.argmax())]),
             "_worst": [(float(ss[k]), round(float(g[k]), 2), bool(isd[k])) for k in worst],
+            "_lane_roughness": [(float(ss[k]), round(float(gs[k]), 2)) for k in np.flatnonzero(gs > G_LIMIT)],
             "_edges": ss[edge], "_trans": trans, "_warp": ss[warp > EDGE_M],
             "_width": round(float(np.median(width[width > 0])), 1) if (width > 0).any() else 0.0}
 
