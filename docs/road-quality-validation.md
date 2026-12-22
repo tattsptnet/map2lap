@@ -14,9 +14,13 @@ python tools/validate_build.py TRACK --build-root . --kn5 /path/to/TRACK.kn5 --b
 
 - Extreme inclines are candidates, not instructions to flatten real terrain. Face orientation and projected area/run filters exclude many retaining walls and numerical slivers.
 - Expected road coverage comes from retained mapped feature geometry, independent of surviving collision triangles. Samples outside the built footprint are counted separately.
-- Level matching distinguishes ground, bridge and tunnel surfaces. Ambiguous level matches (including Auto-Stitch) are not assumed valid. Missing metadata is explicit. Longitudinal steps compare adjacent known samples of one lane and road level, including across tile boundaries.
+- Level matching distinguishes ground, bridge and tunnel surfaces. Ambiguous level matches (including Auto-Stitch) are not assumed valid. Missing metadata is explicit. Longitudinal steps compare adjacent known samples of one lane, including across tile boundaries; discontinuities across a mapped level change receive a separate review label. At a portal, a one-sample discrepancy between the mapped boundary and the exported mesh is reassigned only if the alternate level has a unique height and is continuous with both immediate neighbours, one of which belongs to that alternate level. Original and resolved heights are recorded in `portal_level_adjustments`.
 - Route clearance checks detect intruding collision geometry, including walls, kerbs, vegetation and parked obstacles. Area-wide bridge headroom and obstacle checks are not yet implemented. `no_findings` is limited to the enabled checks and never certifies driveability.
 - Automated repair belongs in the generator. One rule retains short, inferred covered tunnel crossings when independent mapped road geometry crosses the tunnel and inferred vertical separation supports cover. It preserves the two road elevations and excludes decorative raised caps on newly inferred sections. The span and floor caches are versioned so older solutions are not reused.
 - The tools are intentionally still advisory. Do not automatically fill every reported gap or merge stacked road surfaces; real road ends, source-map alignment and deliberate structures require different treatment.
+
+## Parked vehicles
+
+Inferred curb parking now requires a two-way road with a reserved parking strip and at least 2.75 m per driving lane. The conservative full-size vehicle footprint must fit between the driving strip and curb, including at bends. Inferred one-way curb parking is omitted because the symmetric lane layout does not encode the side of its parking strip. Mapped parking lots retain their occupancy policy. Street occupancy is capped at 25% (15% when density data is absent); these are deliberately conservative simulation defaults, not observations of real parking use.
 
 No user routes, captures, telemetry, generated tracks or private map data are included in these tools or their synthetic tests.
