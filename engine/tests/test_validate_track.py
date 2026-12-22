@@ -36,9 +36,10 @@ class SurfaceValidation(unittest.TestCase):
 
     def test_report_flags_incomplete_coverage_and_serializes(self):
         result = validation_report('test', {'length_m': 3, 'clearance_missing_m': 2.,
-                                    '_surface_issues': [], '_obstructions': [], '_trans': []})
+                                    '_surface_issues': [], '_obstructions': [], '_trans': [], '_lane_roughness': [(2., 4.5)]})
         self.assertEqual(result['status'], 'review')
         self.assertEqual(result['track'], 'test')
+        self.assertEqual(result['findings']['lane_roughness'], [[2., 4.5]])
         json.dumps(result, allow_nan=False)
 
 
