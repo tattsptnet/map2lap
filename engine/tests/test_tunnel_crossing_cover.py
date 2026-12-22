@@ -1,6 +1,6 @@
 import unittest
 import numpy as np
-from roads.tunnels import inferred_portal_trim, seed_crossing_cover
+from roads.tunnels import inferred_portal_trim, seed_crossing_cover, shallow_service_cover, SERVICE_LOW_H
 import roadmesh
 
 
@@ -41,6 +41,26 @@ class TunnelCrossingCover(unittest.TestCase):
         caps, ups = inferred_portal_trim([2.83, 4.2])
         self.assertEqual(caps, (0., 0.))
         self.assertEqual(ups, [roadmesh.LOW_PORTAL_UP]*2)
+
+    def test_service_fit_preserves_portal_heights_and_upper_road(self):
+        s = np.arange(0., 41., 1.)
+        xy = np.c_[s, np.zeros(len(s))]
+        floor = np.zeros(len(s)); ground = np.full(len(s), 3.)
+        kinds = np.zeros(len(s), int)
+        fitted, covered = shallow_service_cover(xy,s,ground,floor,kinds,[self.cross],[4.3])
+        self.assertTrue(covered[20])
+        self.assertEqual(fitted[0], floor[0]); self.assertEqual(fitted[-1], floor[-1])
+        self.assertGreaterEqual(ground[20]-fitted[20], SERVICE_LOW_H+.65-1e-8)
+        self.assertLessEqual(np.max(abs(np.diff(fitted))), .22)
+        np.testing.assert_array_equal(ground,np.full(len(s),3.))
+
+    def test_service_fit_does_not_invent_deep_or_near_portal_crossing(self):
+        floor = np.zeros(len(self.s)); ground = np.full(len(self.s),1.)
+        fit, kinds = shallow_service_cover(self.xy,self.s,ground,floor,self.kinds,[self.cross],[4.3])
+        np.testing.assert_array_equal(fit,floor); np.testing.assert_array_equal(kinds,self.kinds)
+        fit, kinds = shallow_service_cover(self.xy,self.s,np.full(len(self.s),3.),floor,self.kinds,
+                                           [self.cross-[20.,0.]],[4.3])
+        np.testing.assert_array_equal(fit,floor); np.testing.assert_array_equal(kinds,self.kinds)
 
 
 if __name__ == '__main__':
