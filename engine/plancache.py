@@ -73,7 +73,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r13"          # r13: short crossings keep cover without raised decorative caps
+FRAMES = "r14"          # r14: bounded fine-data underpass clearance fallback
 
 
 def drop_runs(cache_dir, pid):
