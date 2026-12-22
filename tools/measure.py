@@ -874,12 +874,14 @@ def measure(track, start=None, end=None, installed=False):
     ss = requested
     px, pz, nx, nz, lo, hi = (a[selection] for a in (px, pz, nx, nz, lo, hi))
     h, isd, g, ga, gs, edge, warp, width = (a[selection] for a in (h, isd, g, ga, gs, edge, warp, width))
+    from validate_track import surface_issues
+    issues = surface_issues(ss, h, H[:, selection], on[:, selection], hi > lo)
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
     parked = [hit for hit in obstructions if hit.get("parking")]
     obstructions = [hit for hit in obstructions if not hit.get("parking")]
-    return {"road_obstructions": len(obstructions), "_parked": parked, "clearance_partial_m": round(checked["partial"], 1),
+    return {"_surface_issues": issues, "road_obstructions": len(obstructions), "_parked": parked, "clearance_partial_m": round(checked["partial"], 1),
             "clearance_missing_m": round(checked["missing"], 1),
             "_obstructions": obstructions, "_clearance_coverage": checked,
             "off_road_m": sum(1 for k in kind if k and k != ROAD),
