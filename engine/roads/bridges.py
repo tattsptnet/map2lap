@@ -504,8 +504,8 @@ class BridgeProfiles:
 
     def __init__(self, frame, cell_fn, elev):
         self.frame, self.cell_fn, self.elev = frame, cell_fn, elev
-        self.done = {}                          # (fid, j) -> (spec, xy (k, 2), z (k,), lon)
-        self.piers = {}                         # (fid, j) -> pier_sites of its deck
+        self.done = {}                          # part_key -> (spec, xy (k, 2), z (k,), lon)
+        self.piers = {}                         # part_key -> pier_sites of its deck
         self.trusses = {}                       # a chain's first part key -> its truss beams (bridgetypes)
         self.lock = threading.Lock()
 
@@ -574,6 +574,18 @@ class BridgeProfiles:
     parts_of = staticmethod(lambda feats, i: bridge_parts(feats, i))
     levels_of = staticmethod(lambda feats, i: bridge_levels(feats, i))
 
+    GEOMETRIC_PART_KEYS = True
+
+    @classmethod
+    def part_key(cls, fid, j, ring):
+        """Identity of one span; a cell can infer other spans earlier along the same road. Pure."""
+        if not cls.GEOMETRIC_PART_KEYS:
+            return fid, j
+        # Geographic, not tile-frame endpoints. Seven decimal degrees distinguish centimetre-scale spans.
+        # An independently inferred, different span must never pick up the cached height of another one.
+        ends = np.asarray(ring, float)[[0, -1], :2]
+        return fid, tuple(int(v) for v in np.rint(ends.ravel() * 1e7))
+
     def _load(self, key, pool, ground):
         """Cell key's bridge parts into pool and its ground roads into ground (as the chain solves gather them)."""
         parts, roads_ = self._cell_entries(key)
@@ -608,10 +620,11 @@ class BridgeProfiles:
                     lvls = self.levels_of(feats, i)
                     best = {}
                     for j, ring in enumerate(self.parts_of(feats, i)):
-                        if (fid, j) in best and len(ring) <= best[(fid, j)][4]:
+                        part = self.part_key(fid, j, ring)
+                        if part in best and len(ring) <= best[part][4]:
                             continue
                         e, n = mapgeom.enu_xy(feats, self.frame, ring)
-                        best[(fid, j)] = (bs[i], densify(_dedupe(np.stack([e, n], axis=1)), DECK_STEP),
+                        best[part] = (bs[i], densify(_dedupe(np.stack([e, n], axis=1)), DECK_STEP),
                                           float(np.mean(ring[:, 0])), lvls[j] if j < len(lvls) else 1.0, len(ring),
                                           str(names[i]) if names is not None else "")     # (roadz: name matching)
                     parts.extend(best.items())
@@ -1140,14 +1153,24 @@ class BridgeProfiles:
                     continue
                 fid = str(feats.ids[i])
                 for j, ring in enumerate(self.parts_of(feats, i)):
-                    if (fid, j) in queued:          # a feature in several of the cells: once (every
-                        continue                    # part came once per cell it is in, decks made 2-3 times over)
+                    part = self.part_key(fid, j, ring)
+                    if part in queued:          # one geographic span, even when cells have different span counts
+                        continue
                     e, n = mapgeom.enu_xy(feats, self.frame, ring)
                     if e.max() < x0 - NEAR_M or e.min() > x1 + NEAR_M or n.max() < y0 - NEAR_M or n.min() > y1 + NEAR_M:
                         continue
-                    queued.add((fid, j))
-                    todo.append(((fid, j), feats, i))
+                    queued.add(part)
+                    todo.append((part, feats, i))
         return BridgeProfiles.parts_todo(self, todo)      # (the whole parts: TunnelProfiles splits them)
+
+    def _requested_entry(self, feats, i, j, ring):
+        """The caller's mapped span as a chain-pool entry, when no endpoint cell supplies it."""
+        e, n = mapgeom.enu_xy(feats, self.frame, ring)
+        lvls = self.levels_of(feats, i)
+        names = feats.attrs.get('name')
+        return (self.specs_of(feats)[i], densify(_dedupe(np.stack([e, n], axis=1)), DECK_STEP),
+                float(np.mean(ring[:, 0])), lvls[j] if j < len(lvls) else 1.0, len(ring),
+                str(names[i]) if names is not None else '')
 
     owner_of = None     # owner_of(self, comp, pool) -> the profiles that solve chain comp (ChainStore: the one of its
                         # first part's region), or None: this one
@@ -1160,14 +1183,23 @@ class BridgeProfiles:
             with self.lock:
                 got = self.done.get(key)
             if got is None and not solved_only:
-                ring = self.parts_of(feats, i)[key[1]]
-                got = self._chain_of(key, [(float(p[1]), float(p[0])) for p in (ring[0], ring[-1])])
+                parts = self.parts_of(feats, i)
+                match = next(((j, ring) for j, ring in enumerate(parts)
+                              if self.part_key(str(feats.ids[i]), j, ring) == key), None)
+                if match is None:
+                    continue
+                j, ring = match
+                ends = [(float(p[1]), float(p[0])) for p in (ring[0], ring[-1])]
+                # A context cell can discover a bridge that the cells of its abutments omit.
+                # Seed that exact mapped span rather than borrowing a different ordinal's profile.
+                seed = (lambda: self._requested_entry(feats, i, j, ring)) if self.GEOMETRIC_PART_KEYS else None
+                got = self._chain_of(key, ends, seed=seed)
             if got is not None:
                 spec, xy, z, lon = got
                 out.append((self._part_id(key), spec, xy, z, lon))
         return out
 
-    def _chain_of(self, key, ends, adopt=True):
+    def _chain_of(self, key, ends, adopt=True, *, seed=None):
         """Solve the chain of part key (its ring's ends (lat, lon) say where to start loading): its parts into done.
         Returns done[key] or None. A chain another store owns (owner_of) is solved there and its result taken in, its
         geometry mapped into this frame (one deck profile per chain, whichever store a tile asks)."""
@@ -1182,7 +1214,9 @@ class BridgeProfiles:
                 loaded.add(str(ck))
                 self._load(ck, pool, ground)
         if key not in pool:
-            return None
+            if seed is None:
+                return None
+            pool[key] = seed()
         comp = self._resolve(key, pool, ground, loaded)
         owner = self.owner_of(self, comp, pool) if (adopt and self.owner_of is not None) else None
         if owner is not None and owner is not self:
