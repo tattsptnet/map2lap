@@ -772,7 +772,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(f"floor-7:{self.region}".encode())
+        digest = hashlib.sha256(f"floor-8:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
