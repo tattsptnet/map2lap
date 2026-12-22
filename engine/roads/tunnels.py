@@ -20,6 +20,7 @@ from .walks import clip_polyline, densify, extras, simplify
 from .groundedges import road_edge_faces
 from .rows import attach_rows, continuations, end_leg, road_strip_faces
 from .decks import (CONCRETE_WALL_CLASSES, DECK_CURVE_K, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER,
+                    TUNNEL_ROAD_CLEAR_M, TUNNEL_ROAD_MIN_SIN,
                     UNDER_DECK, _EndJoin, cover_roads, portal_cover)
 from .bridges import BridgeProfiles, DECK_STEP
 from .sharedtube import strip_samples, tile_rows, twin_tunnels
@@ -51,6 +52,65 @@ ROAD_CAP_GAP_M = 0.5    # m a low arch's stone top stops short of a carriageway 
 ROAD_CAP_OVER_M = 1.0   # ... and its portal face reaches at most this far over that road
 TUNNEL_LOW_H = 3.6      # m: the lowest tube (floor to vault)
 MAJOR_LOW_H = 5.0       # m: ... on a major road (CONCRETE_WALL_CLASSES: road tunnels clear ~4.5 m, a truck ~4 m)
+
+
+def seed_crossing_cover(xy, s, kinds, cover, lines, halves, *, min_cover=TUNNEL_OPEN_COVER):
+    """Keep the upper road continuous above a short, mapped tunnel crossing.
+
+    The DEM-based section classifier can discard a real, short covered run
+    as noise. A transverse ground road crossing the interior of a mapped
+    tunnel, with sufficient inferred vertical separation, is independent
+    evidence of a covered section. Retain the floor, and protect the full
+    width of the crossing; never join or flatten the two road profiles.
+    A crossing at a portal, shallow/unknown cover, or non-crossing parallel
+    road is not evidence to infer a new roof. Pure.
+    """
+    xy, s, cover = np.asarray(xy, float), np.asarray(s, float), np.asarray(cover, float)
+    result = np.array(kinds, np.int64, copy=True)
+    if len(xy) < 2 or not (result == 0).any():
+        return result
+    a, d = xy[:-1], np.diff(xy, axis=0)
+    ld = np.maximum(np.linalg.norm(d, axis=1), 1e-9)
+    for line, hw in zip(lines, halves):
+        line = np.asarray(line, float)[:, :2]
+        # Skip unrelated ground roads before iterating their segments.
+        if (line.max(0) < xy.min(0)).any() or (line.min(0) > xy.max(0)).any():
+            continue
+        for b, c in zip(line[:-1], line[1:]):
+            r = c - b
+            lr = np.linalg.norm(r)
+            if lr < 1e-9:
+                continue
+            den = d[:, 0]*r[1] - d[:, 1]*r[0]
+            ok = np.abs(den) > 1e-12
+            safe = np.where(ok, den, 1.)
+            q = b - a
+            t = (q[:, 0]*r[1] - q[:, 1]*r[0]) / safe
+            u = (q[:, 0]*d[:, 1] - q[:, 1]*d[:, 0]) / safe
+            sine = np.abs(den) / (ld * lr)
+            for i in np.flatnonzero(ok & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+                                    & (sine >= TUNNEL_ROAD_MIN_SIN)):
+                sc = s[i] + t[i]*(s[i+1]-s[i])
+                reach = float(hw)/sine[i] + TUNNEL_ROAD_CLEAR_M
+                if sc-reach <= s[0] or sc+reach >= s[-1]:
+                    continue
+                if not np.interp(sc, s, cover) >= min_cover:
+                    continue
+                # Include the bracketing samples even for a coarse profile.
+                lo = max(0, np.searchsorted(s, sc-reach, side='right')-1)
+                hi = min(len(s), np.searchsorted(s, sc+reach, side='left')+1)
+                row = result[lo:hi]
+                row[row == 0] = 1
+    return result
+
+
+def inferred_portal_trim(ups):
+    """No decorative stone cap or DEM-derived tall parapet for inferred cover.
+
+    Keep the ordinary structural portal minimum. Does not change the vault
+    or the elevations of either road. Explicit zero depths suppress caps.
+    """
+    return (0., 0.), [roadmesh.LOW_PORTAL_UP for _ in ups]
 
 
 def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M, profile=None):
@@ -712,7 +772,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(f"floor-5:{self.region}".encode())
+        digest = hashlib.sha256(f"floor-7:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
@@ -748,6 +808,7 @@ class TunnelProfiles(BridgeProfiles):
             jdeg[a] = jdeg.get(a, 0) + 1
             jdeg[b] = jdeg.get(b, 0) + 1
         stations, grounds, inferred, surveys, approaches, facts = {}, {}, {}, {}, {}, {}
+        inferred_cover = {}
         for k, nodes in jends.items():
             xy = np.asarray(pool[k][1], np.float64)
             s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
@@ -777,7 +838,12 @@ class TunnelProfiles(BridgeProfiles):
                 floor, _ = tunnel_sections(s, surface)
             floor, kinds = tunnel_sections(s, g, profile=floor)
             kinds = portal_cover(kinds, g - floor, pool[k][0], s)
-            kinds = self._cover_roads(xy, s, kinds, ground)
+            # Remember newly inferred cover separately from existing roofs. The
+            # soil above is already the upper road's surface; decorative stone
+            # caps built over a short inferred crossing can intrude into it.
+            original_kinds = self._cover_roads(xy, s, kinds, ground)
+            kinds = self._cover_roads(xy, s, kinds, ground, cover=g-floor)
+            inferred_cover[k] = (original_kinds == 0) & (kinds == 1)
             kinds = gallery_kinds(xy, kinds, self._gal.get(str(k[0]), ()))
             secs, i = [], 0
             while i < len(kinds):
@@ -832,6 +898,12 @@ class TunnelProfiles(BridgeProfiles):
                 if kd == 1:
                     caps, ups = self._road_caps(_section_samples(xy, a, b), _section_samples(floor, a, b),
                                                th, ups, mouths, pool[k][0].width, ground)
+                    if _section_samples(inferred_cover[k].astype(float), a, b).any():
+                        # The inferred vault retains its full interior and
+                        # structural portal. Do not add a raised cap over the
+                        # existing upper carriageway; use the standard minimum
+                        # portal parapet instead of the DEM's highest sample.
+                        caps, ups = inferred_portal_trim(ups)
                 subs[n] = (kd, th, ups, mouths, caps)
             lows = []
             # Carry a surveyed tunnel endpoint onto an unsurveyed approach.
@@ -924,7 +996,7 @@ class TunnelProfiles(BridgeProfiles):
                 self._gal.setdefault(str(feats.ids[i]), [np.stack(mapgeom.enu_xy(feats, self.frame, r), axis=1)
                                                          for r in gal])
 
-    def _cover_roads(self, xy, s, kinds, ground):
+    def _cover_roads(self, xy, s, kinds, ground, cover=None):
         """kinds with each covered section carried on until the ground roads crossing over it are covered (their
         carriageway and TUNNEL_ROAD_CLEAR_M past it): earthfast.tunnel_cover_roads."""
         lines, halves = [], []
@@ -937,6 +1009,8 @@ class TunnelProfiles(BridgeProfiles):
                 if len(ln) >= 2:
                     lines.append(ln)
                     halves.append(hw)
+        if cover is not None:
+            kinds = seed_crossing_cover(xy, s, kinds, cover, lines, halves)
         return cover_roads(xy, s, kinds, lines, halves)
 
     def _road_caps(self, xy, floor, th, ups, mouths, width, ground):
