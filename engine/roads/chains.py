@@ -78,6 +78,7 @@ class ChainView:
         self._piers = {}            # store region -> (version, mapped piers, mapped beams)
         self.specs_of = cs.cls.specs_of
         self.parts_of = getattr(cs, "parts_of", cs.cls.parts_of)
+        self.part_key = cs.cls.part_key
 
     deck_bank = BridgeProfiles.deck_bank        # (in this frame, its plans_at)
     road_bank = BridgeProfiles.road_bank
@@ -102,14 +103,15 @@ class ChainView:
                     continue
                 fid = str(feats.ids[i])
                 for j, ring in enumerate(self.parts_of(feats, i)):
-                    if (fid, j) in queued:
+                    part = self.part_key(fid, j, ring)
+                    if part in queued:
                         continue
                     e, n = mapgeom.enu_xy(feats, self.frame, ring)
                     if e.max() < x0 - NEAR_M or e.min() > x1 + NEAR_M or n.max() < y0 - NEAR_M or n.min() > y1 + NEAR_M:
                         continue
-                    queued.add((fid, j))
+                    queued.add(part)
                     st = self.cs.store_at(float(ring[0][1]), float(ring[0][0]))
-                    by.setdefault(st.region, (st, []))[1].append(((fid, j), feats, i))
+                    by.setdefault(st.region, (st, []))[1].append((part, feats, i))
         return by
 
     def _map(self, st, got):
