@@ -97,13 +97,20 @@ def network_samples(feature, tile, step=1.):
     mark them unknown instead of treating a bridge as a ground road.
     """
     spec = feature.get('spec') or {}
-    if spec.get('kind') not in ('paved', 'cobble', 'dirt', 'gravel'):
+    ranges = feature.get('level_ranges') or []
+    tags = feature.get('tags') or {}
+    # Entirely elevated/underground road features have no ground-road Spec
+    # in the editor archive. Check their mapped centre even when a reliable
+    # lane width is unavailable. Never invent a width for the two side lanes.
+    centre_only = (not spec and bool(ranges) and tags.get('subtype') == 'road' and
+                   tags.get('class') in ('motorway','trunk','primary','secondary','tertiary','residential',
+                                         'unclassified','living_street','service','track','unknown'))
+    if not centre_only and spec.get('kind') not in ('paved', 'cobble', 'dirt', 'gravel'):
         return []
     width = float(spec.get('width') or 0.)
-    if not math.isfinite(width) or width <= 0.:
+    if not centre_only and (not math.isfinite(width) or width <= 0.):
         return []
     bounds = (tile[0]*256, -(tile[1]+1)*256, (tile[0]+1)*256, -tile[1]*256)
-    ranges = feature.get('level_ranges') or []
     geometry = feature.get('geometry') or []
     out = []
     for line in geometry:
@@ -136,7 +143,8 @@ def network_samples(feature, tile, step=1.):
                 for a, b, level in ranges:
                     if a <= at/s[-1] <= b:
                         kind = level
-            for lane, offset in enumerate((-width/4., 0., width/4.)):
+            lanes = [(1, 0.)] if centre_only else enumerate((-width/4., 0., width/4.))
+            for lane, offset in lanes:
                 x, z = centre[i] + offset*normal
                 out.append((str(feature.get('id', '')), kind, lane, float(at), float(x), float(z), line_key))
     return out
@@ -256,6 +264,39 @@ def longitudinal_steps(profiles, *, step_limit=.60):
     return compared, findings
 
 
+def bridge_separation(profiles, alternatives, *, target_m=4.):
+    """Audit the upper bound on headroom of mapped lower-road samples.
+
+    The bridge's driving surface is above its actual underside. A separation
+    smaller than target cannot possibly offer target headroom; a larger
+    separation is not proof of clearance. Exclude samples reconciled onto
+    the bridge itself and audit only known ground/tunnel floor heights.
+    """
+    checked, groups = 0, {}
+    for key, samples in profiles.items():
+        for station_key, (station, level, x, z, h) in samples.items():
+            if level not in ('ground', 'tunnel') or h is None:
+                continue
+            deck = alternatives.get((key, station_key), {}).get('bridge')
+            if deck is None or deck <= h + .05:
+                continue
+            checked += 1
+            gap = deck - h
+            if gap >= target_m:
+                continue
+            group_key = (key[0], key[1], math.floor(station/5.))
+            row = groups.setdefault(group_key, {'feature': key[0], 'kind': 'low_deck_separation',
+                                     'samples': 0, 'min_top_separation_m': math.inf})
+            row['samples'] += 1
+            if gap < row['min_top_separation_m']:
+                row.update(min_top_separation_m=gap, x=round(x,3), z=round(z,3), station_m=round(station,3))
+    findings = list(groups.values())
+    for row in findings:
+        row['min_top_separation_m'] = round(row['min_top_separation_m'], 3)
+    return {'checked_overlapping_samples': checked, 'target_m': target_m, 'findings': findings,
+            'status': 'review' if findings else 'partial', 'actual_underside_measured': False}
+
+
 def scan_network(measure, root, track, kn5_path=None):
     """Use retained map feature lines as independent expected road coverage."""
     parts = root / 'out' / 'tracks' / track / 'obj' / 'parts'
@@ -264,6 +305,7 @@ def scan_network(measure, root, track, kn5_path=None):
     groups = {}
     profiles = {}
     alternatives = {}
+    centre_only_samples = 0
     paths = sorted(parts.glob('t_*.editor.zip'))
     metadata_keys = {tuple(map(int, p.name.split('.')[0][2:].split('_'))) for p in paths}
     anchor_path = parts.parent.parent / 'tiles' / 'anchor.json'
@@ -274,8 +316,14 @@ def scan_network(measure, root, track, kn5_path=None):
         with ZipFile(path) as archive:
             data = json.loads(archive.read('tile.json'))
         tile = data['tile']
-        query = [s for f in data.get('features', []) if f.get('layer') == 'roads'
-                 for s in network_samples(f, tile)]
+        query = []
+        for f in data.get('features', []):
+            if f.get('layer') != 'roads':
+                continue
+            sampled = network_samples(f, tile)
+            if not f.get('spec'):
+                centre_only_samples += sum(sample_tile(*row[4:6]) in tile_keys for row in sampled)
+            query.extend(sampled)
         # A lane may extend beyond the built footprint. Do not call the
         # deliberate outer map boundary a hole in a generated road.
         owned = [row for row in query if sample_tile(*row[4:6]) in tile_keys]
@@ -311,13 +359,14 @@ def scan_network(measure, root, track, kn5_path=None):
     tested = sum(v for k, v in counts.items() if k != 'outside_build')
     adjustments = reconcile_portals(profiles, alternatives)
     pairs, steps = longitudinal_steps(profiles)
+    separation = bridge_separation(profiles, alternatives)
     missing_metadata = sorted(expected_keys - metadata_keys)
     return {'tiles_with_metadata': tiles, 'sample_counts': counts, 'tested_samples': tested,
             'expected_tiles': len(expected_keys) if expected_keys else None,
             'missing_metadata_tiles': [list(key) for key in missing_metadata],
             'longitudinal_pairs': pairs, 'longitudinal_steps': steps,
-            'portal_level_adjustments': adjustments, 'findings': list(groups.values()),
-            'status': 'review' if groups or steps else ('partial' if missing_metadata or not expected_keys or counts.get('unknown_level') or counts.get('ambiguous_height') else
+            'portal_level_adjustments': adjustments, 'bridge_separation': separation, 'centre_only_samples': centre_only_samples, 'findings': list(groups.values()),
+            'status': 'review' if groups or steps or separation['findings'] else ('partial' if missing_metadata or not expected_keys or centre_only_samples or counts.get('unknown_level') or counts.get('ambiguous_height') else
                                                'no_findings' if tested else 'no_coverage')}
 
 
@@ -343,6 +392,7 @@ def main():
         result['network'] = network
         result['checks']['missing_surface'] = bool(network['tested_samples'])
         result['checks']['network_longitudinal_steps'] = bool(network['longitudinal_pairs'])
+        result['checks']['bridge_top_separation'] = bool(network['bridge_separation']['checked_overlapping_samples'])
         if network['status'] == 'review':
             result['status'] = 'review'
         elif network['status'] != 'no_findings' and result['status'] == 'no_findings':
