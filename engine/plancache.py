@@ -73,7 +73,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r11"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
+FRAMES = "r13"          # r13: short crossings keep cover without raised decorative caps
 
 
 def drop_runs(cache_dir, pid):
