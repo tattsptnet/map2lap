@@ -576,6 +576,7 @@ class TunnelProfiles(BridgeProfiles):
     segments) resolved once, as BridgeProfiles; each part cut into its sections (tunnel_sections): open roads
     (open_parts), low arches (heights) and full tunnels, each a part of its own (fid#k) with its own portals. Worker
     threads."""
+    GEOMETRIC_PART_KEYS = False  # tunnel portal/section IDs retain the source part ordinal
     specs_of = staticmethod(lambda feats: tunnel_specs(feats))
     parts_of = staticmethod(lambda feats, i: tunnel_parts(feats, i))
     levels_of = staticmethod(lambda feats, i: [-1.0] * len(tunnel_parts(feats, i)))
