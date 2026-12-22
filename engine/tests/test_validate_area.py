@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from validate_area import (longitudinal_steps, matching_height, network_samples, road_kind,
+from validate_area import (longitudinal_steps, matching_height, network_samples, reconcile_portals, road_kind,
                            sample_status, sample_tile, scan_objects, steep_faces)
 
 
@@ -85,9 +85,31 @@ class AreaValidation(unittest.TestCase):
                    3.: (3., 'bridge', 258., 0., None),
                    4.: (4., 'bridge', 259., 0., 4.)}
         compared, found = longitudinal_steps({('road', 'line', 1): samples})
-        self.assertEqual(compared, 1)
-        self.assertEqual(len(found), 1)
+        self.assertEqual(compared, 2)
+        self.assertEqual(len(found), 2)
         self.assertEqual(found[0]['rise_m'], 1.2)
+        self.assertEqual(found[1]['kind'], 'level_transition_step')
+
+    def test_portal_mesh_starts_one_sample_early(self):
+        key = ('road', 'line', 1)
+        profiles = {key: {0.: (0., 'ground', 0., 0., 3.5),
+                          1.: (1., 'ground', 1., 0., 2.7),
+                          2.: (2., 'bridge', 2., 0., 3.55)}}
+        changes = reconcile_portals(profiles, {(key, 1.): {'bridge': 3.52}})
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0]['mapped_height_m'], 2.7)
+        self.assertFalse(longitudinal_steps(profiles)[1])
+
+    def test_no_reassignment_without_continuity_or_transition(self):
+        key = ('road', 'line', 1)
+        samples = {0.: (0., 'ground', 0., 0., 3.5),
+                   1.: (1., 'ground', 1., 0., 2.7),
+                   2.: (2., 'ground', 2., 0., 3.55)}
+        profiles = {key: samples}
+        self.assertFalse(reconcile_portals(profiles, {(key, 1.): {'bridge': 3.52}}))
+        samples[2.] = (2., 'bridge', 2., 0., 5.)
+        self.assertFalse(reconcile_portals(profiles, {(key, 1.): {'bridge': 3.52}}))
+        self.assertTrue(longitudinal_steps(profiles)[1])
 
 
 if __name__ == '__main__':
