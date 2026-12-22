@@ -38,6 +38,7 @@ def run_stage(measure, root, track, anchor, kn5=None, network=True):
         statuses.append(area['network']['status'])
         area['checks']['missing_surface'] = bool(area['network']['tested_samples'])
         area['checks']['network_longitudinal_steps'] = bool(area['network']['longitudinal_pairs'])
+        area['checks']['bridge_top_separation'] = bool(area['network']['bridge_separation']['checked_overlapping_samples'])
     result = {'source': source, 'area': area}
     route = np.asarray(anchor.get('route'), float)
     if route.ndim == 2 and route.shape[0] >= 2 and route.shape[1] == 2 and np.isfinite(route).all():
