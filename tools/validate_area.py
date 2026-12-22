@@ -187,11 +187,51 @@ def matching_height(heights, names, level):
     return float(np.mean(vals)) if vals and max(vals)-min(vals) <= .05 else None
 
 
+def reconcile_portals(profiles, alternatives, *, grade=.20):
+    """Resolve a one-sample discrepancy at a mapped bridge/tunnel endpoint.
+
+    A mesh can start a metre before the fraction in the feature metadata.
+    Only reassign a station if the alternate level is uniquely present and
+    continuous with BOTH neighbours, with a matching mapped level on one side.
+    Preserve the original height and assignment in the audit report.
+    """
+    adjustments = []
+    for key, samples in profiles.items():
+        rows = sorted(samples.items())
+        for (_, a), (station_key, b), (_, c) in zip(rows, rows[1:], rows[2:]):
+            s, level, x, z, h = b
+            if a[4] is None or h is None or c[4] is None or a[1] == c[1]:
+                continue
+            if not (.1 <= s-a[0] <= 1.01 and .1 <= c[0]-s <= 1.01):
+                continue
+            if level not in (a[1], c[1]):
+                continue
+            other = c[1] if a[1] == level else a[1]
+            if {level, other} not in ({'ground', 'bridge'}, {'ground', 'tunnel'}):
+                continue
+            alt = alternatives.get((key, station_key), {}).get(other)
+            if alt is None or abs(h-alt) < .30:
+                continue
+            run0 = math.hypot(x-a[2], z-a[3]); run1 = math.hypot(c[2]-x, c[3]-z)
+            if min(run0, run1) < .1:
+                continue
+            if abs(alt-a[4]) > grade*run0 or abs(c[4]-alt) > grade*run1:
+                continue
+            if abs(h-a[4]) <= grade*run0 and abs(c[4]-h) <= grade*run1:
+                continue
+            samples[station_key] = (s, other, x, z, alt)
+            adjustments.append({'feature': key[0], 'lane': key[2], 'station_m': round(s, 3),
+                                'mapped_level': level, 'mesh_level': other,
+                                'mapped_height_m': round(h, 3), 'mesh_height_m': round(alt, 3)})
+    return adjustments
+
+
 def longitudinal_steps(profiles, *, step_limit=.60):
     """Join adjacent sampled heights across tiles, within one road level.
 
     Compare only known consecutive stations of the same line and lane.
-    Never bridge a missing or ambiguous sample, nor a change of map level.
+    Never bridge a missing or ambiguous sample. A discontinuity at a change
+    of map level is reported separately for review, not assumed to be a hole.
     """
     findings = []
     compared = 0
@@ -199,7 +239,7 @@ def longitudinal_steps(profiles, *, step_limit=.60):
         row = sorted(samples.values(), key=lambda r: r[0])
         for (s0, l0, x0, z0, h0), (s1, l1, x1, z1, h1) in zip(row[:-1], row[1:]):
             ds = s1-s0
-            if l0 != l1 or h0 is None or h1 is None or not .1 <= ds <= 1.01:
+            if h0 is None or h1 is None or not .1 <= ds <= 1.01:
                 continue
             # Use actual XY run; a tight bend on an outer lane should not
             # artificially amplify the step via centreline station spacing.
@@ -209,7 +249,8 @@ def longitudinal_steps(profiles, *, step_limit=.60):
             compared += 1
             dh = abs(h1-h0)
             if dh >= .30 and dh/run > step_limit:
-                findings.append({'feature': fid, 'kind': 'longitudinal_step', 'level': l0, 'lane': lane,
+                findings.append({'feature': fid, 'kind': 'longitudinal_step' if l0 == l1 else 'level_transition_step',
+                                 'level': l0 if l0 == l1 else l0+'->'+l1, 'lane': lane,
                                  'x': round((x0+x1)/2, 3), 'z': round((z0+z1)/2, 3),
                                  'from_m': round(s0, 3), 'to_m': round(s1, 3), 'rise_m': round(dh, 3)})
     return compared, findings
@@ -222,6 +263,7 @@ def scan_network(measure, root, track, kn5_path=None):
     tiles = 0
     groups = {}
     profiles = {}
+    alternatives = {}
     paths = sorted(parts.glob('t_*.editor.zip'))
     metadata_keys = {tuple(map(int, p.name.split('.')[0][2:].split('_'))) for p in paths}
     anchor_path = parts.parent.parent / 'tiles' / 'anchor.json'
@@ -249,11 +291,17 @@ def scan_network(measure, root, track, kn5_path=None):
         for row, (heights, labels) in zip(query, hits):
             fid, level, lane, station, x, z, line_key = row
             status = sample_status(labels, level)
-            counts[status] = counts.get(status, 0)+1
             h = matching_height(heights, labels, level)
+            if status == 'present' and h is None:
+                status = 'ambiguous_height'
+            counts[status] = counts.get(status, 0)+1
             sample = (station, level, x, z, h)
             key = (fid, line_key, lane)
             profiles.setdefault(key, {})[round(station, 6)] = sample
+            if h is not None and level in ('ground', 'bridge', 'tunnel'):
+                alt = {k: matching_height(heights, labels, k) for k in ('ground', 'bridge', 'tunnel') if k != level}
+                if any(value is not None for value in alt.values()):
+                    alternatives[(key, round(station, 6))] = alt
             if status not in ('missing_surface', 'expected_level_missing'):
                 continue
             key = (fid, status, level, math.floor(station/5.))
@@ -261,13 +309,15 @@ def scan_network(measure, root, track, kn5_path=None):
                                             'x': round(x, 3), 'z': round(z, 3), 'samples': 0})
             group['samples'] += 1
     tested = sum(v for k, v in counts.items() if k != 'outside_build')
+    adjustments = reconcile_portals(profiles, alternatives)
     pairs, steps = longitudinal_steps(profiles)
     missing_metadata = sorted(expected_keys - metadata_keys)
     return {'tiles_with_metadata': tiles, 'sample_counts': counts, 'tested_samples': tested,
             'expected_tiles': len(expected_keys) if expected_keys else None,
             'missing_metadata_tiles': [list(key) for key in missing_metadata],
-            'longitudinal_pairs': pairs, 'longitudinal_steps': steps, 'findings': list(groups.values()),
-            'status': 'review' if groups or steps else ('partial' if missing_metadata or not expected_keys or counts.get('unknown_level') else
+            'longitudinal_pairs': pairs, 'longitudinal_steps': steps,
+            'portal_level_adjustments': adjustments, 'findings': list(groups.values()),
+            'status': 'review' if groups or steps else ('partial' if missing_metadata or not expected_keys or counts.get('unknown_level') or counts.get('ambiguous_height') else
                                                'no_findings' if tested else 'no_coverage')}
 
 
