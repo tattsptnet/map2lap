@@ -1,4 +1,4 @@
-"""Validate a previously generated route using its retained OBJ parts; no AC required."""
+"""Validate a previously generated route using its retained OBJ parts or an explicit KN5; no AC required."""
 import argparse
 import contextlib
 import json
@@ -82,6 +82,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("track", help="generated track folder name under out/tracks")
     parser.add_argument("--build-root", type=Path, help="Map2Lap root containing out/tracks (default: this checkout)")
+    parser.add_argument("--kn5", type=Path, help="finished KN5 matching the retained route; no AC installation lookup")
     parser.add_argument("--from", dest="start", type=float)
     parser.add_argument("--to", dest="end", type=float)
     args = parser.parse_args()
@@ -100,14 +101,21 @@ def main():
         route = np.asarray(json.loads(anchor.read_text(encoding="utf-8")).get("route"), float)
         if route.ndim != 2 or route.shape[0] < 2 or route.shape[1] != 2 or not np.isfinite(route).all():
             raise ValueError("anchor has no valid route")
-        if not any((base / "obj" / "parts").glob("t_*.obj")):
+        if args.kn5 is not None:
+            if not args.kn5.is_file() or args.kn5.suffix.lower() != ".kn5":
+                raise ValueError("explicit KN5 file is missing or has the wrong extension")
+        elif not any((base / "obj" / "parts").glob("t_*.obj")):
             raise ValueError("retained OBJ tiles are missing")
         measure.HERE = str(root.resolve())
         with contextlib.redirect_stdout(sys.stderr):
-            result = measure.measure(args.track, args.start, args.end)
+            result = measure.measure(args.track, args.start, args.end,
+                                     kn5_path=str(args.kn5.resolve()) if args.kn5 else None,
+                                     route=route * [1, -1])
         report = validation_report(args.track, result)
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
+    report["source"] = "kn5" if args.kn5 else "obj"
+    report["roughness_reference_speed_kmh"] = 100
     report["requested_from_m"] = args.start
     report["requested_to_m"] = args.end
     print(json.dumps(report, indent=2, allow_nan=False))
