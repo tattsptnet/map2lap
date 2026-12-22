@@ -68,11 +68,11 @@ def validation_report(track, result):
     """Machine-readable findings from measure.measure; clean never means proven driveable. Pure."""
     metrics = {k: v for k, v in result.items() if not k.startswith("_")}
     details = {k: result.get("_" + k, []) for k in
-               ("surface_issues", "worst", "edges", "warp", "trans", "obstructions", "over_deck", "off_road")}
+               ("surface_issues", "worst", "lane_roughness", "edges", "warp", "trans", "obstructions", "over_deck", "off_road")}
     review = (any(metrics.get(k, 0) > 0 for k in
                   ("over_05g_m", "lanes_over_05g_m", "edges_m", "warp_m", "over_deck_spots", "off_road_m",
                    "road_obstructions", "clearance_partial_m", "clearance_missing_m"))
-              or bool(details["surface_issues"]) or bool(details["obstructions"]))
+              or bool(details["surface_issues"]) or bool(details["obstructions"]) or bool(details["lane_roughness"]))
     return _json_value({"schema_version": 1, "track": track, "status": "review" if review else "no_findings",
                         "metrics": metrics, "findings": details,
                         "clearance_coverage": result.get("_clearance_coverage", {})})
