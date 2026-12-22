@@ -1,0 +1,22 @@
+# Offline road quality validation
+
+These developer tools inspect the generated collision geometry; Assetto Corsa does not have to run. Use the same checkout and Python environment that built the map, and retain the build files (including the tile editor ZIP archives).
+
+```shell
+python tools/validate_track.py TRACK
+python tools/validate_area.py TRACK --build-root . --network
+python tools/validate_build.py TRACK --build-root . --kn5 /path/to/TRACK.kn5 --both
+```
+
+`validate_track` measures a saved route. `validate_area` does not require a route: it scans road collision faces and, with `--network`, samples mapped road centre lines and two interior lane positions at one-metre intervals. `validate_build` combines both checks where applicable, for retained OBJ or an explicit KN5, and can report both stages in one invocation. JSON is written to standard output; exit status 1 means review or partial coverage, not a software error. An area with no route can be checked without inventing a route.
+
+## Interpretation
+
+- Extreme inclines are candidates, not instructions to flatten real terrain. Face orientation and projected area/run filters exclude many retaining walls and numerical slivers.
+- Expected road coverage comes from retained mapped feature geometry, independent of surviving collision triangles. Samples outside the built footprint are counted separately.
+- Level matching distinguishes ground, bridge and tunnel surfaces. Ambiguous level matches (including Auto-Stitch) are not assumed valid. Missing metadata is explicit. Longitudinal steps compare adjacent known samples of one lane and road level, including across tile boundaries.
+- Route clearance checks detect intruding collision geometry, including walls, kerbs, vegetation and parked obstacles. Area-wide bridge headroom and obstacle checks are not yet implemented. `no_findings` is limited to the enabled checks and never certifies driveability.
+- Automated repair belongs in the generator. One rule retains short, inferred covered tunnel crossings when independent mapped road geometry crosses the tunnel and inferred vertical separation supports cover. It preserves the two road elevations and excludes decorative raised caps on newly inferred sections. The span and floor caches are versioned so older solutions are not reused.
+- The tools are intentionally still advisory. Do not automatically fill every reported gap or merge stacked road surfaces; real road ends, source-map alignment and deliberate structures require different treatment.
+
+No user routes, captures, telemetry, generated tracks or private map data are included in these tools or their synthetic tests.
