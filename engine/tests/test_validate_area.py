@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from validate_area import (longitudinal_steps, matching_height, network_samples, reconcile_portals, road_kind,
+from validate_area import (bridge_separation, longitudinal_steps, matching_height, network_samples, reconcile_portals, road_kind,
                            sample_status, sample_tile, scan_objects, steep_faces)
 
 
@@ -68,6 +68,15 @@ class AreaValidation(unittest.TestCase):
         self.assertEqual(sample_status(['1ROAD_ground_0_0'], 'tunnel'), 'unknown_level')
         self.assertEqual(sample_status(['1ROAD_ground_0_0', '1ROAD_deck_a'], 'ground'), 'present')
 
+    def test_entirely_elevated_feature_missing_width_uses_centre_only(self):
+        feature = {'id':'bridge','geometry':[[[10.,-10.],[20.,-10.]]],
+                   'tags':{'class':'secondary','subtype':'road'},'level_ranges':[[0.,1.,'bridge']]}
+        rows = network_samples(feature,(0,0))
+        self.assertEqual(len(rows),11)
+        self.assertTrue(all(r[1]=='bridge' and r[2]==1 for r in rows))
+        feature['tags']['class']='footway'
+        self.assertFalse(network_samples(feature,(0,0)))
+
     def test_map_boundary_tile_ownership(self):
         self.assertEqual(sample_tile(256, -256), (1, 1))
         self.assertEqual(sample_tile(-.1, .1), (-1, -1))
@@ -110,6 +119,19 @@ class AreaValidation(unittest.TestCase):
         samples[2.] = (2., 'bridge', 2., 0., 5.)
         self.assertFalse(reconcile_portals(profiles, {(key, 1.): {'bridge': 3.52}}))
         self.assertTrue(longitudinal_steps(profiles)[1])
+
+    def test_low_deck_separation_is_upper_bound_not_certification(self):
+        key = ('road', 'line', 1)
+        profiles = {key: {0.: (0., 'ground', 0., 0., 2.),
+                          1.: (1., 'ground', 1., 0., 2.),
+                          2.: (2., 'bridge', 2., 0., 5.)}}
+        alternatives = {(key, 0.): {'bridge': 2.7}, (key, 1.): {'bridge': 8.},
+                        (key, 2.): {'bridge': 5.2}}
+        result = bridge_separation(profiles, alternatives)
+        self.assertEqual(result['checked_overlapping_samples'], 2)
+        self.assertEqual(result['findings'][0]['min_top_separation_m'], .7)
+        self.assertEqual(result['status'], 'review')
+        self.assertFalse(result['actual_underside_measured'])
 
 
 if __name__ == '__main__':
