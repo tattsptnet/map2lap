@@ -73,7 +73,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r14"          # r14: bounded fine-data underpass clearance fallback
+FRAMES = "r15"          # r15: bounded short service-tunnel cover fit
 
 
 def drop_runs(cache_dir, pid):
