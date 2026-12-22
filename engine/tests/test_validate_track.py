@@ -2,9 +2,14 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+from contextlib import redirect_stdout
+from io import StringIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-from validate_track import surface_issues, validation_report
+from validate_track import surface_issues, validation_report, main
 
 
 class SurfaceValidation(unittest.TestCase):
@@ -42,6 +47,26 @@ class SurfaceValidation(unittest.TestCase):
         self.assertEqual(result['findings']['lane_roughness'], [[2., 4.5]])
         json.dumps(result, allow_nan=False)
 
+
+    def test_explicit_kn5_needs_no_ac_or_obj_tiles(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            anchor = root / 'out/tracks/sample/tiles/anchor.json'
+            anchor.parent.mkdir(parents=True)
+            anchor.write_text(json.dumps({'route': [[0, 0], [4, 2]]}), encoding='utf-8')
+            model = root / 'model.kn5'
+            model.touch()
+            calls = []
+            def measured(*args, **kwargs):
+                calls.append((args, kwargs))
+                return {'length_m': 4, '_surface_issues': []}
+            fake = SimpleNamespace(HERE=str(root), measure=measured)
+            args = ['validate_track', 'sample', '--build-root', temp, '--kn5', str(model)]
+            with patch.dict(sys.modules, {'measure': fake}), patch.object(sys, 'argv', args), redirect_stdout(StringIO()) as out:
+                self.assertEqual(main(), 0)
+            self.assertEqual(calls[0][1]['kn5_path'], str(model.resolve()))
+            self.assertEqual(calls[0][1]['route'].tolist(), [[0., -0.], [4., -2.]])
+            self.assertEqual(json.loads(out.getvalue())['source'], 'kn5')
 
 if __name__ == '__main__':
     unittest.main()
