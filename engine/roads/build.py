@@ -32,7 +32,7 @@ CUT_MARGIN = 0.5                # m: a sidewalk / line stops this far outside a 
 COVER_MARGIN_M = 30.0   # m past the tile: the ground carriageways a deck's parapet is tested against (build_tile cover_out)
 
 
-def outdoor_carriageways(frame, cells, urban=None, widths=None, opened=()):
+def outdoor_carriageways(frame, cells, urban=None, widths=None, opened=(), *, include_bridges=True):
     """Yield (Spec, centreline (k, 2) in frame metres) of ground, bridge and solved open tunnel parts."""
     seen = set()
     for feats in cells:
@@ -43,7 +43,7 @@ def outdoor_carriageways(frame, cells, urban=None, widths=None, opened=()):
             if spec is None or fid in seen:
                 continue
             seen.add(fid)
-            rings = (*ground_parts(feats, i, urban, widths), *bridge_parts(feats, i))
+            rings = (*ground_parts(feats, i, urban, widths), *(bridge_parts(feats, i) if include_bridges else ()))
             for ring in rings:
                 if len(ring) >= 2:
                     yield spec, np.column_stack(mapgeom.enu_xy(feats, frame, ring))

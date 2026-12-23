@@ -422,23 +422,20 @@ FOLLOW_TOL = 0.02       # m a road triangle may depart from the drawn ground ins
                         # the triangles); at 2 cm 1.7x in Baltimore, 5.7x on the E6 in Norway, 7.5x in San Francisco
 
 
-def _height_grid(frame, elev, xy, q=None, cell=GRID_M):
+def _height_grid(frame, elev, xy, q=None, cell=GRID_M, grader=None):
     """(grid [j, i], i0, j0): the terrain block's samples (elev on the cell lattice, rounded to the height quantum q
     as heightmap.write_png does) over the points xy (n, 2) and a sample around. One elev call."""
     i0 = int(np.floor(xy[:, 0].min() / cell)) - 1
     j0 = int(np.floor(xy[:, 1].min() / cell)) - 1
     i1 = int(np.ceil(xy[:, 0].max() / cell)) + 1
     j1 = int(np.ceil(xy[:, 1].max() / cell)) + 1
-    gx, gy = np.meshgrid(np.arange(i0, i1 + 1) * cell, np.arange(j0, j1 + 1) * cell)
-    la, lo, _ = frame.enu_to_geodetic(gx.ravel(), gy.ravel(), 0.0)
-    h = np.asarray(elev(la, lo), np.float64)
-    u = np.asarray(frame.geodetic_to_enu(la, lo, h)[2], np.float64).reshape(gx.shape)
+    u = acgrid.road_lattice(frame, elev, grader, np.arange(i0, i1 + 1)*cell, np.arange(j0, j1 + 1)*cell, cell)
     if q:
         u = np.rint(u / q) * q
     return np.ascontiguousarray(u), i0, j0
 
 
-def drawn_ground(frame, drawn, xy, q=None, cell=GRID_M):
+def drawn_ground(frame, drawn, xy, q=None, cell=GRID_M, grader=None):
     """The drawn ground (n,) at the points xy (n, 2) over one _height_grid of drawn (lat, lon) -> metres: the block's
     squares, each cut from its south-west corner to its north-east one, a point on the grid's last line in the square
     before it - the ground follow_ground (earthfast.follow_tris) puts the road surfaces on. The sidewalks' curbs on
@@ -448,7 +445,7 @@ def drawn_ground(frame, drawn, xy, q=None, cell=GRID_M):
     xy = np.asarray(xy, np.float64).reshape(-1, 2)
     if not len(xy):
         return np.zeros(0)
-    grid, i0, j0 = _height_grid(frame, drawn, xy, q, cell)
+    grid, i0, j0 = _height_grid(frame, drawn, xy, q, cell, grader)
     gx, gy = xy[:, 0] / cell, xy[:, 1] / cell
     i, j = np.floor(gx).astype(np.int64), np.floor(gy).astype(np.int64)
     ny, nx = grid.shape
@@ -702,7 +699,7 @@ def _end_at_rows(P, UV, T, per_face, owner, lines, rows):
 
 
 def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None, drawn=None, context=(),
-          clip_poly=None, face_owners=None, approaches=None, bank_faces=None):
+          clip_poly=None, face_owners=None, approaches=None, bank_faces=None, grader=None):
     """The road mesh of a tile (render only; fixed markings follow deck()'s top): (positions
     relative to origin, tris, uvs, materials, tri material index), or None. elev(lat, lon) -> m (graded,
     as the physics block). One elev call. lift: m more for the draped surfaces (detail mode: the physics
@@ -822,7 +819,7 @@ def build(frame, chunks, elev, origin, lift=0.0, clip=None, follow=False, q=None
     if follow:
         dr = np.isfinite(TL)
         if dr.any():
-            grid, i0, j0 = _height_grid(frame, drawn or elev, P[np.unique(T[dr])][:, :2], q)
+            grid, i0, j0 = _height_grid(frame, drawn or elev, P[np.unique(T[dr])][:, :2], q, grader=grader)
             fP, fUV, fT, src = follow_ground(P[:, :2], UV, T[dr], grid, i0, j0, patches=approaches)
             if bank_faces:
                 fT, src = _trim_gravel(fP, fT, src, mats, M[dr], bank_faces)

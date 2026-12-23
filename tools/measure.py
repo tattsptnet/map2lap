@@ -759,6 +759,15 @@ def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terra
     sample_paint = editorinfo.road_paint_archives(archives, print)
     lo, hi = road_obstacles.painted_limits(path, side, lo, hi, terrain, sample_paint, WIDTH_MAX_M)
     lo, hi = road_obstacles.lane_limits(path, side, h, lo, hi, markers)
+    # At a junction a verge or stripe from an entering arm can widen this
+    # section. Keep those markers from extending it beyond the route's road.
+    # At an offset turn use the enclosing aligned mapped segment, if any.
+    unmatched = terrain & ~np.isfinite(half)
+    map_lo, map_hi = offset - half, offset + half
+    if unmatched.any():
+        bounds = fastlane._containing_paint(path[unmatched], side[unmatched], mapped)
+        map_lo[unmatched], map_hi[unmatched] = -bounds[:, 0], bounds[:, 1]
+    lo, hi = road_obstacles.cap_ground_limits(lo, hi, map_lo, map_hi, terrain)
     stations, path, side, h, lo, hi = (v[selection] for v in (stations, path, side, h, lo, hi))
     known = (lo < 0) & (hi > 0) & np.isfinite(h)
     lo, hi = np.where(known, lo, 0.), np.where(known, hi, 0.)
