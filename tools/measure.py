@@ -158,11 +158,11 @@ def area_reference(track):
     return area_part_counts(parts)
 
 
-def _surfaces(track, box, installed=False):
+def _surfaces(track, box, installed=False, *, kn5_path=None):
     """Triangles (n, 3, 3) of the driving surfaces in box (x0, z0, x1, z1), per triangle: is it a bridge deck, and its
     object's name. (A tunnel's floor slab counts by its top faces: without it the lane in a tube read the hill over it,
     30 G spikes.)"""
-    return _track_parts(track, box, installed)[0]
+    return _track_parts(track, box, installed, kn5_path=kn5_path)[0]
 
 
 def surface_kind(name):
@@ -185,11 +185,11 @@ def installed_kn5(track):
     return os.path.join(settings.ac_path(), "content", "tracks", track, track + ".kn5")
 
 
-def _objects(track, box, installed=False, *, obstacles=False):
+def _objects(track, box, installed=False, *, obstacles=False, kn5_path=None):
     """(name, vertices (k, 3: AC x, height, AC z), triangles (m, 3)) of the objects that can lie in box (x0, z0, x1,
     z1): the build's OBJ parts (out/tracks/<track>), or with installed the kn5 in AC: what a car drives there, Auto-Stitch
     and an Editor's Save included (its meshes in the OBJ parts' frame, the converter writes them unmoved)."""
-    if not installed:
+    if not installed and kn5_path is None:
         files = tile_files(track, box)
         if obstacles:
             gates = os.path.join(HERE, "out", "tracks", track, "obj", "parts", "gates.obj")
@@ -199,7 +199,7 @@ def _objects(track, box, installed=False, *, obstacles=False):
             for name, (_m, P, _UV, T) in obj_to_kn5.read_obj(p).items():
                 yield name, P, T
         return
-    path = installed_kn5(track)
+    path = kn5_path if kn5_path is not None else installed_kn5(track)
     scan = _kn5_scan(path, os.stat(path).st_mtime_ns)
     with open(path, "rb") as f:
         for mesh in scan["meshes"]:
@@ -214,12 +214,12 @@ def _objects(track, box, installed=False, *, obstacles=False):
             yield mesh["name"], v["pos"].astype(np.float64), t.astype(np.int64)
 
 
-def _track_parts(track, box, installed=False, *, obstacles=None, markers=None):
+def _track_parts(track, box, installed=False, *, obstacles=None, markers=None, kn5_path=None):
     """All that a track's measuring needs from its OBJ parts (or installed kn5: _objects) in box (x0, z0, x1, z1), in one
     read of each file (reading them is most of a short track's measuring): (_surfaces' three, _paint's,
     _terrain_points'). Only these are kept of a file."""
     tris, deck, names, paint, ground = [], [], [], [], []
-    for name, P, T in _objects(track, box, installed, obstacles=obstacles is not None):
+    for name, P, T in _objects(track, box, installed, obstacles=obstacles is not None, kn5_path=kn5_path):
         collision = obstacles is not None and road_obstacles.blocker(name)
         mark = markers is not None and road_obstacles.marker(name)
         if collision or mark:
@@ -618,13 +618,13 @@ def pad_triangles(T3, D):
     return out
 
 
-def _run_up(track, route, metres, start, step, installed):
+def _run_up(track, route, metres, start, step, installed, *, kn5_path=None):
     """Stations before a partial report, back to a known driving level or the route start."""
     count = int(start / step)
     n = min(count, max(1, int(np.ceil(PROFILE_RUN_UP_M / step))))
     while 0 < n < count:
         x, z = (np.interp(start - n * step, metres, v) for v in route.T)
-        tri, deck, _ = _surfaces(track, (x-30., z-30., x+30., z+30.), installed)
+        tri, deck, _ = _surfaces(track, (x-30., z-30., x+30., z+30.), installed, kn5_path=kn5_path)
         heights = _heights(tri, deck, np.array([x]), np.array([z]))[0][0]
         if len(heights) and np.ptp(heights) < 1e-6:
             break
@@ -740,12 +740,13 @@ def _clearance_facts(archive):
     return np.empty((0, 4)), []
 
 
-def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terrain, surfaces, meshes, markers, selection):
+def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terrain, surfaces, meshes, markers, selection, *, kn5_path=None):
     """Sweep both lanes over the road level the route rides, using mapped widths on textured terrain."""
     path = np.column_stack([px, pz])
     side = np.column_stack([nx, nz])
-    if installed:
-        archives = {os.path.basename(p)[:-4]: p for p in editorinfo.archives(installed_kn5(track))}
+    if installed or kn5_path is not None:
+        model_path = kn5_path if kn5_path is not None else installed_kn5(track)
+        archives = {os.path.basename(p)[:-4]: p for p in editorinfo.archives(model_path)}
     else:
         archives = {os.path.basename(p)[2:-4]: editorinfo.side_file(p) for p in tile_files(track, box)}
     mapped = list(obj_to_kn5.mapped_road_lines(archives.values(), print))
@@ -817,8 +818,11 @@ def _obstacles(track, installed, box, stations, px, pz, nx, nz, h, lo, hi, terra
     return road_obstacles.obstructions(stations, ribbon, offsets, meshes, classify), road_obstacles.coverage(stations, height)
 
 
-def measure(track, start=None, end=None, installed=False):
-    route = _route(track, installed)
+def measure(track, start=None, end=None, installed=False, *, kn5_path=None, route=None):
+    """Measure existing OBJ parts, or an explicit KN5 and route in its coordinate frame."""
+    if kn5_path is not None and route is None:
+        raise ValueError('an explicit KN5 requires its matching route')
+    route = _route(track, installed) if route is None else np.asarray(route, float)
     S = np.r_[0.0, np.cumsum(np.hypot(*np.diff(route, axis=0).T))]
     s0, s1 = (start or 0.0), min(end or S[-1], S[-1])
     requested = np.arange(s0, s1, 1.0)
@@ -826,7 +830,7 @@ def measure(track, start=None, end=None, installed=False):
         raise ValueError(f"No route metres in {s0:g}–{s1:g}")
     # Enter the deck from the approach and see adjoining road widths even when
     # the requested interval starts on a bridge beside a fork (Daluis 2441 m).
-    before = _run_up(track, route, S, s0, 1., installed)
+    before = _run_up(track, route, S, s0, 1., installed, kn5_path=kn5_path)
     n_before = len(before)
     after = np.arange(requested[-1] + 1., min(S[-1], requested[-1] + 1. + ROAD_WINDOW_M))
     ss = np.r_[before, requested, after]
@@ -838,7 +842,7 @@ def measure(track, start=None, end=None, installed=False):
     nx, nz = -tz / tn, tx / tn
     box = (px.min() - 30, pz.min() - 30, px.max() + 30, pz.max() + 30)
     obstacles, markers = [], []
-    surfaces, paint, terrain = _track_parts(track, box, installed, obstacles=obstacles, markers=markers)
+    surfaces, paint, terrain = _track_parts(track, box, installed, obstacles=obstacles, markers=markers, kn5_path=kn5_path)
     T3, D, N = surfaces
     n = len(ss)
     h, isd = _lane(_heights(T3, D, px, pz))           # the line
@@ -870,16 +874,18 @@ def measure(track, start=None, end=None, installed=False):
     length = np.maximum(np.hypot(ex, ez), 1e-9)
     obstructions, checked = _obstacles(track, installed, box, check, cx, cz, -ez/length, ex/length,
                                       *(np.interp(check, ss, v) for v in (h, lo, hi)),
-                                      np.interp(check, ss, isd) == 0, surfaces, obstacles, markers, obstacle_section)
+                                      np.interp(check, ss, isd) == 0, surfaces, obstacles, markers, obstacle_section, kn5_path=kn5_path)
     ss = requested
     px, pz, nx, nz, lo, hi = (a[selection] for a in (px, pz, nx, nz, lo, hi))
     h, isd, g, ga, gs, edge, warp, width = (a[selection] for a in (h, isd, g, ga, gs, edge, warp, width))
+    from validate_track import surface_issues
+    issues = surface_issues(ss, h, H[:, selection], on[:, selection], hi > lo)
     worst = sorted(np.flatnonzero(ga > G_LIMIT), key=lambda k: -ga[k])
     spots = _ground_over_deck(terrain, T3, D, ss, px, pz, (nx, nz, lo, hi))
     kind = [physics(k) for k in names_at(T3, N, px, pz, h)]
     parked = [hit for hit in obstructions if hit.get("parking")]
     obstructions = [hit for hit in obstructions if not hit.get("parking")]
-    return {"road_obstructions": len(obstructions), "_parked": parked, "clearance_partial_m": round(checked["partial"], 1),
+    return {"_surface_issues": issues, "road_obstructions": len(obstructions), "_parked": parked, "clearance_partial_m": round(checked["partial"], 1),
             "clearance_missing_m": round(checked["missing"], 1),
             "_obstructions": obstructions, "_clearance_coverage": checked,
             "off_road_m": sum(1 for k in kind if k and k != ROAD),
@@ -893,6 +899,7 @@ def measure(track, start=None, end=None, installed=False):
             "warp_m": int((warp > EDGE_M).sum()), "max_warp": round(float(warp.max()), 2),
             "max_warp_at_m": float(ss[int(warp.argmax())]),
             "_worst": [(float(ss[k]), round(float(g[k]), 2), bool(isd[k])) for k in worst],
+            "_lane_roughness": [(float(ss[k]), round(float(gs[k]), 2)) for k in np.flatnonzero(gs > G_LIMIT)],
             "_edges": ss[edge], "_trans": trans, "_warp": ss[warp > EDGE_M],
             "_width": round(float(np.median(width[width > 0])), 1) if (width > 0).any() else 0.0}
 

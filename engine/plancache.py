@@ -73,7 +73,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r11"          # the plans' frames: their planning regions' (geotiles.PLAN_Z), not an anchor's
+FRAMES = "r15"          # r15: bounded short service-tunnel cover fit
 
 
 def drop_runs(cache_dir, pid):

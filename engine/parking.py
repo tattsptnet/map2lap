@@ -26,10 +26,13 @@ from roads import parking_speed
 PARK_CLASSES = {"residential", "tertiary", "secondary", "unclassified", "living_street"}
 SPOT_LEN_M = 6.5            # a spot's length along the curb (US parallel parking: 6-7 m)
 SPOT_W_M = 2.5              # the stock spot size (city.sites.json: 2.5 x 6 x 3)
-CURB_OFF_M = 1.25           # the spot's centre this far from the curb into the road
+CURB_OFF_M = 1.15           # centre of the inferred 2.3 m parking strip
 MIN_WIDTH_M = 7.0           # narrower streets: no parking lane
 BOTH_SIDES_M = 9.0          # wider streets park on both sides, narrower ones on one (hashed per street)
 STREET_SHARE = 0.85         # the share of eligible streets with curbside parking (hashed per street)
+MIN_DRIVING_LANE_M = 2.75   # do not reserve inferred parking at the expense of driving lanes
+CURB_MODEL_HALF_M = (2.65, 1.05)  # includes the shared Map2Lap parked-car models
+CURB_CLEAR_M = .05
 CORNER_CLEAR_M = 9.0        # m kept clear of a run's ends (corners, crosswalks; US: 20 ft from a crosswalk)
 HYDRANT_CLEAR_M = 4.6       # m kept clear of a hydrant (US: 15 ft)
 DRIVE_CLEAR_M = 4.2         # m from a driveway's mouth to a spot's centre
@@ -41,6 +44,36 @@ def _owns(box, x, y):
     """Is (x, y) the tile's own point (geotiles.box_owns: a geotile's exactly, an anchor tile's half-open box)?"""
     import geotiles
     return geotiles.box_owns(box, x, y)
+
+
+def curb_driving_half(spec):
+    """Half of the protected driving strip, or None for uncertain parking.
+
+    Only infer curb spaces on roads whose own lane layout reserves parking.
+    A one-way road has a single inferred strip but its side is not encoded
+    by the symmetric lane layout; leave it empty rather than block a lane.
+    """
+    import roads as roadsmod
+    if spec.oneway or not roadsmod.parks(spec) or spec.width < MIN_WIDTH_M:
+        return None
+    drive, lanes = roadsmod.lane_layout(spec)
+    if drive < max(2, lanes)*MIN_DRIVING_LANE_M:
+        return None
+    return drive/2
+
+
+def curb_footprint_clear(centre, tangent, line, side, half, width):
+    """Conservative full-size model footprint outside the driving strip."""
+    t = np.asarray(tangent, float)[:2]
+    n = np.array([-t[1], t[0]])
+    hl, hw = CURB_MODEL_HALF_M
+    corners = np.array([centre[:2]+a*t+b*n for a in (-hl, 0., hl) for b in (-hw, hw)])
+    stations = furniture._project(line, corners)
+    near, directions = furniture._at(line, stations)
+    delta = corners-near[:, :2]
+    signed = side*(directions[:, 0]*delta[:, 1]-directions[:, 1]*delta[:, 0])
+    return bool(((signed >= half+CURB_CLEAR_M) & (signed <= width/2-CURB_CLEAR_M)).all())
+
 
 def curb_spots(roads, walks, box, left_hand=False, directions=None):
     """Rows [x, y, z, heading] of the curbside spots of a tile box (x0, y0, x1, y1). roads: build_tile's
@@ -57,6 +90,9 @@ def curb_spots(roads, walks, box, left_hand=False, directions=None):
         spec, line = by_fid[fid]
         if (not spec.urban or spec.cls not in PARK_CLASSES or spec.width < MIN_WIDTH_M
                 or not parking_speed(getattr(spec, "kmh", None))):   # (no parking lanes above a town's speed)
+            continue
+        drive_half = curb_driving_half(spec)
+        if drive_half is None:
             continue
         if furniture._h01(fid, "park") >= STREET_SHARE:
             continue
@@ -84,6 +120,8 @@ def curb_spots(roads, walks, box, left_hand=False, directions=None):
             if np.linalg.norm(q[:2] - p[:2]) > w / 2 + CURB_OFF_M + 0.5:
                 continue
             if not _owns(box, q[0], q[1]):
+                continue
+            if not curb_footprint_clear(q, t, line, side, drive_half, spec.width):
                 continue
             # On a two-way road the car faces away from the row's tangent on the left side (right-hand traffic).
             if spec.oneway:

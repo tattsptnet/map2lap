@@ -18,6 +18,54 @@ from .bridges import (
 )
 
 
+def fallback_underpass_drop(road_z, coarse_target, confirmed):
+    """Bound the fine-data fallback to a significant, confirmed deficit."""
+    if not confirmed or not np.isfinite([road_z, coarse_target]).all():
+        return 0.0
+    target = coarse_target + roadsmod.MIN_BRIDGE_HEADROOM_M - roadsmod.LIDAR_HEADROOM_M
+    drop = min(UNDER_MAX_DROP_M, road_z - target)
+    return float(drop) if drop >= 1.0 else 0.0
+
+
+def simple_bridge_chains(lines, *, tolerance=.75):
+    """Return ordered (index, reversed) items for unbranched bridge chains.
+
+    Loops, branch junctions and ambiguous endpoint clusters are deliberately
+    omitted: their end heights cannot be interpolated as one simple span.
+    """
+    if not lines:
+        return []
+    ends = np.array([[b[0,:2], b[-1,:2]] for b in lines]).reshape(-1,2)
+    # Join only distinct parts. Each endpoint can meet at most one peer.
+    buckets, peer = {}, [[] for _ in ends]
+    for i, p in enumerate(ends):
+        x, y = np.floor(p/tolerance).astype(int)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in buckets.get((x+dx,y+dy), ()):
+                    if i//2 != j//2 and np.linalg.norm(p-ends[j]) < tolerance:
+                        peer[i].append(j); peer[j].append(i)
+        buckets.setdefault((x,y), []).append(i)
+    seen, out = set(), []
+    for start in range(len(ends)):
+        if peer[start] or start//2 in seen:
+            continue
+        chain, local, at = [], set(), start
+        while at//2 not in local:
+            i = at//2
+            local.add(i)
+            chain.append((i, bool(at%2)))
+            other = at ^ 1
+            if not peer[other]:
+                out.append(chain)
+                seen.update(local)
+                break
+            if len(peer[other]) != 1 or len(peer[peer[other][0]]) != 1:
+                break
+            at = peer[other][0]
+    return out
+
+
 class _Approaches:
     """_Planner inherits these methods; they read and write its state."""
 
@@ -96,15 +144,17 @@ class _Approaches:
                                                   float(clo.max()))) | {key}, key=str)
         bridges, ground = [], {}
         half_w = {}             # (id(line) -> the deck's half width, UNDER_HUMP_*)
+        bridge_ids = {}
         for k in keys:
             c = self._cell_enu(k)
-            for line, cls, w in zip(c["bridges"], c.get("bridge_cls", [None] * len(c["bridges"])),
-                                    c.get("bridge_w", [0.0] * len(c["bridges"]))):
+            for line, cls, w, fid in zip(c["bridges"], c.get("bridge_cls", [None] * len(c["bridges"])),
+                                    c.get("bridge_w", [0.0] * len(c["bridges"])), c["bridge_ids"]):
                 if cls is None:
                     continue
                 if not (UNDER_ANY_ON or cls in APPROACH_SKIP or cls.endswith("_link")):
                     continue
                 half_w[id(line)] = w
+                bridge_ids[id(line)] = fid
                 bridges.append((line, cls in APPROACH_SKIP, False))     # (a link's "<cls>_link": raised)
             # (a line's deck: never raised; straight between its ends whatever its length or what it joins, as
             # railways.deck_heights lays it: no single-span test)
@@ -126,24 +176,45 @@ class _Approaches:
             if k2 not in seen:
                 seen.add(k2)
                 uniq.append((b, fixed, rail))
-        spans = []
-        ue = np.array([[b[0, :2], b[-1, :2]] for b, _f, _r in uniq], f64)        # (n, 2 ends, 2)
+        spans, members = [], {}
         coarse = self._coarse(key)      # (there the railway rises over the road: railways.coarse_underpasses)
-        for n, (b, fixed, rail) in enumerate(uniq):
-            if rail and coarse:
-                continue
+        roads_only = [(b, fixed) for b, fixed, rail in uniq if not rail]
+        # A map can split one short bridge over several road segments.
+        # Preserve its actual free ends rather than discarding every part.
+        for chain in simple_bridge_chains([b for b, _ in roads_only]):
+            parts = [roads_only[i][0] for i, _ in chain]
+            fixed = all(roads_only[i][1] for i, _ in chain)
+            if any(roads_only[i][1] != fixed for i, _ in chain):
+                continue  # mixed approach policies: not one simple span
+            oriented = [roads_only[i][0][::-1] if rev else roads_only[i][0] for i, rev in chain]
+            b = oriented[0] if len(oriented) == 1 else np.vstack(oriented)
+            # Exact shared endpoints create zero-length segments; remove only duplicates.
+            if len(oriented) > 1:
+                b = b[np.r_[True, np.linalg.norm(np.diff(b,axis=0),axis=1)>1e-8]]
+                half_w[id(b)] = max(half_w.get(id(p), 0.) for p in parts)
+                bridge_ids[id(b)] = bridge_ids[id(parts[0])]
             L = float(np.hypot(*np.diff(b, axis=0).T).sum())
-            if L < 2 * APPROACH_MIN_CROSS_M or (L > UNDER_MAX_BRIDGE_M and not rail):
+            if L < 2 * APPROACH_MIN_CROSS_M or L > UNDER_MAX_BRIDGE_M:
                 continue
-            d = np.hypot(ue[:, :, None, 0] - ue[n, None, None, :, 0], ue[:, :, None, 1] - ue[n, None, None, :, 1])
-            d[n] = np.inf                       # (another part's end within 0.75 m of either of its ends: joined)
-            if rail or not (d < 0.75).any():
-                spans.append((b, L, fixed))
+            spans.append((b, L, fixed)); members[id(b)] = parts
+        for b, fixed, rail in uniq:
+            if rail and not coarse:
+                L = float(np.linalg.norm(np.diff(b, axis=0),axis=1).sum())
+                if L >= 2*APPROACH_MIN_CROSS_M:
+                    spans.append((b,L,fixed))
         if not spans:
             return
         gids = sorted(ground)
         lines = [ground[g][0] for g in gids]
-        crs = roadsmod._crossings_by([b for b, _L, _f in spans], lines)
+        span_lines = [b for b, _L, _f in spans]
+        crs = roadsmod._crossings_by(span_lines, lines)
+        def cells(k):
+            return self.md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+        # A geometrical intersection is not necessarily a separate road:
+        # explicitly shared map connectors at deck ends are junctions.
+        confirmed = roadsmod.road_crossings(span_lines, [bridge_ids.get(id(b), "") for b in span_lines],
+                                             lines, [fid for fid, _ in gids], self.frame, cells)
+        confirmed = [{(pi, round(arc, 4)) for pi, arc, _ in hits} for hits in confirmed]
         ez, raised = {}, set()
 
         def deck_ends(j):           # (an overpass's abutments' ground, raised when it is: as high as its ramps could
@@ -158,7 +229,7 @@ class _Approaches:
                     got[1] += self._end_raised(b[-1])
                 ez[j] = got
             return got
-        cands, reach = [], []       # (reach)
+        cands, reach, fallback = [], [], []       # (reach)
         for i, cr in enumerate(crs):
             if not cr:
                 continue
@@ -180,6 +251,25 @@ class _Approaches:
                 # UNDER_CLEAR_M dug the road out under a short overpass that sits lower)
                 clear = roadsmod.deck_road_clear(roadsmod.deck_depth(roadsmod.geom_span([b]))) + ROAD_LIFT
                 cands.append((i, float(s[j] + t[j] * (s[j + 1] - s[j])), deck - clear))
+                # On fine data the existing hump rule intentionally avoids
+                # digging a real road merely because a bridge is low. When
+                # the approach solver cannot raise a confirmed crossing,
+                # allow a bounded ramp dip instead of leaving a blocked road.
+                # Require a through-road and a distinct mapped bridge, not
+                # a junction, rail crossing or an ambiguous endpoint.
+                rs = cands[-1][1]
+                independent = (bi, round(arc_b, 4)) in confirmed[i]
+                if independent and len(members.get(id(b), ())) > 1:
+                    # Check connector identity at internal joints as well.
+                    from roads.bridges import _joined_at
+                    for part in members[id(b)]:
+                        if min(np.linalg.norm(pt-part[0]), np.linalg.norm(pt-part[-1])) < 2.5:
+                            la, lo, _ = self.frame.enu_to_geodetic(*pt, 0.)
+                            if _joined_at(cells(mapcells.cell_of(float(la),float(lo))), bridge_ids[id(part)], gids[i][0], self.frame, pt):
+                                independent = False
+                fallback.append(bool(hump_on and id(b) in bridge_ids and
+                                     independent and
+                                     min(rs, s[-1]-rs) >= APPROACH_MIN_CROSS_M))
                 if hump_on:             # the deck's half footprint along this road
                     bs = np.r_[0.0, np.cumsum(np.hypot(*np.diff(b[:, :2], axis=0).T))]
                     k_ = int(np.clip(np.searchsorted(bs, arc_b) - 1, 0, len(b) - 2))
@@ -191,16 +281,22 @@ class _Approaches:
         if not cands:
             return
         zc = self._under_ground(lines, [ground[g][1:] for g in gids], cands)
-        requirements, humps = [], []
+        requirements, humps, deficient = [], [], []
         for n_c, ((i, sc, top), z) in enumerate(zip(cands, zc)):
             target = max(top, z - UNDER_MAX_DROP_M)
             if target < z - 0.1:
                 requirements.append((i, sc, z - target))
                 if hump_on:
                     humps.append((i, sc, reach[n_c]))
+                    # Fine-elevation bridges are designed for 4 m rather
+                    # than the coarse model's 6 m. Do not excavate the
+                    # extra two metres when using the fallback.
+                    drop = fallback_underpass_drop(z, top, fallback[n_c])
+                    if drop:
+                        deficient.append((i, sc, drop))
         if hump_on:             # only the fill under the deck, down to the road's own line
             humps = [h for h in humps if self._under_hump(lines[h[0]], h[1], h[2]) >= UNDER_HUMP_MIN_M]
-            if not humps:
+            if not humps and not deficient:
                 return
         if not requirements:
             return
@@ -224,8 +320,13 @@ class _Approaches:
         if not queries:
             return
         # the fill rule's offsets (UNDER_HUMP_*)
-        offsets = (self._hump_offsets(lines, [ground[g][1:] for g in gids], humps, queries) if hump_on
-                   else underpass_offsets(lines, requirements, queries))
+        if hump_on:
+            offsets = self._hump_offsets(lines, [ground[g][1:] for g in gids], humps, queries)
+            if deficient:
+                dips = underpass_offsets(lines, deficient, queries)
+                offsets = [np.minimum(a, b) for a, b in zip(offsets, dips)]
+        else:
+            offsets = underpass_offsets(lines, requirements, queries)
         for n, near, got in zip(which, inside, offsets):
             if not np.any(got < -1e-8):
                 continue

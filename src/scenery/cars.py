@@ -13,7 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 MATERIAL = "cars"
-FILL = {"curb": 0.6, "lot": 0.7}       # share of the spots with a car where the buildings round them are unknown
+FILL = {"curb": 0.15, "lot": 0.7}       # sparse street parking; preserve mapped-lot occupancy
+CURB_FILL_RANGE = (0.08, 0.25)
 # How full the curbs and lots are: by the built share of the ground round a spot (the buildings' footprints within
 # DENSITY_R_M), from FILL_RANGE's first on open built-up land (a village street: a car before every few houses) to its
 # second in a dense core (a city centre's curbs are nearly full). Where it fails: a stadium's or a station's lot
@@ -176,7 +177,7 @@ def fill_shares(rows, rings=(), classes=()):
     for r in rows:
         d = np.hypot(c[:, 0] - float(r[0]), c[:, 1] - float(r[1]))
         built = float(area[d <= DENSITY_R_M].sum()) / (math.pi * DENSITY_R_M ** 2)
-        lo, hi = FILL_RANGE
+        lo, hi = FILL_RANGE if len(r) > 4 else CURB_FILL_RANGE
         f = lo + (hi - lo) * min(built / DENSE_SHARE, 1.0)
         if len(r) > 4 and (busy & (d - size <= BUSY_M)).any():
             f = max(f, BUSY_FILL)

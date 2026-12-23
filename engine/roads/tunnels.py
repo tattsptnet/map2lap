@@ -20,6 +20,7 @@ from .walks import clip_polyline, densify, extras, simplify
 from .groundedges import road_edge_faces
 from .rows import attach_rows, continuations, end_leg, road_strip_faces
 from .decks import (CONCRETE_WALL_CLASSES, DECK_CURVE_K, SECTION_MIN_M, STACK_STEP_M, TUNNEL_COVER,
+                    TUNNEL_ROAD_CLEAR_M, TUNNEL_ROAD_MIN_SIN,
                     UNDER_DECK, _EndJoin, cover_roads, portal_cover)
 from .bridges import BridgeProfiles, DECK_STEP
 from .sharedtube import strip_samples, tile_rows, twin_tunnels
@@ -51,6 +52,109 @@ ROAD_CAP_GAP_M = 0.5    # m a low arch's stone top stops short of a carriageway 
 ROAD_CAP_OVER_M = 1.0   # ... and its portal face reaches at most this far over that road
 TUNNEL_LOW_H = 3.6      # m: the lowest tube (floor to vault)
 MAJOR_LOW_H = 5.0       # m: ... on a major road (CONCRETE_WALL_CLASSES: road tunnels clear ~4.5 m, a truck ~4 m)
+SERVICE_LOW_H = 2.8     # passenger-car service passage only; not a public-road clearance standard
+SERVICE_MAX_DROP = 1.5  # m, only where a short unsurveyed crossing can retain its original portal pins
+SERVICE_MAX_GRADE = .22 # bound a short service ramp; don't steepen an already steeper surveyed/terrain approach
+
+
+def seed_crossing_cover(xy, s, kinds, cover, lines, halves, *, min_cover=TUNNEL_OPEN_COVER,
+                        padding=TUNNEL_ROAD_CLEAR_M):
+    """Keep the upper road continuous above a short, mapped tunnel crossing.
+
+    The DEM-based section classifier can discard a real, short covered run
+    as noise. A transverse ground road crossing the interior of a mapped
+    tunnel, with sufficient inferred vertical separation, is independent
+    evidence of a covered section. Retain the floor, and protect the full
+    width of the crossing; never join or flatten the two road profiles.
+    A crossing at a portal, shallow/unknown cover, or non-crossing parallel
+    road is not evidence to infer a new roof. Pure.
+    """
+    xy, s, cover = np.asarray(xy, float), np.asarray(s, float), np.asarray(cover, float)
+    result = np.array(kinds, np.int64, copy=True)
+    if len(xy) < 2 or not (result == 0).any():
+        return result
+    a, d = xy[:-1], np.diff(xy, axis=0)
+    ld = np.maximum(np.linalg.norm(d, axis=1), 1e-9)
+    for line, hw in zip(lines, halves):
+        line = np.asarray(line, float)[:, :2]
+        # Skip unrelated ground roads before iterating their segments.
+        if (line.max(0) < xy.min(0)).any() or (line.min(0) > xy.max(0)).any():
+            continue
+        for b, c in zip(line[:-1], line[1:]):
+            r = c - b
+            lr = np.linalg.norm(r)
+            if lr < 1e-9:
+                continue
+            den = d[:, 0]*r[1] - d[:, 1]*r[0]
+            ok = np.abs(den) > 1e-12
+            safe = np.where(ok, den, 1.)
+            q = b - a
+            t = (q[:, 0]*r[1] - q[:, 1]*r[0]) / safe
+            u = (q[:, 0]*d[:, 1] - q[:, 1]*d[:, 0]) / safe
+            sine = np.abs(den) / (ld * lr)
+            for i in np.flatnonzero(ok & (t >= 0) & (t <= 1) & (u >= 0) & (u <= 1)
+                                    & (sine >= TUNNEL_ROAD_MIN_SIN)):
+                sc = s[i] + t[i]*(s[i+1]-s[i])
+                reach = float(hw)/sine[i] + padding
+                if sc-reach <= s[0] or sc+reach >= s[-1]:
+                    continue
+                if not np.interp(sc, s, cover) >= min_cover:
+                    continue
+                # Include the bracketing samples even for a coarse profile.
+                lo = max(0, np.searchsorted(s, sc-reach, side='right')-1)
+                hi = min(len(s), np.searchsorted(s, sc+reach, side='left')+1)
+                row = result[lo:hi]
+                row[row == 0] = 1
+    return result
+
+
+def shallow_service_cover(xy, s, g, floor, kinds, lines, halves):
+    """Fit a small passenger-car vault below a confirmed short service crossing.
+
+    Preserve both portal pins and the upper road. Only a modest, smoothly
+    tapered downward adjustment of the unobserved lower floor is allowed.
+    Reject a fit that exceeds the depth/grade bounds rather than punching a
+    hole in an upper road or silently inventing a steep ramp.
+    """
+    s, g, floor = map(lambda a: np.asarray(a, float), (s,g,floor))
+    if len(s)<3 or s[-1]-s[0]>80. or not np.isfinite([s,g,floor]).all() or np.any(np.diff(s)<=0) or np.any(kinds):
+        return floor, kinds
+    cover = g-floor
+    # Actual carriageway constraint, independent of the portal margin.
+    core = seed_crossing_cover(xy,s,kinds,cover,lines,halves,min_cover=2.5,padding=0.) != 0
+    candidate = seed_crossing_cover(xy,s,kinds,cover,lines,halves,min_cover=2.5,padding=3.)
+    if not core.any() or not candidate.any() or core[0] or core[-1]:
+        return floor, kinds
+    need = np.where(core, np.maximum(0., SERVICE_LOW_H+.65-cover), 0.)
+    if np.max(need)>SERVICE_MAX_DROP:
+        return floor, kinds
+    # A cosine plateau over the stations that actually need extra clearance.
+    # Both original endpoints and the offset tangent there remain unchanged.
+    used = np.flatnonzero(need>1e-6)
+    changed = floor.copy()
+    if len(used):
+        a,b = s[used[0]],s[used[-1]]
+        if a<=s[0] or b>=s[-1]:
+            return floor,kinds
+        left = .5*(1.-np.cos(np.pi*np.clip((s-s[0])/(a-s[0]),0.,1.)))
+        right = .5*(1.-np.cos(np.pi*np.clip((s[-1]-s)/(s[-1]-b),0.,1.)))
+        changed -= np.max(need)*np.minimum(left,right)
+        old_grade = abs(np.diff(floor)/np.diff(s))
+        new_grade = abs(np.diff(changed)/np.diff(s))
+        if np.any(new_grade>np.maximum(SERVICE_MAX_GRADE,old_grade)+1e-6):
+            return floor,kinds
+    if np.any((g-changed)[core]<SERVICE_LOW_H+.65-1e-6):
+        return floor,kinds
+    return changed,candidate
+
+
+def inferred_portal_trim(ups):
+    """No decorative stone cap or DEM-derived tall parapet for inferred cover.
+
+    Keep the ordinary structural portal minimum. Does not change the vault
+    or the elevations of either road. Explicit zero depths suppress caps.
+    """
+    return (0., 0.), [roadmesh.LOW_PORTAL_UP for _ in ups]
 
 
 def tunnel_sections(s, g, open_cover=None, full_cover=None, min_m=SECTION_MIN_M, profile=None):
@@ -576,6 +680,7 @@ class TunnelProfiles(BridgeProfiles):
     segments) resolved once, as BridgeProfiles; each part cut into its sections (tunnel_sections): open roads
     (open_parts), low arches (heights) and full tunnels, each a part of its own (fid#k) with its own portals. Worker
     threads."""
+    GEOMETRIC_PART_KEYS = False  # tunnel portal/section IDs retain the source part ordinal
     specs_of = staticmethod(lambda feats: tunnel_specs(feats))
     parts_of = staticmethod(lambda feats, i: tunnel_parts(feats, i))
     levels_of = staticmethod(lambda feats, i: [-1.0] * len(tunnel_parts(feats, i)))
@@ -711,7 +816,7 @@ class TunnelProfiles(BridgeProfiles):
         if self.solution_dir is None:
             return self._solve_chain(comp, pool, ground)
         keys = sorted(comp)
-        digest = hashlib.sha256(f"floor-5:{self.region}".encode())
+        digest = hashlib.sha256(f"floor-9:{self.region}".encode())
         for key in keys:
             digest.update(str(key).encode())
             digest.update(np.ascontiguousarray(pool[key][1], np.float64).tobytes())
@@ -747,6 +852,8 @@ class TunnelProfiles(BridgeProfiles):
             jdeg[a] = jdeg.get(a, 0) + 1
             jdeg[b] = jdeg.get(b, 0) + 1
         stations, grounds, inferred, surveys, approaches, facts = {}, {}, {}, {}, {}, {}
+        inferred_cover = {}
+        service_cover = {}
         for k, nodes in jends.items():
             xy = np.asarray(pool[k][1], np.float64)
             s = np.r_[0., np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
@@ -776,7 +883,21 @@ class TunnelProfiles(BridgeProfiles):
                 floor, _ = tunnel_sections(s, surface)
             floor, kinds = tunnel_sections(s, g, profile=floor)
             kinds = portal_cover(kinds, g - floor, pool[k][0], s)
-            kinds = self._cover_roads(xy, s, kinds, ground)
+            # Remember newly inferred cover separately from existing roofs. The
+            # soil above is already the upper road's surface; decorative stone
+            # caps built over a short inferred crossing can intrude into it.
+            original_kinds = self._cover_roads(xy, s, kinds, ground)
+            kinds = self._cover_roads(xy, s, kinds, ground, cover=g-floor)
+            spec = pool[k][0]
+            service_cover[k] = False
+            if (spec is not None and spec.cls == 'service' and spec.width <= 5.5 and
+                    not np.isfinite(surveys[k]).any() and not np.any(kinds)):
+                lines, halves = self._crossing_roads(ground)
+                fitted, shallow = shallow_service_cover(xy,s,g,floor,kinds,lines,halves)
+                if np.any(shallow):
+                    floor, kinds = fitted, shallow
+                    service_cover[k] = True
+            inferred_cover[k] = (original_kinds == 0) & (kinds == 1)
             kinds = gallery_kinds(xy, kinds, self._gal.get(str(k[0]), ()))
             secs, i = [], 0
             while i < len(kinds):
@@ -821,6 +942,8 @@ class TunnelProfiles(BridgeProfiles):
                     low_h = MAJOR_LOW_H if pool[k][0] is not None and pool[k][0].cls in CONCRETE_WALL_CLASSES \
                         else TUNNEL_LOW_H         # (a motorway's box clears a truck, its top in a mound if need be)
                     th = float(np.clip(base - TUNNEL_SOIL_M, low_h, roadmesh.TUNNEL_H))
+                    if service_cover.get(k):
+                        th = SERVICE_LOW_H
                 ups = []
                 for near in (s_ <= s_[0] + PORTAL_LOOK_M, s_ >= s_[-1] - PORTAL_LOOK_M):
                     cv = float(np.max(c_[near])) if near.any() else th
@@ -831,6 +954,12 @@ class TunnelProfiles(BridgeProfiles):
                 if kd == 1:
                     caps, ups = self._road_caps(_section_samples(xy, a, b), _section_samples(floor, a, b),
                                                th, ups, mouths, pool[k][0].width, ground)
+                    if _section_samples(inferred_cover[k].astype(float), a, b).any():
+                        # The inferred vault retains its full interior and
+                        # structural portal. Do not add a raised cap over the
+                        # existing upper carriageway; use the standard minimum
+                        # portal parapet instead of the DEM's highest sample.
+                        caps, ups = inferred_portal_trim(ups)
                 subs[n] = (kd, th, ups, mouths, caps)
             lows = []
             # Carry a surveyed tunnel endpoint onto an unsurveyed approach.
@@ -923,9 +1052,8 @@ class TunnelProfiles(BridgeProfiles):
                 self._gal.setdefault(str(feats.ids[i]), [np.stack(mapgeom.enu_xy(feats, self.frame, r), axis=1)
                                                          for r in gal])
 
-    def _cover_roads(self, xy, s, kinds, ground):
-        """kinds with each covered section carried on until the ground roads crossing over it are covered (their
-        carriageway and TUNNEL_ROAD_CLEAR_M past it): earthfast.tunnel_cover_roads."""
+    def _crossing_roads(self, ground):
+        """Ground-road lines with the widths used by the cover solver."""
         lines, halves = [], []
         for gk, lns in (ground or {}).items():
             hw = self._hw.get(gk)
@@ -936,6 +1064,14 @@ class TunnelProfiles(BridgeProfiles):
                 if len(ln) >= 2:
                     lines.append(ln)
                     halves.append(hw)
+        return lines, halves
+
+    def _cover_roads(self, xy, s, kinds, ground, cover=None):
+        """kinds with each covered section carried on until the ground roads crossing over it are covered (their
+        carriageway and TUNNEL_ROAD_CLEAR_M past it): earthfast.tunnel_cover_roads."""
+        lines, halves = self._crossing_roads(ground)
+        if cover is not None:
+            kinds = seed_crossing_cover(xy, s, kinds, cover, lines, halves)
         return cover_roads(xy, s, kinds, lines, halves)
 
     def _road_caps(self, xy, floor, th, ups, mouths, width, ground):
