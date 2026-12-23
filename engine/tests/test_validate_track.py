@@ -10,9 +10,19 @@ from io import StringIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
 from validate_track import surface_issues, validation_report, main
+from road_obstacles import cap_ground_limits
+import numpy as np
 
 
 class SurfaceValidation(unittest.TestCase):
+    def test_junction_markers_cannot_widen_known_ground_width(self):
+        lo, hi = cap_ground_limits(
+            np.array([-6., -1.5, -6., -6.]), np.array([4., 4., 4., 4.]),
+            np.array([-3., -3., -3., np.nan]), np.array([3., 3., 3., np.nan]),
+            np.array([True, True, False, True]))
+        np.testing.assert_array_equal(lo, [-3., -1.5, -6., -6.])
+        np.testing.assert_array_equal(hi, [3., 3., 4., 4.])
+
     def test_flat_and_grade(self):
         issues = surface_issues([0, 1, 2], [0, .2, .4], [[0, .2, .4]], [[True]*3], [True]*3)
         self.assertEqual(issues, [])
@@ -70,4 +80,3 @@ class SurfaceValidation(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
-

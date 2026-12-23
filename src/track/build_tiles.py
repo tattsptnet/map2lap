@@ -46,7 +46,7 @@ def main():
     for i, (tx, ty) in enumerate(tiles, 1):
         t0 = time.perf_counter()
         blockworker._roads_tile(AID, a.lat, a.lon, DEM_ZOOM, tx, ty, a.out, "tiles", sidewalks=True, lift=0.0,
-                                buildings=True, left_hand=False, mph=False, q=None, gas_stations=False)
+                                buildings=True, left_hand=False, mph=False, q=None, gas_stations=False, ac_export=True)
         done.append([tx, ty])
         print(f"[{i}/{len(tiles)}] tile {tx},{ty}: {time.perf_counter() - t0:.1f} s", flush=True)
     with open(os.path.join(a.out, "anchor.json"), "w", encoding="utf-8") as f:

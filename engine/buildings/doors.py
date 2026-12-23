@@ -270,7 +270,8 @@ def _front_fence(spec, a, d, Le, f, A, D, L2, half, z, driveway, roads=None):
     return rows
 
 
-def road_tile_items(frame, tx, ty, md, ground, decks=None, skip=frozenset(), country=None):
+def road_tile_items(frame, tx, ty, md, ground, decks=None, skip=frozenset(), country=None,
+                    urban=None, widths=None, fit_frontages=False):
     """tile_buildings of road tile (tx, ty), from the map cells under it. decks: the bridge decks near it
     [(xy (k, 2), z (k,))] in the anchor frame (roads.BridgeProfiles.parts): buildings they run through get a way.
     skip: building ids left out (gas station canopies). country: ISO code (the signs' invented names)."""
@@ -280,6 +281,16 @@ def road_tile_items(frame, tx, ty, md, ground, decks=None, skip=frozenset(), cou
     keys = roads.cells_of_tile(frame, tx, ty, margin=0.0)
     cds = [md.cell(k, layers=("buildings", "building_parts", "roads", "infrastructure", "water"), kind="demand")
            for k in keys]
+    frontage_roads = ()
+    if fit_frontages:
+        from .sites import THROUGH_CLASSES
+
+        road_cells = (md.cell(k, layers=("roads",), kind="demand").layers.get("roads")
+                      for k in roads.cells_of_tile(frame, tx, ty, margin=35.0))
+        frontage_roads = [(xy - [x0, y0], spec.width/2)
+                          for spec, xy in roads.outdoor_carriageways(frame, road_cells, urban, widths,
+                                                                     include_bridges=False)
+                          if spec.cls in THROUGH_CLASSES and spec.kind in roads.BUILT]
 
     def venue():
         near = roads.cells_of_tile(frame, tx, ty, margin=VIEW_REACH_M)
@@ -296,7 +307,7 @@ def road_tile_items(frame, tx, ty, md, ground, decks=None, skip=frozenset(), cou
                           part_layers=[c.layers.get("building_parts") for c in cds],
                           toll_context=(md, [c.layers.get('roads') for c in cds],
                                         [c.layers.get('infrastructure') for c in cds]),
-                          west_town=district_town(frame, tx, ty, md),
+                          west_town=district_town(frame, tx, ty, md), frontage_roads=frontage_roads,
                           roads_xy=road_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
                           ways_xy=way_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),
                           tunnels_xy=tunnel_lines(frame, [c.layers.get("roads") for c in cds], x0, y0),

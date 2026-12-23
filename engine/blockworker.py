@@ -248,7 +248,7 @@ class _Parts:
 
 
 def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region, country,
-                q, rkey, centre, skin_margin=0.0, walks_raw=None, sidewalks_enabled=True):
+                q, rkey, centre, skin_margin=0.0, walks_raw=None, sidewalks_enabled=True, ac_export=False):
     """A road tile's parts in frame: tile (tx, ty) of an anchor, or a geotiles.GeoBox (its own frame, no anchor in
     it). g: the frame's grading.Grader view (None: no grading); q: the height quantum the sidewalks' curbs are put on
     (None: the ground as it is: a geotile's content); rkey: the railways' ground cache key; centre (lat, lon): the
@@ -284,6 +284,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("profiles")
     walks = []
     urban = _s.surface.urban if _s.surface is not None else None
+    road_grader = g if ac_export else None
     fuel, skip, fuel_cuts, fuel_pads = [], frozenset(), [], []
     if gas_stations:                    # pumps and refuel areas; their canopy outlines left out of the buildings
         import gasstations
@@ -301,7 +302,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         # (on the graded ground, the one the terrain is drawn with: on the raw elevation a building beside a road's
         # cutting stood over the cut; hashk014's PR #69)
         items = buildingsmod.road_tile_items(frame, tx, ty, _s.md, elev, decks=_tile_decks(bridges, cells, tx, ty),
-                                             skip=skip, country=country)
+                                             skip=skip, country=country, urban=urban, widths=_s.widths,
+                                             fit_frontages=ac_export)
         town = buildingsmod.coverage(items, side) < buildingsmod.POLES_COVERAGE
     mark("items")
     rwalls = []
@@ -312,6 +314,8 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
 
     drawn = elev
     P.drawn = drawn
+    def drawn_height(x, y):
+        return roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q, grader=road_grader)
     cover = []                          # the ground carriageways for the decks' parapets (roadmesh.deck ground=)
     marks = []                          # stall lines along parking aisles (parking.finish_markings adds the lot polygons')
     near_roads = []                     # the ground carriageways near the tile (the median barriers': medians.tile_rows)
@@ -323,7 +327,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
                                  left_hand=left_hand, mph=mph, buried=buried, lamp_region=lamp_region, country=country,
                                  structures=buildingsmod.centres(items, tx, ty) if items else (),
                                  tunnels=tunnels, walls=rwalls, wall_cuts=rcuts, galleries=rgalleries,
-                                 ground=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
+                                 ground=drawn_height,
                                  terrain_paint=getattr(_s, "surface", None) is not None, cover_out=cover, marks=marks,
                                  roads_out=near_roads, aisles_out=aisles, skin_margin=skin_margin, walks_raw=walks_raw,
                                  signals=furniture.signals_for(_s.md, frame,
@@ -350,12 +354,11 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
         chunks += drives
         park = parkingmod.clear_of(park, props, drives)
         park = parkingmod.tile_lot_spots(frame, tx, ty, _s.md, elev, items, park, near_roads, aisles,
-                                         ground=lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q),
+                                         ground=drawn_height,
                                          accepted_out=park_halo)
         if walk_builder is not None and not walk_builder.empty():
-            ground_at = lambda x, y: roadmeshmod.drawn_ground(frame, drawn, np.c_[x, y], q)
             park_halo[:] = parkingmod.clear_of_sidewalks(park_halo, walk_builder.arrays(), walk_builder.origin,
-                                                         ground=ground_at)
+                                                         ground=drawn_height)
             park = [spot for spot in park_halo if roadsmod.box_owns(box, spot[0], spot[1])]
         if fuel:
             import gasstations
@@ -363,8 +366,7 @@ def _tile_parts(mark, frame, tile, zoom, g, buildings, left_hand, mph, gas_stati
     mark("doors_park")
     chunks += parkingmod.finish_markings(frame, tx, ty, _s.md, elev, items, marks, near_roads, aisles,
                                          spots=park_halo if items is not None else None,
-                                         ground=lambda x, y: roadmeshmod.drawn_ground(
-                                             frame, drawn, np.c_[x, y], q))
+                                         ground=drawn_height)
     mark("markings")
     # Share the bridge mesh's exact parapet geometry with the tile builder.
     # (the junction pads on the bridges round the tile: their decks' parapets stop at them; the tile draws its own:
@@ -482,7 +484,7 @@ def _approach_faces(frame, g, chunks, elev, box, bank_faces=None):
 
 
 def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, buildings, left_hand, mph, q,
-                gas_stations, buried=0.0, lamp_region=None, country=None):
+                gas_stations, buried=0.0, lamp_region=None, country=None, ac_export=False):
     """An anchor's road tile (tx, ty) built and written (the anchor tiles: --geo-tiles off, an older mod)."""
     import roadmesh as roadmeshmod
     import roads as roadsmod
@@ -490,12 +492,13 @@ def _roads_tile(aid, lat, lon, zoom, tx, ty, out_dir, vfs_dir, sidewalks, lift, 
     frame = geodesy.EnuFrame(lat, lon)
     g, _ = _s.anchor(aid, lat, lon)
     P = _tile_parts(mark, frame, (tx, ty), zoom, g, buildings, left_hand, mph, gas_stations, buried, lamp_region,
-                    country, q, (aid, lat, lon), (lat, lon), sidewalks_enabled=sidewalks)
+                    country, q, (aid, lat, lon), (lat, lon), sidewalks_enabled=sidewalks, ac_export=ac_export)
     P.road_owners = []
     banks = []
     approaches = _approach_faces(frame, g, P.chunks, P.elev, P.box, banks)
     mesh = roadmeshmod.build(frame, P.chunks, P.elev, P.origin, lift, clip=P.box, follow=True, q=q, drawn=P.drawn,
-                             context=P.ctx, face_owners=P.road_owners, approaches=approaches, bank_faces=banks)
+                             context=P.ctx, face_owners=P.road_owners, approaches=approaches, bank_faces=banks,
+                             grader=g if ac_export else None)
     mark("mesh")
     mesh = _with_plazas(mesh, frame, P.box, P.elev, P.origin, getattr(_s, "surface", None))
     if mesh is not None:

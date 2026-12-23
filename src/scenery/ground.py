@@ -338,13 +338,12 @@ def terrain_mesh(frame, aid, tx, ty, g, dem, zoom, depth, md, walls, log):
         z = blockworker.ground(frame, la_, lo_, dem.sample(la_, lo_, zoom))
         return g.apply(la_, lo_, z, gradingmod.ROAD_LIFT) if g is not None else z
 
-    z = np.asarray(elev(la, lo), np.float64)
+    u = acgrid.road_lattice(frame, elev, g, gx[0], gy[:, 0], CELL).ravel()
     if depth is not None:
         if g is not None and (depth > 0.0).any():
             wet = depth.ravel() > 0.0
             depth = water.off_roads(depth, gx, gy, g.plans(la[wet], lo[wet]), CELL)
-        z = z - depth.ravel()
-    u = np.asarray(frame.geodetic_to_enu(la, lo, z)[2], np.float64)
+        u = u - depth.ravel()
     keep = {"lat": la.reshape(n, n), "lon": lo.reshape(n, n), "u": u.reshape(n, n)}
     along = wallcut.cut(keep["u"], x0, y0, CELL, walls)
     p = np.vstack((np.c_[gx.ravel(), gy.ravel(), along.u.ravel()], along.P))

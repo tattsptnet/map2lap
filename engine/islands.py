@@ -221,7 +221,16 @@ def find(roads_list, is_oneway=lambda spec: bool(getattr(spec, "oneway", False))
         if not ccw:
             poly = poly[::-1]
         z = float(np.mean(np.concatenate([edges[k][2][:, 2] for k, _ in cyc])))
-        ring = _island_ring(poly, [(edges[k][2][:, :2], edges[k][1].width / 2.0) for k, _ in cyc], z)
+        # An entry can stop at the loop's centreline while its pavement still
+        # reaches inside. Reserve room for the pavement of those arms too.
+        lo, hi = poly.min(0), poly.max(0)
+        nearby = []
+        for _fid, spec, pts, _a, _b, _length in edges:
+            axis = pts[:, :2]
+            half = spec.width / 2 + ISLAND_CLEAR_M
+            if ((axis.max(0)+half >= lo) & (axis.min(0)-half <= hi)).all():
+                nearby.append((axis, half))
+        ring = _island_ring(poly, nearby, z)
         found.append({"poly": poly, "inner": inner, "ring": ring, "round": is_roundabout})
     # A roundabout's island wins over entry teardrops that reuse its ring edges (those left four short curb
     # scraps and no central island at Chavagnes-en-Paillers).
@@ -233,6 +242,7 @@ def find(roads_list, is_oneway=lambda spec: bool(getattr(spec, "oneway", False))
 
 RAYS = 72               # the island's curb traced along this many rays from its centre
 RAY_STEP_M = 0.2
+ISLAND_CLEAR_M = 0.35    # clearance for the swept kerb and the simplified island curve
 
 
 CROSS_MARGIN_M = 2.0    # a road's point this far inside a loop's centreline polygon is through it

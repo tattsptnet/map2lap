@@ -58,6 +58,12 @@ def painted_limits(path, side, lo, hi, terrain, paint, search):
     return -bounds[:, 0], bounds[:, 1]
 
 
+def cap_ground_limits(lo, hi, mapped_lo, mapped_hi, terrain):
+    """Keep side-road markings from widening a checked ground carriageway."""
+    known = terrain & (mapped_lo < 0.) & (mapped_hi > 0.) & np.isfinite(mapped_lo) & np.isfinite(mapped_hi)
+    return np.where(known, np.maximum(lo, mapped_lo), lo), np.where(known, np.minimum(hi, mapped_hi), hi)
+
+
 def _aligned_stripes(path, lines, draped, stripe_width):
     """Restore a draped edge stripe where its projection joins both same-level ends. Updates lines in place."""
     # Where a cut bank pulls part of an edge stripe down the slope, confirm the

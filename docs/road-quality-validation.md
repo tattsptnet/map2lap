@@ -26,3 +26,37 @@ python tools/validate_build.py TRACK --build-root . --kn5 /path/to/TRACK.kn5 --b
 Inferred curb parking now requires a two-way road with a reserved parking strip and at least 2.75 m per driving lane. The conservative full-size vehicle footprint must fit between the driving strip and curb, including at bends. Inferred one-way curb parking is omitted because the symmetric lane layout does not encode the side of its parking strip. Mapped parking lots retain their occupancy policy. Street occupancy is capped at 25% (15% when density data is absent); these are deliberately conservative simulation defaults, not observations of real parking use.
 
 No user routes, captures, telemetry, generated tracks or private map data are included in these tools or their synthetic tests.
+
+## AC pavement and roadside clearance
+
+- The AC export regularizes short ripples in the collision terrain inside planned carriageways. It uses symmetric pavement samples at 2 m and 4 m offsets, rejects steep chords and caps each correction at 15 cm. The shared sample halo gives adjacent tiles the same boundary heights. The kerbs and draped markings use that lattice too. Bridge abutments and tunnel portals keep their solved approach heights.
+- Shallow overlaps between ground carriageways and standalone building footprints can be recessed while preserving at least 70% of the footprint. The fitted outline is used for both visual and collision geometry. Where an inferred pitched model would enlarge the walls back into the road, the fitted model uses a flat roof.
+- Island construction reserves space for the width of entering roads as well as the roads forming the loop. Route clearance uses the width of the mapped ground carriageway to bound the pavement inferred from paint and verge meshes near a junction. This checks both travel lanes without including the width of an adjoining arm.
+
+### Comparing a rebuilt route
+
+Validate both exports with the same validator revision. Use the same saved route, map release and build settings. Choose the regression checks to enforce:
+
+```shell
+python tools/compare_road_quality.py baseline.json candidate.json \
+  --no-increase road_obstructions off_road_m over_deck_spots route_surface_issues max_g_transition \
+  --decrease max_g over_05g_m lanes_over_05g_m
+```
+
+The comparison exits with status 1 when an enforced metric worsens or fails to improve as requested. It includes incomplete clearance coverage and surrounding road network findings in the output, together with the validator's review status.
+
+### Portimão V6 verification
+
+The two saved routes were rebuilt with the same map release and scenery settings as their V5 copies. Road surveys and LiDAR sources were disabled and both completed KN5 exports were checked for the absence of AI spline files. The V5 and V6 meshes were all measured with the current validator.
+
+| Route metric | Bom Retiro V5 | Bom Retiro V6 | Lagoa V5 | Lagoa rebuilt |
+| --- | ---: | ---: | ---: | ---: |
+| Detected intrusions in the checked corridor | 7 | 0 | 1 | 1 |
+| Peak centreline acceleration at the 100 km/h test speed | 4.68 g | 1.09 g | 1.54 g | 0.91 g |
+| Centreline metres above 0.5 g | 128 | 29 | 81 | 35 |
+| Metres with any measured lane above 0.5 g | 336 | 135 | 508 | 271 |
+| Metres with sharp transverse edges | 2 | 0 | 0 | 0 |
+| Metres without a clearance check | 43 | 64 | 10 | 13 |
+| Metres with partial clearance coverage | 87 | 103 | 11.9 | 11.9 |
+
+Both routes had zero detected surface gaps, off-road metres and terrain over the deck. Lagoa kept all six deck transitions at the same stations with the same measured lip heights. Its network had one fewer longitudinal step. The area scan marked four additional steep-surface regions overall, with the new flags clustered roughly 295 m from the driven route. Bom Retiro still has three potential bridge-clearance findings in the surrounding network and residual roughness on the driven route. The reports retain their review status because of the remaining findings and incomplete clearance coverage.

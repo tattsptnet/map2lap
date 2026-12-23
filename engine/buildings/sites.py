@@ -18,6 +18,44 @@ ACROSS_W = 8.0              # m: a footprint at most this wide that a public roa
 THROUGH_CLASSES = {"motorway", "trunk", "primary", "secondary", "tertiary", "residential", "unclassified",
                    "living_street"}
 
+FRONTAGE_MARGIN_M = 0.20
+FRONTAGE_MAX_INSET_M = 3.5
+
+
+def fit_road_frontage(ring, segments, widths):
+    """Recess a shallow roadside overlap while keeping a single solid footprint.
+
+    A through-road, a large overlap or an ambiguous split needs a different building model.
+    """
+    if not len(segments):
+        return ring
+    low, high = ring.min(0), ring.max(0)
+    pad = widths[:, None] + FRONTAGE_MARGIN_M
+    a, b = segments[:, :2], segments[:, 2:]
+    near = ((np.maximum(a, b)+pad >= low) & (np.minimum(a, b)-pad <= high)).all(axis=1)
+    result = ring
+    area = abs(np.dot(ring[:, 0], np.roll(ring[:, 1], -1)) - np.dot(ring[:, 1], np.roll(ring[:, 0], -1)))/2
+    for start, end, half in zip(a[near], b[near], widths[near]):
+        delta = end-start
+        length = np.linalg.norm(delta)
+        if length < 1e-6:
+            continue
+        direction = delta/length
+        normal = np.array([-direction[1], direction[0]])
+        along = (result-start) @ direction
+        side = (result-start) @ normal
+        normal *= 1 if side.mean() >= 0 else -1
+        side = (result-start) @ normal
+        edge = half + FRONTAGE_MARGIN_M
+        intrudes = (side < edge) & (along >= 0.) & (along <= length)
+        if (not intrudes.any() or side.min() < -.25 or edge-side.min() > FRONTAGE_MAX_INSET_M
+                or np.count_nonzero((side < edge) != np.roll(side < edge, -1)) != 2):
+            continue
+        clipped = _clip_half(result, start+edge*normal, normal, True, min_area=.7*area)
+        if clipped is not None:
+            result = clipped[:-1]
+    return result
+
 
 def venue_edges(frame, cells, x0, y0):
     """Local raceway and playing-area targets, and the mapped pit-lane segments. Pure."""

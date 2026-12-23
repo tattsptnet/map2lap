@@ -8,6 +8,7 @@ import numpy as np
 import mapgeom
 import tollsource
 import navgraph
+import fast
 
 from .architecture import architecture_values
 from .looks import (
@@ -20,7 +21,7 @@ from .industrial import pit_building, pit_building_hint, pit_fronts
 from .places import castle_rings, church_rings, footprint_names, footprint_signs, footprint_uses, names_for, signs_for
 from .garages import deck_plan, on_deck
 from .grandstands import face_grandstand, fit_grandstand
-from .sites import _covers_garage, _ml_false, _ml_steep, _on_support, _passages, road_across, road_through
+from .sites import _covers_garage, _ml_false, _ml_steep, _on_support, _passages, fit_road_frontage, road_across, road_through
 from .build import _part_heights, _shared_walls, uncovered_area
 from .planner import plan
 from .toll import layout_toll
@@ -140,7 +141,7 @@ class _PartsOf:
 def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=(), west_town=False, roads_xy=None,
                    tunnels_xy=None, garages_xy=None, supports=None, bridges_xy=None, water_xy=None, decks=None,
                    ml_roads_xy=None, ways_xy=None, skip=frozenset(), min_size=None, own=None, uses=None,
-                   country=None, worship=(), castles=(), toll_context=None, venue_context=None):
+                   country=None, worship=(), castles=(), toll_context=None, venue_context=None, frontage_roads=()):
     """[(Spec, gmin, gmax)] of the buildings whose footprint centroid is in the tile [x0, x1) x [y0, y1) (own: the
     tile's box when it says which points are its own, roads.box_owns: a geotile's)
     (anchor frame), rings relative to (x0, y0). layers: mapgeom.Features of buildings (one per map cell; a
@@ -398,6 +399,7 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
     out = []
     planned = {}
     venue = None
+    frontage_segments, frontage_widths = fast.segments(frontage_roads)
     for k, (ring, at, sh, look, mh) in enumerate(zip(rings, attrs, shared, looks, mins)):
         i0, i1 = (ends[k - 1] if k else 0), ends[k]
         if not ok[i0:i1].all():
@@ -441,6 +443,19 @@ def tile_buildings(frame, x0, y0, x1, y1, layers, elev, water=None, part_layers=
                 if got[0]:              # over the deck's lanes: a vehicle, a booth on the road
                     continue
                 g = np.full(len(g), got[1])     # its floor on the deck (a pier's bait shop stood on the seabed)
+        if (len(frontage_segments) and look is None and mh <= .5 and not stand and not spec.toll
+                and not (at.get("bridge_part") or at.get("bridge_masonry"))):
+            drawn = drawn_ring(spec)
+            fitted = fit_road_frontage(ring, frontage_segments, frontage_widths)
+            if fitted is not ring or (drawn is not ring and
+                                      fit_road_frontage(drawn, frontage_segments, frontage_widths) is not drawn):
+                spec.ring = fitted
+                spec.roof = "flat"
+                if fitted is not ring:
+                    la, lo, _ = frame.enu_to_geodetic(fitted[:, 0]+x0, fitted[:, 1]+y0, 0.)
+                    fitted_ground = np.asarray(frame.geodetic_to_enu(la, lo, elev(la, lo))[2])
+                    if np.isfinite(fitted_ground).all():
+                        g = fitted_ground
         spec.gring = g              # the ground at each corner (door_ground: the door's, not the footprint's highest)
         if stand:
             def stand_ground(xy):
