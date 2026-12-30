@@ -4,6 +4,7 @@ import math
 import os
 
 import numpy as np
+from lane_paint_clip import cut_paint as _m2l_cut_lane_paint
 
 import junctions
 import mapgeom
@@ -523,8 +524,11 @@ def build_tile(frame, tx, ty, cells, elev, urban_fn=None, walks=None, bridges=No
                 # no gravel edge where another carriageway is near: a ramp's gore and a narrow median are paved
                 pieces = [r for pc in pieces for r in cut_outside(pc, decal_blockers, 0.5)]
             for piece in pieces:
-                for run in cut_outside(piece, wb if walk else blockers, 0.5 if walk else 2.0):
-                    for c in split(densify(simplify(run))):
+                lane_paint = not walk and look.get("kind") == "lane"
+                runs = (_m2l_cut_lane_paint(piece, blockers, w) if lane_paint
+                        else cut_outside(piece, wb if walk else blockers, 0.5 if walk else 2.0))
+                for run in runs:
+                    for c in split(densify(run if lane_paint else simplify(run))):
                         if len(c) >= 2:
                             chunks.append(dict(_chunk(look, w, c), surface_id=fid))
     if walks is not None:
