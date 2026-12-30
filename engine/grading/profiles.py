@@ -705,14 +705,58 @@ def profile_sigma(spec):
     return max(SIGMA_M, CLASS_SIGMA_M.get(spec.cls, SIGMA_M)) if not getattr(spec, "link", False) else SIGMA_M
 
 
+
+def _guarded_spline_profile(med, legacy, step, strength=0.65):
+    """Coarse ground-road candidate: preserve end slopes, limit displacement.
+
+    Earthfast 138 spline from Map2Lap-Realism (MIT), with local guards.
+    No grade clamp: steep legitimate roads must not be levelled.
+    """
+    import fast
+    legacy = np.asarray(legacy, np.float64)
+    med = np.asarray(med, np.float64)
+    if len(legacy) < 12 or step <= 0 or not np.isfinite(med).all() or not np.isfinite(legacy).all():
+        return legacy
+    if getattr(fast._ef, 'VERSION', 0) < 138:
+        return legacy
+    # Preserve the original two stations at either end (height and slope).
+    pins = np.zeros(len(legacy), bool)
+    pins[:2] = pins[-2:] = True
+    raw = med.copy()
+    raw[pins] = legacy[pins]
+    result = fast._ef.smooth_profile_spline(np.ascontiguousarray(raw), float(step), strength,
+                                         0.012, 0.0, True, True, pins)
+    if not np.isfinite(result).all() or not np.array_equal(result[pins], legacy[pins]):
+        return legacy
+    delta = result - legacy
+    bound = float(np.max(np.abs(delta)))
+    if bound > 0.25:
+        # Whole-profile blend, not vertex clipping (which could add kinks).
+        result = legacy + delta * (0.25 / bound)
+    rough = lambda x: float(np.mean(np.diff(x, n=2)**2))
+    return result if rough(result) < rough(legacy) else legacy
+
 def _plan(xy, z, spec, abut=(False, False), ext=(0, 0), step=PROFILE_STEP, bank_xy=None, bank_ext=None,
           lidar_bank=None, fine=False, under_deck=(False, False), ground=None):
     """ext: (before, after), samples of z past the part's ends (plan_roads): smoothed with it, then dropped. step: m
     between the samples. bank_xy: the matching extended geometry, trimmed after the curvature/runoff pass. ground (xy
     (m, 2) -> m): the elevation, for how far an end onto a bridge goes on under its deck (_under_deck)."""
     built = spec.kind in roadsmod.BUILT
-    zs = smooth_profile(median_profile(z, step, MEDIAN_M if built else DIRT_MEDIAN_M), step,
-                        profile_sigma(spec))[ext[0]:len(z) - ext[1]]
+    med = median_profile(z, step, MEDIAN_M if built else DIRT_MEDIAN_M)
+    profile = smooth_profile(med, step, profile_sigma(spec))
+    # Opt-in until exported-mesh validation confirms real improvement.
+    # Leave fine elevation, service roads, bridges, tunnels, links, short
+    # road segments and connected extensions on the existing proven path.
+    if (os.environ.get('M2L_EXPERIMENT_SPLINE', 'off') == 'on' and built
+            and not fine and not any(abut) and not any(under_deck) and not any(ext)
+            and not getattr(spec, 'link', False) and spec.cls in ('primary', 'secondary', 'tertiary')
+            and len(z) * step >= 100.):
+        trial = _guarded_spline_profile(med, profile, step)
+        import buildtrace
+        shift = float(np.max(np.abs(trial - profile)))
+        buildtrace.note("guarded_spline", str(spec.cls), f"max_shift_m={shift:.8f} samples={len(profile)}")
+        profile = trial
+    zs = profile[ext[0]:len(z) - ext[1]]
     # thin to VERTEX_STEP (the profile stays smooth between: linear in the grading pass)
     every = max(1, int(round(VERTEX_STEP / PROFILE_STEP)))
     keep = np.r_[np.arange(0, len(xy) - 1, every), len(xy) - 1]

@@ -1331,6 +1331,11 @@ def _scenery_tile(tx, ty, part_path):
     extra = [("deciduous", x, y, z, yaw, h, rank) for x, y, z, yaw, h, rank in street_trees]
     items = trees.clear_of_parking(trees.clear_of_buildings(items, rings), plant_spots)
     extra = trees.clear_of_parking(trees.clear_of_buildings(extra, rings), plant_spots)
+    paved_faces = parking_points[ggroups.get("1ROAD", np.empty((0, 3), np.int64))]
+    before = len(items) + len(extra)
+    items = trees.clear_of_paved_ground(items, paved_faces)
+    extra = trees.clear_of_paved_ground(extra, paved_faces)
+    blocked_on_road = before - len(items) - len(extra)
     zone = trees.tile_zone(frame, items + extra)
     country = anc.get("rules", {}).get("country")
     to_treefx(obj.listed, items + extra, wet, zone, country)      # (rocks stay in items: rocks.meshes)
@@ -1338,9 +1343,14 @@ def _scenery_tile(tx, ty, part_path):
         cheap = trees.clear_of_parking(
             trees.clear_of_buildings(bushes.tile_items(frame, blockworker._s, tx, ty, grid, items + extra, zone), rings),
             plant_spots)
+        count = len(cheap)
+        cheap = trees.clear_of_paved_ground(cheap, paved_faces)
+        blocked_on_road += count - len(cheap)
         to_treefx(obj.listed, cheap, wet, zone, country)
     except Exception as e:      # (rather without them than without the tile)
         log(f"Cheap bushes, tile {tx},{ty}: {type(e).__name__}: {e}")
+    if blocked_on_road:
+        log(f"Paved ground: {blocked_on_road} plants rejected in tile {tx},{ty}")
     places = {}
     for prefix, mesh in rocks.meshes(items, wet, places).items():     # boulders (rocks.py)
         numbers = [obj.listed.new("rock", x, y, z) for x, y, z in places[prefix]]

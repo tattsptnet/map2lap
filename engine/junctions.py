@@ -184,6 +184,37 @@ def _on_carriageway(pts, roads, near, margin=0.3, half=None, skip=()):
     return None
 
 
+# Explicitly check the curb nose, not only the slab points 0.8/2 m behind it.
+# A curb can protrude into a driving lane even while the slab clears the road.
+# A nearby roadway at a different height is not evidence of a bad corner.
+def _curb_face_on_carriageway(curb, roads, near, half=None, margin=.30, height_tol=.75):
+    points = fast._ef.densify(np.ascontiguousarray(curb, np.float64), .25)
+    if not len(points): return None
+    centre, radius = near
+    half = half or {}
+    boxes = _boxes(roads)
+    nearby = np.flatnonzero((boxes[:,2]>=centre[0]-radius)&(boxes[:,3]>=centre[1]-radius)&
+                            (boxes[:,0]<=centre[0]+radius)&(boxes[:,1]<=centre[1]+radius))
+    for i in nearby:
+        fid,spec,road,_ = roads[i]
+        if len(road)<2: continue
+        h = half.get(fid,spec.width/2)-margin
+        if h<=0 or not fast._ef.any_within(np.ascontiguousarray(points[:,:2]),np.ascontiguousarray(road[:,:2]),h):
+            continue
+        a,b = road[:-1],road[1:]
+        d = b[:,:2]-a[:,:2]
+        length2 = np.maximum(np.sum(d*d,axis=1),1e-12)
+        # Chunk the query to bound memory on complicated junctions.
+        for start in range(0,len(points),128):
+            p = points[start:start+128]
+            t = np.clip(np.sum((p[:,None,:2]-a[None,:,:2])*d[None,:,:],axis=2)/length2,0.,1.)
+            distance = np.linalg.norm(p[:,None,:2]-(a[None,:,:2]+t[:,:,None]*d),axis=2)
+            z = a[None,:,2]+t*(b[None,:,2]-a[None,:,2])
+            if ((distance<h)&(np.abs(p[:,None,2]-z)<=height_tol)).any():
+                return fid
+    return None
+
+
 def _branch_len(pts, vi, step):
     k, acc = vi, 0.0
     while 0 <= k + step < len(pts):
@@ -263,7 +294,10 @@ def _across(roads, bi, bj, cr, X, walk_w, debug=None):
     outer = [(*(Pj + uj * tj - nj * (wj + wkj)), zj)] + [(*o, zo) for o in mids] + \
         [(*(Pi + ui * ti + ni * (wi + wki)), zi)]
     probe = np.vstack([curb2 + nrm * 0.8, curb2 + nrm * 2.0, mids])
-    hit = _on_carriageway(probe, roads, (X, 60.0), half={roads[ri][0]: wi, roads[rj][0]: wj, roads[cr][0]: wc})
+    half = {roads[ri][0]: wi, roads[rj][0]: wj, roads[cr][0]: wc}
+    hit = _on_carriageway(probe, roads, (X, 60.0), half=half)
+    if hit is None:
+        hit = _curb_face_on_carriageway(curb, roads, (X, 60.0), half=half)
     if hit is not None:
         if debug is not None:
             debug.append(('across: on carriageway', hit[:8], X.round(1).tolist()))
@@ -520,6 +554,8 @@ def find(roads, has_walk, walk_w, parking_m=0.0, has_parking=lambda spec: False,
                 probe = np.vstack([curb2 + nrm * 0.8, curb2 + nrm * 2.0])
                 own = {ri: di, rj: dj}
                 hit = _on_carriageway(probe, roads, (X, 60.0), half={roads[r][0]: h for r, h in own.items()})
+                if hit is None and not pavement:
+                    hit = _curb_face_on_carriageway(curb, roads, (X, 60.0), half={roads[r][0]: h for r,h in own.items()})
                 if hit is None:     # the slab's outer corner: on other roads only (its own street bending on past the
                     # corner took it for its carriageway, the whole corner went and left bare ground, report #46)
                     outer_p = np.vstack([[(np.array(o[:2]) + O) / 2 for o in (outer[0], outer[2])], [O]])

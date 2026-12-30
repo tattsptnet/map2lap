@@ -58,4 +58,3 @@ class BridgePartIdentityTest(unittest.TestCase):
         self.assertIs(resolve.call_args.args[1][part],entry)
 
 if __name__=='__main__': unittest.main()
-

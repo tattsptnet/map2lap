@@ -95,6 +95,10 @@ def code_key():
             for k in sorted(os.environ):                # (the build switches: BNE_*)
                 if k.startswith("BNE_") and k not in ("BNE_REVISIT", "BNE_REVISIT_MB", "BNE_REVISIT_SKIP"):
                     h.update(f"{k}={os.environ[k]}".encode())
+            # Geometry flag outside the older BNE_* namespace. Canonicalize
+            # unset and off; workers inherit it before importing the engine.
+            h.update(b"M2L_EXPERIMENT_SPLINE=1" if os.environ.get("M2L_EXPERIMENT_SPLINE", "off") == "on"
+                     else b"M2L_EXPERIMENT_SPLINE=0")
             h.update(runtime().encode())
             _code.append(h.hexdigest()[:16])
         # Geometry and grading from the previous month's map cannot serve this build.

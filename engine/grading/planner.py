@@ -15,7 +15,7 @@ from .settings import (
     PLAN_THREADS, RAIL_GRADE_ON, RAIL_TAG, RETRY_S, SPREAD_CELLS, TUNNEL_TAG, T_MAX,
     UNDER_ON, UNGRADED, UNGRADED_MARGIN_M, fell_back
 )
-from .snap import near_portal, road_rank, settle_short_crossings, snap_junctions
+from .snap import near_portal, road_rank, restore_portal_pins, settle_short_crossings, snap_junctions
 from .profiles import Plan, clip_polyline, mapped_plan, plan_roads, road_id, trim_plan, tunnel_plan
 from .points import PlanPack, grade_points
 from .bridges import junction_ends, regrade_past_ends
@@ -132,7 +132,7 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             self.opens.setdefault(key, opens)
             return self.cells[key]
 
-    def _walls(self, key):
+    def _walls(self, key, *, strict=False):
         """The mapped walls of cell key (BETWEEN_WALL_CLASSES) as lines (k, 2) in the frame; [] when none, or when they
         could not be read (the walls between two roads at two levels then come from the ground alone:
         profiles._between_cuts)."""
@@ -140,7 +140,9 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
             f = self.md.cell(key, layers=("infrastructure",), kind="demand").layers.get("infrastructure")
         except Exception as e:
             fell_back("grading: walls of %s: %s: %s", key, type(e).__name__, e)
-            return []
+            return None if strict else []
+        if strict and (f is None or getattr(f, "_bnge_fault", None) is not None):
+            return None
         cls = None if f is None else f.attrs.get("class")
         if cls is None or not len(f.kind):
             return []
@@ -289,15 +291,27 @@ class _Planner(_Ends, _Approaches, _Abutments, _Tunnels):
                     fell_back("grading: junctions after the dips of %s: %s: %s", key, type(e).__name__, e)
             if JUNCTION_SNAP_ON and plans:
                 settle_short_crossings(feats, plans, pspecs, self.frame)
+                # Map coverage resolution is not an accuracy guarantee. Require
+                # stronger geometric evidence on fine or unknown elevation.
+                if not forks_only and any(sp.cls == "service" and sp.urban for sp in pspecs):
+                    try:
+                        from .v81_access import repair_connected_accesses
+                        from .settings import log
+                        stats = {}
+                        coarse_source = self._coarse(key)
+                        repaired = repair_connected_accesses(feats, plans, pspecs, self.frame,
+                            self._walls(key, strict=True), coarse=coarse_source, stats=stats)
+                        log.info("grading: access audit %s coarse=%s repaired=%d %s", key, coarse_source, repaired, stats)
+                        import buildtrace
+                        buildtrace.note("access_audit", str(key), f"coarse={coarse_source} repaired={repaired} {stats}")
+                    except Exception as e:
+                        fell_back("grading: mapped access repair of %s: %s: %s", key, type(e).__name__, e)
             # Junction smoothing and underpass grading can also move a pinned end. Reapply the
             # chain's absolute altitude at the mapped node before trimming plans to their cell.
             for (fid, plan), (_, _, ring), pins_at_floor in zip(plans, pparts, floor_pins):
-                for at in (0, -1):
-                    height = pins_at_floor[at]
-                    if height is None:
-                        height = portals.get((fid, tuple(ring[at][:2])))
-                    if height is not None:
-                        plan.z[at] = height
+                heights = [pins_at_floor[at] if pins_at_floor[at] is not None
+                           else portals.get((fid, tuple(ring[at][:2]))) for at in (0, -1)]
+                restore_portal_pins(plan, heights)
             if JUNCTION_SNAP_ON and plans:
                 locations = {}
                 arms = fork_arms(feats, pparts, [p for _, p in plans], locations)

@@ -83,9 +83,11 @@ class Paint:
             values = source.attrs.get(key)
             if values is not None and str(values[i]):
                 tags[key] = str(values[i])
-        junction = source.attrs.get("osm_junction")
-        if junction is not None and str(junction[i]):
-            tags["junction"] = str(junction[i])
+        for tag in ("junction", "lanes", "width", "lanes_forward", "lanes_backward",
+                    "lanes_both_ways", "turn_lanes", "change_lanes"):
+            values = source.attrs.get("osm_" + tag)
+            if values is not None and str(values[i]).strip().lower() not in ("", "none", "nan"):
+                tags[tag] = str(values[i])
         raw = source.attrs.get("tags")
         if raw is not None:
             try:

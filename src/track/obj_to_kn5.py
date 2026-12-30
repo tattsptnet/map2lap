@@ -931,6 +931,20 @@ def route_splits(objs, anchor, gates, junctions=None):
     return nodes, [metre - origin for metre in metres]
 
 
+def _alternate_route_grid(startgrid, grid, road, xy, distances, gate, junctions):
+    """Keep the timing line; retry only failed starts or short junction grids."""
+    if grid[0] and (len(grid[0]) >= GATE_SLOTS or "mapped junction" not in grid[2]):
+        return grid
+    step = SLOT_GAP if grid[0] else SLOT_GAP / 2
+    for gap in np.arange(STAGE_START_GAP_M + step, min(gate, MAX_GRID_M) + 1e-6, step):
+        alternative = startgrid.layout(road, xy, distances, gate, 0., junctions=junctions, front_gap=gap)
+        if len(alternative[0]) > len(grid[0]):
+            grid = alternative
+        if len(grid[0]) >= GATE_SLOTS:
+            break
+    return grid
+
+
 def start_empties(objs, anchor, log=print, junctions=None, barriers=None, mapped=(), parts=()):
     """Grid, pits and hotlap just before a route's native timing start, else at its first road. Without a route,
     use the asphalt nearest the anchor. Point-to-point routes keep AC_AB_START/FINISH, others AC_TIME_0."""
@@ -951,15 +965,10 @@ def start_empties(objs, anchor, log=print, junctions=None, barriers=None, mapped
             else:
                 gate = fastlane._project(xy, s, legacy[0][0][[0, 2]] * [1, -1])[0] + STAGE_START_GAP_M
         grid = startgrid.layout(grid_road, xy, s, gate, 0., junctions=junctions)
-        # A junction can split the approach before six cars fit. Try a contiguous
-        # grid behind it, keeping the timing line and its original approach.
-        if len(grid[0]) < GATE_SLOTS and "mapped junction" in grid[2]:
-            for gap in np.arange(STAGE_START_GAP_M + SLOT_GAP, min(gate, MAX_GRID_M), SLOT_GAP):
-                alternative = startgrid.layout(grid_road, xy, s, gate, 0., junctions=junctions, front_gap=gap)
-                if len(alternative[0]) > len(grid[0]):
-                    grid = alternative
-                if len(grid[0]) >= GATE_SLOTS:
-                    break
+        # If the first location cannot fit even one car, check nearby
+        # alternative starts on the same approach, using the existing
+        # full footprint, collision and level checks for every slot.
+        grid = _alternate_route_grid(startgrid, grid, grid_road, xy, s, gate, junctions)
         slots = grid[0]
         if gates and not slots:
             raise RuntimeError(f"No safe grid before the start line: {grid[2]}")

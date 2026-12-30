@@ -94,8 +94,12 @@ def snap_junctions(plans, specs):
                     continue
                 if rank[k] == rank[j] and from_end < JUNCTION_END_M:
                     continue        # the same class end to end: a road's continuation, not a junction
-                if rank[k] == rank[j] and _parallel_at(p, end, q, x, y):
-                    continue        # the other carriageway beside it
+                # A nearby parallel road of a different class is not a junction
+                # either. Retain true centreline joins (e.g. a shallow slip road).
+                # This prevents a frontage road / ramp at another level being
+                # pulled to the adjacent primary road merely because it is close.
+                if _parallel_at(p, end, q, x, y) and (rank[k] == rank[j] or dist > CHAIN_JOIN_M):
+                    continue
                 if best is None or dist < best[0]:
                     best = (dist, zq)
             if best is None:
@@ -139,6 +143,46 @@ def snap_junctions(plans, specs):
             dz += delta * np.where(u < 1.0, 0.5 * (1.0 + np.cos(np.pi * np.clip(u, 0.0, 1.0))), 0.0)
         if dz.any():
             p.z = p.z + dz
+
+
+# The final absolute portal pin is already authoritative. If earlier grading
+# moved its endpoint, restoring only a single vertex inserts a sharp step.
+# Limit the added slope, preserve the opposite end and the undisturbed profile.
+PORTAL_PIN_EXTRA_GRADE = .12
+PORTAL_PIN_MIN_TAPER_M = 4.
+
+
+def restore_portal_pins(plan, heights):
+    """Restore known endpoint heights with a local cosine taper. Pure except
+    for plan.z. Does not discover new portals or modify their geometry.
+    Keep V7's exact endpoint semantics even if a segment is too short to
+    accommodate the ideal correction; don't propagate an uncertain large lift.
+    """
+    z = np.asarray(plan.z, dtype=np.float64)
+    if len(z) < 2:
+        return
+    arc = np.r_[0., np.linalg.norm(np.diff(plan.xy[:, :2], axis=0), axis=1).cumsum()]
+    length = float(arc[-1])
+    delta = np.zeros(len(z))
+    for at, height in zip((0, -1), heights):
+        if height is None or not np.isfinite(height):
+            continue
+        diff = float(height)-z[at]
+        if not np.isfinite(diff) or abs(diff) < 1e-9:
+            continue
+        # Keep the existing behavior for an anomalously large difference or
+        # for a structural tunnel plan; only ease a known ground approach.
+        if not plan.tunnel and abs(diff) <= JUNCTION_MAX_M and length > 0.:
+            desired = max(PORTAL_PIN_MIN_TAPER_M, abs(diff)*np.pi/(2*PORTAL_PIN_EXTRA_GRADE))
+            reach = min(desired, JUNCTION_TAPER_M, length/2.)
+            if reach > 0.:
+                distance = arc if at==0 else length-arc
+                u = np.clip(distance/reach,0.,1.)
+                delta += diff*(.5+.5*np.cos(np.pi*u))
+    plan.z = z+delta
+    for at,height in zip((0,-1),heights):
+        if height is not None and np.isfinite(height):
+            plan.z[at] = float(height)
 
 
 def settle_short_crossings(feats, plans, specs, frame):

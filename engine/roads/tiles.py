@@ -5,7 +5,7 @@ import numpy as np
 
 import mapcells
 
-from .style import LANE_M, MAX_NODES, OVERLAP, TILE
+from .style import LANE_M, LANE_W, MAX_NODES, OVERLAP, TILE
 from .specs import PARKING_M, edge_margin, parks
 
 
@@ -123,6 +123,10 @@ def lane_layout(spec):
     parked = parks(spec)
     drive = w - ((PARKING_M if spec.oneway else 2 * PARKING_M) if parked else 2 * edge_margin(spec))
     lanes = int(spec.lanes) if spec.lanes else int(drive // LANE_M)
+    # A two-way tertiary with a full 6.2-6.5 m driving width fits two
+    # class-specific lanes of 3.1 m, not a single generic 3.3 m lane.
+    if spec.lanes is None and not spec.oneway and spec.cls == 'tertiary' and drive >= 2. * LANE_W['tertiary']:
+        lanes = max(2, lanes)
     # A motorway mainline is at least two lanes when the map omits the count. A2 Völkermarkt's
     # measured 9.9 m carriageway leaves only 5.5 m after shoulders; width alone guessed one lane.
     # An explicit one-lane count or a mapped link still describes the narrower road as built.

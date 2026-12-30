@@ -220,7 +220,12 @@ MEDIAN_MAX_M = 16.0     # ... and no wider (two one-way streets a block apart ar
 
 def has_median(spec):
     """A divided road's carriageway with a median of MEDIAN_MIN_M..MEDIAN_MAX_M of ground beside it."""
-    return bool(spec.median) and spec.oneway and MEDIAN_MIN_M <= median_width(spec) <= MEDIAN_MAX_M
+    # The road-width planner explicitly reserves 0.6 m between paired ways.
+    # For well-supported urban multi-lane carriageways, do not discard it
+    # simply because it is narrower than the usual 0.8 m median threshold.
+    minimum = (0.6 if spec.urban and not spec.link and (spec.lanes or 0) >= 2
+               and _likely_walk(spec) else MEDIAN_MIN_M)
+    return bool(spec.median) and spec.oneway and minimum - 1e-6 <= median_width(spec) <= MEDIAN_MAX_M
 
 
 def median_side(spec, left_hand=False):
@@ -277,7 +282,7 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
         mw = median_width(spec)
         # (each carriageway's half, a hair short of the middle: touching the other's carriageway where the gap
         # narrows, the band was cut away)
-        band = max(0.3, mw / 2 - 0.15) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
+        band = min(mw / 2 - 0.05, max(0.3, mw / 2 - 0.15)) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
         out.append(({**SIDEWALK, "side": ms, "median": True}, band, _walk_offset(pts, ms * (w / 2 + band / 2))))
         if kind == "paved":     # a double yellow line along it (Boston Street, Mapillary) ...
             look = {"m": st.centre, "tl": CENTRE["tl"], "p": CENTRE["p"]}
@@ -389,7 +394,7 @@ def extras(spec, pts, lon, left_hand=False, country=None, osm=None):
             mw = median_width(spec)
             # (each carriageway's half, a hair short of the middle: touching the other's carriageway where the gap
             # narrows, the band was cut away)
-            band = max(0.3, mw / 2 - 0.15) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
+            band = min(mw / 2 - 0.05, max(0.3, mw / 2 - 0.15)) if mw <= MEDIAN_SLAB_M else MEDIAN_CURB_W
             out.append(({**SIDEWALK, "side": ms, "median": True}, band, _walk_offset(pts, ms * (w / 2 + band / 2))))
             if kind == "paved":     # a double yellow line along it (Boston Street, Mapillary) ...
                 look = {"m": centre_colour(lon), "tl": CENTRE["tl"], "p": CENTRE["p"]}

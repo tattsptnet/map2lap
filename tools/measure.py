@@ -241,8 +241,7 @@ def _track_parts(track, box, installed=False, *, obstacles=None, markers=None, k
         if not surface:
             continue
         t = P[T]
-        c = t.mean(1)
-        keep = (c[:, 0] >= box[0]) & (c[:, 0] <= box[2]) & (c[:, 2] >= box[1]) & (c[:, 2] <= box[3])
+        keep = _overlaps_box(t, box)
         if floor:               # (the slab's top: faces looking up, not its sides or underside)
             n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
             keep &= n[:, 1] > 0.7 * np.linalg.norm(n, axis=1)
@@ -255,10 +254,15 @@ def _track_parts(track, box, installed=False, *, obstacles=None, markers=None, k
             np.unique(np.concatenate(ground), axis=0) if ground else np.zeros((0, 3)))
 
 
+def _overlaps_box(t, box):
+    """Conservative broad phase: triangles may cross the box with their centroid outside."""
+    return ((t[:, :, 0].max(axis=1) >= box[0]) & (t[:, :, 0].min(axis=1) <= box[2]) &
+            (t[:, :, 2].max(axis=1) >= box[1]) & (t[:, :, 2].min(axis=1) <= box[3]))
+
+
 def _in_box(t, box):
-    """The triangles t (n, 3, 3) whose middles lie in box (x0, z0, x1, z1). Pure."""
-    c = t.mean(1)
-    return t[(c[:, 0] >= box[0]) & (c[:, 0] <= box[2]) & (c[:, 2] >= box[1]) & (c[:, 2] <= box[3])]
+    """All triangles potentially touching the box; exact point tests follow."""
+    return t[_overlaps_box(t, box)]
 
 
 def _across(T3, D, P3, px, pz, nx, nz, h):
@@ -355,17 +359,41 @@ def lane_mask(offsets, lo, hi):
 
 def _heights(T3, D, qx, qz):
     """Per query point every driving surface below it: a list of (heights, is deck)."""
-    cx, cz = T3[:, :, 0].mean(1), T3[:, :, 2].mean(1)
-    key = np.floor(cx / CELL_M) * 1e6 + np.floor(cz / CELL_M)
-    order = np.argsort(key)
-    cell = key[order]
-    qk = np.floor(qx / CELL_M) * 1e6 + np.floor(qz / CELL_M)
+    # For ordinary small triangles retain the existing fast centroid grid. Long
+    # faces can cover cells outside its 3x3 neighbourhood; use their bounding
+    # boxes instead. Do not duplicate faces into all of the cells of a huge slab.
+    # Expand by the same small barycentric tolerance used by the exact test.
+    xy = T3[:, :, [0, 2]]
+    lo, hi = xy.min(1), xy.max(1)
+    pad = (hi - lo) * 2e-6 + 1e-9
+    lo = np.floor((lo - pad) / CELL_M).astype(np.int64)
+    hi = np.floor((hi + pad) / CELL_M).astype(np.int64)
+    cent = np.floor(xy.mean(1) / CELL_M).astype(np.int64)
+    wide = np.any((lo < cent-1) | (hi > cent+1), axis=1)
+    big = np.flatnonzero(wide)
+    small = np.flatnonzero(~wide)
+    buckets = {}
+    # Sort once rather than scan all triangles for every query cell.
+    order = small[np.lexsort((cent[small, 1], cent[small, 0]))]
+    sc = cent[order]
+    cuts = np.r_[0, np.flatnonzero(np.any(sc[1:] != sc[:-1], axis=1))+1, len(order)]
+    for start, end in zip(cuts[:-1], cuts[1:]):
+        if end > start:
+            buckets[tuple(sc[start])] = order[start:end]
+    qc = np.floor(np.c_[qx, qz] / CELL_M).astype(np.int64)
+    qo = np.lexsort((qc[:, 1],qc[:, 0]))
+    qc_sorted = qc[qo]
+    qc_cuts = np.r_[0, np.flatnonzero(np.any(qc_sorted[1:] != qc_sorted[:-1],axis=1))+1,len(qo)]
     out = [None] * len(qx)
-    for k in np.unique(qk):
-        qi = np.flatnonzero(qk == k)
-        kx, kz = np.floor(k / 1e6 + 0.5e-6), k - np.floor(k / 1e6 + 0.5e-6) * 1e6
-        idx = np.concatenate([order[np.searchsorted(cell, c):np.searchsorted(cell, c, "right")]
-                              for c in ((kx + dx) * 1e6 + kz + dz for dx in (-1, 0, 1) for dz in (-1, 0, 1))])
+    empty = np.zeros(0, dtype=np.int64)
+    for start, end in zip(qc_cuts[:-1],qc_cuts[1:]):
+        if end <= start:
+            continue
+        qi = qo[start:end]
+        kx, kz = qc_sorted[start]
+        neighbors = [buckets.get((kx+dx,kz+dz),empty) for dx in (-1,0,1) for dz in (-1,0,1)]
+        relevant = big[np.all((lo[big] <= (kx,kz)) & (hi[big] >= (kx,kz)),axis=1)]
+        idx = np.concatenate(neighbors + [relevant])
         if not len(idx):
             for i in qi:
                 out[i] = (np.zeros(0), np.zeros(0, bool))

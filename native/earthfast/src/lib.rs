@@ -31,6 +31,7 @@ mod roadz;
 mod fartex;
 mod farglobal;
 mod facade;
+mod roadsmooth;
 
 use numpy::{PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, IntoPyArray};
 use pyo3::types::PyBytes;
@@ -1258,7 +1259,8 @@ fn bank_profile<'py>(py: Python<'py>, xy: PyReadonlyArray2<'py, f64>, e_max: f64
 #[pyo3(signature = (px, pyy, base, a, b, za, zb, h, rh, rid, abut, cut, ba, bb, lift, slope_run, t_min, t_max, blend_r,
                     bucket, wall_cut, wall_t, wall_flat, wall_ahead, sep, sep_from, sep_full, core_fade, side_fade,
                     sharp_step, yl=None, yield_fade=8.0, bw=None, beside_wider=0.5, beside_from=0.5,
-                    beside_to=1.0, tun=None, past=None, portals=None, upper=false, covered=None, forks=None))]
+                    beside_to=1.0, tun=None, past=None, portals=None, upper=false, covered=None, forks=None,
+                    ga=None, gb=None, crown=None, crown_b=None, skirt_c2=false))]
 #[allow(clippy::too_many_arguments)]
 fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyReadonlyArray1<'py, f64>,
                      base: PyReadonlyArray1<'py, f64>, a: PyReadonlyArray2<'py, f64>, b: PyReadonlyArray2<'py, f64>,
@@ -1272,19 +1274,34 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                      bw: Option<PyReadonlyArray1<'py, u8>>, beside_wider: f64, beside_from: f64, beside_to: f64,
                      tun: Option<PyReadonlyArray1<'py, u8>>, past: Option<PyReadonlyArray1<'py, f64>>,
                      portals: Option<PyReadonlyArray2<'py, f64>>, upper: bool, covered: Option<PyReadonlyArray1<'py, bool>>,
-                     forks: Option<PyReadonlyArray2<'py, f64>>)
+                     forks: Option<PyReadonlyArray2<'py, f64>>,
+                     ga: Option<PyReadonlyArray1<'py, f64>>, gb: Option<PyReadonlyArray1<'py, f64>>,
+                     crown: Option<PyReadonlyArray1<'py, f64>>, crown_b: Option<PyReadonlyArray1<'py, f64>>,
+                     skirt_c2: bool)
                      -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let past: Vec<f64> = match past { Some(v) => v.as_array().to_vec(), None => vec![f64::NAN; h.as_array().len()] };
-    let yl: Vec<u8> = match yl { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
-    let bw: Vec<u8> = match bw { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
-    let tun: Vec<u8> = match tun { Some(v) => v.as_array().to_vec(), None => vec![0u8; h.as_array().len()] };
+    let nseg = h.as_array().len();
+    let past: Vec<f64> = match past { Some(v) => v.as_array().to_vec(), None => vec![f64::NAN; nseg] };
+    let yl: Vec<u8> = match yl { Some(v) => v.as_array().to_vec(), None => vec![0u8; nseg] };
+    let bw: Vec<u8> = match bw { Some(v) => v.as_array().to_vec(), None => vec![0u8; nseg] };
+    let tun: Vec<u8> = match tun { Some(v) => v.as_array().to_vec(), None => vec![0u8; nseg] };
     let covered = covered.as_ref().map(|p| p.as_array());
     let portals = portals.as_ref().map(|p| p.as_array());
     let forks = forks.as_ref().map(|p| p.as_array());
-    if portals.as_ref().is_some_and(|p| p.dim() != (h.as_array().len(), 8))
+    let ga_v = ga.as_ref().map(|p| p.as_array());
+    let gb_v = gb.as_ref().map(|p| p.as_array());
+    let crown_v = crown.as_ref().map(|p| p.as_array());
+    let crown_b_v = crown_b.as_ref().map(|p| p.as_array());
+    if portals.as_ref().is_some_and(|p| p.dim() != (nseg, 8))
         || forks.as_ref().is_some_and(|p| p.ncols() != 10)
         || covered.as_ref().is_some_and(|p| p.len() != px.as_array().len()) {
         return Err(pyo3::exceptions::PyValueError::new_err("grade_points: invalid portal geometry"));
+    }
+    if ga_v.is_some() != gb_v.is_some()
+        || ga_v.as_ref().is_some_and(|p| p.len() != nseg)
+        || gb_v.as_ref().is_some_and(|p| p.len() != nseg)
+        || crown_v.as_ref().is_some_and(|p| p.len() != nseg)
+        || crown_b_v.as_ref().is_some_and(|p| p.len() != nseg || crown_v.is_none()) {
+        return Err(pyo3::exceptions::PyValueError::new_err("grade_points: invalid spline tangent or crown length"));
     }
     let gives_way = yl.iter().chain(bw.iter()).any(|&v| v != 0);
     let (px, pyy, base) = (px.as_array(), pyy.as_array(), base.as_array());
@@ -1362,6 +1379,12 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
     let mut car_e = vec![f64::INFINITY; nk];
     let mut car_rh = vec![0.0f64; nk];
     let mut car_z = vec![0.0f64; nk];
+    let use_hermite = ga_v.is_some();
+    const KEEP_PERP: usize = 4;
+    let np_perp = if use_hermite { n * KEEP_PERP } else { 0 };
+    let mut perp_rid = vec![-1i64; np_perp];
+    let mut perp_d = vec![f64::INFINITY; np_perp];
+    let mut perp_z = vec![0.0f64; np_perp];
     let smooth = |v: f64| { let v = v.clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) };
     let junction_share = |s: usize, idx: usize, owners: &[i64], edges: &[f64]| -> f64 {
         let mut edge = f64::INFINITY;
@@ -1548,10 +1571,40 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                         }
                         if share <= 0. { continue; }
                     }
-                    let mut target = za[s] + (zb[s] - za[s]) * t;
-                    if banked[s] && l2 > 1e-12 {    // (a banked curve: tilted across the carriageway, its edge height past)
+                    let mut target = if let (Some(ga_arr), Some(gb_arr)) = (ga_v.as_ref(), gb_v.as_ref()) {
+                        if l2 > 1e-12 {
+                            let seg_len = l2.sqrt();
+                            let t2 = t * t;
+                            let t3 = t2 * t;
+                            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+                            let h10 = t3 - 2.0 * t2 + t;
+                            let h01 = -2.0 * t3 + 3.0 * t2;
+                            let h11 = t3 - t2;
+                            h00 * za[s] + h10 * seg_len * ga_arr[s] + h01 * zb[s] + h11 * seg_len * gb_arr[s]
+                        } else {
+                            za[s] + (zb[s] - za[s]) * t
+                        }
+                    } else {
+                        za[s] + (zb[s] - za[s]) * t
+                    };
+                    if l2 > 1e-12 {
                         let off = ((qy * abx - qx * aby) / l2.sqrt()).clamp(-rh[s], rh[s]);
-                        target += (ba[s] + (bb[s] - ba[s]) * t) * off;
+                        let bank_t = if banked[s] { ba[s] + (bb[s] - ba[s]) * t } else { 0.0 };
+                        if banked[s] {    // (a banked curve: tilted across the carriageway, its edge height past)
+                            target += bank_t * off;
+                        }
+                        if let Some(cr) = crown_v.as_ref() {
+                            let ca = cr[s];
+                            let cb = crown_b_v.as_ref().map_or(ca, |arr| arr[s]);
+                            let cs = ca + (cb - ca) * t;
+                            if cs > 0.0 && rh[s] > 1e-6 {
+                                let bu = (bank_t.abs() / 0.02).clamp(0.0, 1.0);
+                                let bank_fade = 1.0 - bu * bu * (3.0 - 2.0 * bu);
+                                let frac = off / rh[s];
+                                let crown_h = cs * bank_fade * rh[s] * 0.5;
+                                target += crown_h * (1.0 - frac * frac);
+                            }
+                        }
                     }
                     let left = (qx * aby - qy * abx) < 0.0;
                     let co = if left { 0 } else { 3 };
@@ -1567,6 +1620,33 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                             && (qx * aby - qy * abx).abs() / l2.max(1e-24).sqrt() > cwall;
                         if beyond {
                             continue;
+                        }
+                        if use_hermite && l2 > 1e-12 {
+                            let lab0 = l2.sqrt();
+                            let al0 = (qx * abx + qy * aby) / lab0;
+                            let ahead0 = (-al0).max(al0 - lab0).max(0.0);
+                            if ahead0 <= 1e-6 {
+                                let k0 = idx * KEEP_PERP;
+                                let mut slot = KEEP_PERP;
+                                for k in 0..KEEP_PERP {
+                                    if perp_rid[k0 + k] == rid[s] { slot = k; break; }
+                                }
+                                if slot == KEEP_PERP {
+                                    slot = 0;
+                                    for k in 0..KEEP_PERP {
+                                        if perp_rid[k0 + k] < 0 { slot = k; break; }
+                                        if perp_d[k0 + k] > perp_d[k0 + slot] { slot = k; }
+                                    }
+                                    if perp_rid[k0 + slot] < 0 || d < perp_d[k0 + slot] {
+                                        perp_rid[k0 + slot] = rid[s];
+                                        perp_d[k0 + slot] = d;
+                                        perp_z[k0 + slot] = target;
+                                    }
+                                } else if d < perp_d[k0 + slot] {
+                                    perp_d[k0 + slot] = d;
+                                    perp_z[k0 + slot] = target;
+                                }
+                            }
                         }
                         if d - rh[s] < cdeep[idx] || (d <= rh[s] && carz[idx].is_nan()) {
                             cdeep[idx] = d - rh[s];
@@ -1651,6 +1731,21 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                         let along = (qx * abx + qy * aby) / l2.sqrt();
                         (-along).max(along - l2.sqrt()).max(0.0)
                     } else { 0.0 };
+                    if use_hermite && ahead > 1e-6 {
+                        let k0 = idx * KEEP_PERP;
+                        let mut covered_perp = false;
+                        for k in 0..KEEP_PERP {
+                            if perp_rid[k0 + k] == rid[s] && perp_d[k0 + k] < d - 1e-6
+                                && (target - perp_z[k0 + k]).abs() < 2.0
+                            {
+                                covered_perp = true;
+                                break;
+                            }
+                        }
+                        if covered_perp {
+                            continue;
+                        }
+                    }
                     // (and not far past a road's end: beside a tunnel the approach's last segment flattened a strip
                     // 10 m along it, a pit beside the arch, 2026-10-17)
                     // (on a cutting's side the core ends at its wall; where the ground falls away there the road ends:
@@ -1666,10 +1761,17 @@ fn grade_points<'py>(py: Python<'py>, px: PyReadonlyArray1<'py, f64>, pyy: PyRea
                     let drop = cwall.is_finite() && !ctop.is_finite() && side > cwall
                         && (ahead < side || other_car);
                     let wall = beff[idx] - target > wall_cut && ahead < side && ahead < wall_ahead;
-                    let tt = if wall { wall_t } else { (slope_run * (target - beff[idx]).abs()).clamp(t_min, t_max) };
+                    let wall_zone = beff[idx] - target > wall_cut || cwall.is_finite();
+                    let eff_slope_run = if wall_zone { slope_run.min(2.0) } else { slope_run };
+                    let eff_t_max = if wall_zone { t_max.min(12.0) } else { t_max };
+                    let tt = if wall { wall_t } else { (eff_slope_run * (target - beff[idx]).abs()).clamp(t_min, eff_t_max) };
                     // a wall: flat on one terrain step behind it (no slope in front of its face), then up
                     let u = ((d - hs - if wall { wall_flat } else { 0.0 }) / tt).clamp(0.0, 1.0);
-                    let w = 1.0 - u * u * (3.0 - 2.0 * u);
+                    let w = if skirt_c2 && !wall && !wall_zone {
+                        1.0 - u * u * u * (u * (6.0 * u - 15.0) + 10.0)
+                    } else {
+                        1.0 - u * u * (3.0 - 2.0 * u)
+                    };
                     // (another road's carriageway here, at another level: this road gives way past its own carriageway)
                     // (a road's own carriageway never gives way: a hairpin's band over the leg above sank its lanes
                     // under the terrain, the Stelvio Pass, the user's report 2026-10-21)
@@ -5408,14 +5510,18 @@ fn earthfast(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fartex::season_img, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::dds_levels, m)?)?;
     m.add_function(wrap_pyfunction!(fartex::jpeg_rgb, m)?)?;
-    m.add("VERSION", 137)?;            // sidewalk_mesh_clipped: block_own, a walk's own street behind its curb never cuts it.
+    m.add("VERSION", 138)?;            // roadsmooth spline grading, Hermite tangents, parabolic crown, and C2 skirts.
     m.add("STRUCTURE_BUCKET_M", structurecut::BUCKET_M)?;
     m.add_function(wrap_pyfunction!(structurecut::structure_cut, m)?)?;
     m.add_function(wrap_pyfunction!(deckskin::deck_skin, m)?)?;
     m.add("ROAD_CURVES", true)?;
     m.add_function(wrap_pyfunction!(roadcurves::road_curve, m)?)?;
+    m.add_function(wrap_pyfunction!(roadsmooth::smooth_profile_spline, m)?)?;
+    m.add_function(wrap_pyfunction!(roadsmooth::hermite_tangents, m)?)?;
     m.add("AC_EXPORT_YIELD", 4)?;      // (grade_points takes yl, yield_fade; 4: bw, beside_wider/from/to, tun)
     m.add("AC_EXPORT_PAST", 1)?;       // (grade_points takes past)
     m.add("AC_EXPORT_WALL_ENDS", 1)?;  // (grade_points: a road's carriageway and core end at a drop's wall in pass 0 too)
+    m.add("AC_EXPORT_SPLINE_GRADE", 1)?;
+    m.add("AC_EXPORT_CROWN", 2)?;
     Ok(())
 }

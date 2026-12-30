@@ -551,6 +551,8 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
     progress = progress or (lambda phase, done, total, **_: None)
     t_start = time.perf_counter()
     options = buildoptions.from_environment()
+    spline_experiment = os.environ.get("M2L_EXPERIMENT_SPLINE", "off") == "on"
+    log(f"Guarded Earthfast spline experiment: {'on' if spline_experiment else 'off'}")
     log(f"Ground textures: {options['ground_quality'].upper()} ({make_obj.ground.TEX_PX} px terrain tiles)")
     log(f"Terrain grid: {make_obj.CELL:g} m")
     log(f"Infer missing sidewalks: {'on' if options['infer_sidewalks'] else 'off'}")
@@ -707,6 +709,7 @@ def _build(points, width, name, title, log, clean, area, progress, cache_gb, upt
            "tiles": [list(t) for t in tiles], "width": width, "length_m": length, "points": points,
            "rules": rules, "title": title, "code_key": revisit.code_key(), "overture": overturebuild.effective()}
     anc.update(options)
+    anc["experimental_spline"] = spline_experiment
     if ai_corrections:
         anc["aiCorrections"] = ai_corrections
     if ai_margins:
@@ -890,6 +893,8 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
         ai_line = bool(fastlane.regenerate(kn5_path, circuit=circuit, log=log, previous=previous_lane))
     if not area:
         dnfparking.install(Path(kn5_path))
+    from app import qualitycheck
+    quality_status = qualitycheck.check(ROOT, name, kn5_path, log)
     progress("clean", 0, 0)
     if cache_gb is not None:
         mapcache.trim(cache_gb, log=log)
@@ -900,6 +905,7 @@ def _finish(name, title, work, anc, xy, pts, parts, figures, t_start, log, progr
     return {"name": name, "title": title, "kn5": kn5_path, "track": root, "tiles": len(tiles), "length_m": length,
             "area_m": list(size) if area else None, "kn5_bytes": os.path.getsize(kn5_path),
             "objects": n_obj, "verts": n_verts, "tris": tris, "seconds": took,
+            "road_quality": quality_status,
             **({"kind": "circuit"} if circuit else {}), **({"ai_line": ai_line} if ai_line is not None else {})}
 
 

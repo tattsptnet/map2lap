@@ -40,7 +40,7 @@ def _check_library(names):
 def possible(root=ROOT):
     """Whether this folder updates itself: a release, with its bundled Python and no git checkout (a developer's
     folder gets new code through git)."""
-    return os.path.isfile(os.path.join(root, PYTHON)) and not os.path.isdir(os.path.join(root, ".git"))
+    return False  # Fork: upstream release installation is intentionally disabled.
 
 
 def drop_old(root=ROOT):

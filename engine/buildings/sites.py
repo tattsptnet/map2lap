@@ -22,7 +22,7 @@ FRONTAGE_MARGIN_M = 0.20
 FRONTAGE_MAX_INSET_M = 3.5
 
 
-def fit_road_frontage(ring, segments, widths):
+def _fit_road_frontage_legacy(ring, segments, widths):
     """Recess a shallow roadside overlap while keeping a single solid footprint.
 
     A through-road, a large overlap or an ambiguous split needs a different building model.
@@ -54,6 +54,78 @@ def fit_road_frontage(ring, segments, widths):
         clipped = _clip_half(result, start+edge*normal, normal, True, min_area=.7*area)
         if clipped is not None:
             result = clipped[:-1]
+    return result
+
+
+def _frontage_intersection(ring, start, direction, normal, length, edge):
+    """Positive-area intersection with a bounded road strip (not its infinite extension)."""
+    xy = np.column_stack(((ring-start) @ direction, (ring-start) @ normal))
+    # Clip only for measurement: disconnected pieces cancel their connecting edges in signed area.
+    for axis, bound, sign in ((0, 0., 1.), (0, length, -1.), (1, -edge, 1.), (1, edge, -1.)):
+        if len(xy) < 3:
+            return 0.
+        pts = []
+        for a,b in zip(xy,np.roll(xy,-1,axis=0)):
+            sa,sb = sign*(a[axis]-bound),sign*(b[axis]-bound)
+            if sa >= 0: pts.append(a)
+            if (sa < 0 < sb) or (sb < 0 < sa): pts.append(a+(b-a)*sa/(sa-sb))
+        xy = np.asarray(pts)
+    if len(xy) < 3: return 0.
+    return abs(float(np.sum(xy[:,0]*np.roll(xy[:,1],-1)-xy[:,1]*np.roll(xy[:,0],-1))))*.5
+
+
+def _frontage_simple(ring):
+    """Reject non-adjacent intersections, including coincident clipping edges."""
+    p = np.asarray(ring); q = np.roll(p,-1,axis=0); eps=1e-8
+    def cross(a,b): return a[0]*b[1]-a[1]*b[0]
+    for i,(a,b) in enumerate(zip(p,q)):
+        if np.linalg.norm(b-a)<eps: return False
+        for j in range(i+2,len(p)):
+            if i==0 and j==len(p)-1: continue
+            c,d=p[j],q[j]
+            if np.any(np.maximum(a,b)+eps<np.minimum(c,d)) or np.any(np.maximum(c,d)+eps<np.minimum(a,b)): continue
+            s,t=cross(b-a,c-a),cross(b-a,d-a)
+            u,v=cross(d-c,a-c),cross(d-c,b-c)
+            if min(s,t)<=eps and max(s,t)>=-eps and min(u,v)<=eps and max(u,v)>=-eps: return False
+    return True
+
+
+def fit_road_frontage(ring, segments, widths):
+    """Recess bounded, shallow road overlaps, including concave multi-notch footprints.
+
+    Never accept a disconnected/invalid polygon, a centreline crossing or a large loss.
+    Road geometry, bridges and tunnels are not modified.
+    """
+    if not len(segments): return ring
+    legacy=_fit_road_frontage_legacy(ring,segments,widths)
+    if legacy is not ring: return legacy
+    low,high=ring.min(0),ring.max(0)
+    a,b=segments[:,:2],segments[:,2:]
+    pad=widths[:,None]+FRONTAGE_MARGIN_M
+    near=((np.maximum(a,b)+pad>=low)&(np.minimum(a,b)-pad<=high)).all(axis=1)
+    result=ring
+    area=abs(float(np.sum(ring[:,0]*np.roll(ring[:,1],-1)-ring[:,1]*np.roll(ring[:,0],-1))))*.5
+    for start,end,half in zip(a[near],b[near],widths[near]):
+        delta=end-start; length=np.linalg.norm(delta)
+        if length<1e-6: continue
+        direction=delta/length; normal=np.array([-direction[1],direction[0]])
+        edge=half+FRONTAGE_MARGIN_M
+        overlap=_frontage_intersection(result,start,direction,normal,length,edge)
+        if overlap<.02: continue
+        side=(result-start)@normal
+        normal *= 1 if side.mean()>=0 else -1
+        side=(result-start)@normal
+        if side.min()<-.25 or edge-side.min()>FRONTAGE_MAX_INSET_M: continue
+        clipped=_clip_half(result,start+edge*normal,normal,True,min_area=.7*area)
+        if clipped is None: continue
+        candidate=clipped[:-1]
+        if not _frontage_simple(candidate): continue
+        # Guard against shaving an unrelated remote corner beyond the segment.
+        kept=abs(float(np.sum(candidate[:,0]*np.roll(candidate[:,1],-1)-candidate[:,1]*np.roll(candidate[:,0],-1))))*.5
+        previous=abs(float(np.sum(result[:,0]*np.roll(result[:,1],-1)-result[:,1]*np.roll(result[:,0],-1))))*.5
+        if previous-kept > max(overlap*2.5, overlap+2.): continue
+        if _frontage_intersection(candidate,start,direction,normal,length,edge)>.001: continue
+        result=candidate
     return result
 
 

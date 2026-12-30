@@ -378,10 +378,21 @@ def build_tile(frame, tx, ty, elev, context, md, decks=(), left_hand=False, coun
     signs = place(frame, area, context, md, left_hand, mapped_names=austrian, centres=centres if austrian else None)
     posts = []
     neighbours = []
+    # The town sign is offset from its own road, but a second road can run
+    # through that spot. Use the same pavement-clearance test as guide signs.
+    corners = np.array([[area[0],area[1]], [area[0],area[3]],
+                        [area[2],area[1]], [area[2],area[3]]], float)
+    la, lo, _ = frame.enu_to_geodetic(corners[:,0], corners[:,1], 0.0)
+    pavements = context.pavements(frame, np.c_[lo,la], left_hand)
+    outlines = pavements.outlines or []
     for x, y, tx_, ty_, half, lines in sorted(signs) if austrian else signs:
         right = np.array([ty_, -tx_]) if not left_hand else np.array([-ty_, tx_])
         p = np.array([x, y]) + right * (half + SIDE_M)
         if exitsigns._on_deck(p, decks, 1.5):
+            continue
+        # A town plate is optional scenery, so omit it rather than put its
+        # panel/posts in an adjacent live carriageway. No road is flattened.
+        if not exitsigns._clear(p, (AT_HALF_WIDTH if austrian else PLATE_W[1] / 2) + .25, outlines):
             continue
         if austrian:
             # Two overlapping source roads at one threshold can produce the same sign a few cm apart.

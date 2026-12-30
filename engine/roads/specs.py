@@ -31,8 +31,14 @@ def parks(spec):
     """Has a road (Spec) parking lanes on its carriageway: a town street of PARKING_CLASSES at a parking speed, not a
     two-way urban arterial (its four lanes, carriageway)? carriageway, the lanes painted and driven, and the parked
     cars all ask this. Pure."""
-    return (spec.urban and spec.cls in PARKING_CLASSES and not (not spec.oneway and spec.cls in URBAN_ARTERIAL)
-            and parking_speed(getattr(spec, "kmh", None)))
+    eligible = (spec.urban and spec.cls in PARKING_CLASSES and not (not spec.oneway and spec.cls in URBAN_ARTERIAL)
+                and parking_speed(getattr(spec, "kmh", None)))
+    if not eligible:
+        return False
+    # Width limits and surveys can shrink a nominal street. Do not retain
+    # imaginary parking lanes if they consume the mapped traffic lanes.
+    count = int(spec.lanes or (1 if spec.oneway else 2))
+    return spec.width - (PARKING_M if spec.oneway else 2 * PARKING_M) >= count * 2.75
 
 # Rural motorways: two lanes a direction (most rural Interstates and European motorways; every US Interstate was drawn
 # with three) between paved shoulders, the edge line along each; urban ones keep STYLE's three lanes.
@@ -214,7 +220,7 @@ def dual_carriageways(feats, specs, left_hand=False):
     if names is None:
         return specs
     for i, sp in enumerate(specs):
-        if sp is None or sp.cls not in DUAL_CLASSES:     # (one-way already: paired for its median only)
+        if sp is None or sp.cls not in DUAL_CLASSES or is_ring(feats, i):     # (one-way already: paired for its median only)
             continue
         nm = str(names[i] or "").strip()
         if nm and nm != "None":
@@ -494,6 +500,41 @@ def unbuilt(feats, i):
     return share >= UNBUILT_SHARE
 
 
+def _mapped_lane_count(feats, i, one_way=False):
+    """Use explicit OSM lane data, not the class or roundabout size.
+
+    The total count takes precedence over directional counts. On a one-way
+    road, consistent lane-list tags are a further source. Conflicting or
+    incomplete evidence does not establish a count.
+    """
+    def count(name):
+        value = _osm(feats, name, i, *OSM_LANES)
+        return int(value) if value is not None and value == int(value) else None
+
+    total = count("lanes")
+    if total is not None:
+        return total
+    forward, backward = count("lanes_forward"), count("lanes_backward")
+    shared = count("lanes_both_ways")
+    if not one_way:
+        if forward is not None and backward is not None:
+            total = forward + backward + (shared or 0)
+            return total if total <= OSM_LANES[1] else None
+        return None
+    if (forward is not None and backward is not None) or shared is not None:
+        return None
+    candidates = [v for v in (forward, backward) if v is not None]
+    for tag in ("turn_lanes", "change_lanes"):
+        col = feats.attrs.get("osm_" + tag)
+        if col is not None:
+            text = str(col[i]).strip().lower()
+            if "|" in text and text not in ("none", "nan"):
+                n = len(text.split("|"))
+                if 2 <= n <= OSM_LANES[1]:
+                    candidates.append(n)
+    return candidates[0] if candidates and len(set(candidates)) == 1 else None
+
+
 def _road_specs(feats, urban_fn, left_hand):
     out = []
     rules = feats.rules
@@ -515,11 +556,10 @@ def _road_specs(feats, urban_fn, left_hand):
         rule_w = float(width) if width is not None and 1.0 <= float(width) <= 40.0 else None
         if rule_w is None:
             rule_w = _osm(feats, "width", i, *OSM_WIDTH_M)      # OpenStreetMap's width (osmtags.py)
-        lanes = _osm(feats, "lanes", i, *OSM_LANES)
-        lanes = int(lanes) if lanes is not None else None
         surf = _rule_value(rules.get("surface"), i)
         kind = surface_kind(cls, surf)
         ow = _rule_value(rules.get("oneway"), i) is not None
+        lanes = _mapped_lane_count(feats, i, ow or is_ring(feats, i))
         link = _rule_value(rules.get("subclass"), i) == "link"
         if rule_w is None and link and lanes is None:
             rule_w = LINK_M[1] if ow else LINK_M[2]
@@ -679,20 +719,79 @@ def is_ring(feats, i):
     return col is not None and str(col[i]) in RING_JUNCTIONS
 
 
+def _ring_lane_evidence(feats, specs):
+    """Only propagate unanimous lane counts within a closed, unbranched mapped ring.
+
+    No proximity guessing: exact endpoint topology (centimetre tolerance),
+    single-part geometries only; ambiguous and incomplete components stay unknown.
+    """
+    from collections import defaultdict
+    nodes, ends = defaultdict(list), {}
+    if not all(hasattr(feats, name) for name in ('part_off','ring_off','coord_off','lonlat')):
+        return {}
+    for i, sp in enumerate(specs):
+        if sp is None or sp.kind not in BUILT or not is_ring(feats, i):
+            continue
+        p, q = map(int, feats.part_off[i:i+2])
+        if q-p != 1 or feats.ring_off[q]-feats.ring_off[p] != 1:
+            continue
+        a, b = map(int, feats.coord_off[feats.ring_off[p]:feats.ring_off[q]+1])
+        ll = feats.lonlat[a:b]
+        if len(ll) < 2 or not np.isfinite(ll).all():
+            continue
+        e = tuple(tuple(np.round(v, 7)) for v in (ll[0], ll[-1]))
+        ends[i] = e
+        for pt in e:
+            nodes[pt].append(i)
+    unseen, inferred = set(ends), {}
+    while unseen:
+        todo = [unseen.pop()]; component = set(todo)
+        while todo:
+            for pt in ends[todo.pop()]:
+                for j in nodes[pt]:
+                    if j in unseen:
+                        unseen.remove(j); component.add(j); todo.append(j)
+        if any(len(nodes[pt]) != 2 for i in component for pt in ends[i]):
+            continue
+        known = {specs[i].lanes for i in component if specs[i].lanes is not None}
+        if len(known) != 1:
+            continue
+        lanes = known.pop()
+        if lanes < 2:
+            continue
+        # A conflicting explicit narrow width may indicate a genuine lane drop.
+        if any((w is not None and w < ring_width(lanes)-1.) for w in
+               (_mapped_ring_width(feats, i) for i in component)):
+            continue
+        for i in component:
+            if specs[i].lanes is None and _mapped_ring_width(feats, i) is None:
+                inferred[i] = lanes
+    return inferred
+
+
+def _mapped_ring_width(feats, i):
+    width = _rule_value(feats.rules.get("width"), i)
+    mapped = float(width) if width is not None and 1.0 <= float(width) <= 40.0 else None
+    return mapped if mapped is not None else _osm(feats, "width", i, *OSM_WIDTH_M)
+
+
 def _rings(feats, specs):
     """specs with the mapped roundabout rings widened to ring_width (or their mapped width, if wider). Pure."""
     if feats.attrs.get("osm_junction") is None:
         return specs
     out = list(specs)
-    rules = feats.rules
+    inferred = _ring_lane_evidence(feats, specs)
     for i, sp in enumerate(out):
         if sp is None or sp.kind not in BUILT or not is_ring(feats, i):
             continue
-        width = _rule_value(rules.get("width"), i)
-        mapped = float(width) if width is not None and 1.0 <= float(width) <= 40.0 else None
-        if mapped is None:
-            mapped = _osm(feats, "width", i, *OSM_WIDTH_M)
-        out[i] = sp._replace(width=max(mapped or 0.0, ring_width(sp.lanes)), urban=False, median=None)
+        mapped = _mapped_ring_width(feats, i)
+        # When only a surveyed width exists, use it rather than assuming a
+        # single narrow lane. Do not widen measured pavement to fit a guess.
+        lanes = sp.lanes if sp.lanes is not None else (2 if mapped is not None and mapped >= 8.8 else None)
+        if i in inferred:
+            lanes = inferred[i]
+        width = max(mapped or 0.0, ring_width(inferred.get(i, sp.lanes)))
+        out[i] = sp._replace(width=width, lanes=lanes, urban=False, median=None)
     return out
 
 
@@ -716,7 +815,30 @@ def _limited(sp, limit, minimum):
     cw = 2 * (limit - walk)
     if cw < minimum:
         return sp
+    # A one-sided wall limit still defines a conservative symmetric envelope.
+    # Apply the same driving priority as the measured two-sided path, only
+    # when inferred sidewalks are off and no explicit sidewalk/lanes conflict.
+    if walks:
+        cw, walk = _driving_priority(sp, cw, walk)
     return sp._replace(width=cw, walk=walk) if walks else sp._replace(width=cw)
+
+
+def _driving_priority(sp, carriage, walk):
+    """For a surveyed right-of-way with *unmapped* sidewalks disabled,
+    recover the nominal two-way arterial width only if there is room.
+
+    Never increase beyond the measured envelope, never assume a wall-to-wall
+    driving surface, keep at least 0.5 m per side outside it. Explicitly
+    surveyed lanes, widths and sidewalk tags are handled by existing rules.
+    """
+    from . import style
+    row = float(carriage) + 2. * float(walk)
+    nominal = float(STYLE[sp.cls][0])
+    if (style.INFER_SIDEWALKS or not sp.urban or sp.oneway or sp.link or sp.sides is not None
+            or sp.lanes or sp.cls not in ('tertiary','secondary')
+            or row < nominal + 1. or carriage >= nominal):
+        return float(carriage), float(walk)
+    return nominal, (row-nominal)/2.
 
 
 def _measured_widths(feats, specs, widths):
@@ -746,7 +868,8 @@ def _measured_widths(feats, specs, widths):
         if m is None:
             continue
         if m[0] is not None and minimum <= m[0] <= MEASURE_MAX * dflt:
-            out[j] = sp._replace(width=m[0], walk=m[1])
+            width, walk = _driving_priority(sp, m[0], m[1])
+            out[j] = sp._replace(width=width, walk=walk)
         elif len(m) > 2 and m[2] is not None:
             # Houses close along one side of a street the map gives no width (a village lane, an old town's street
             # along a river): its default with parking lanes and sidewalks reached into them (Völkermarkt's

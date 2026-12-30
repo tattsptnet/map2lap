@@ -73,7 +73,7 @@ def one_run(cache_dir):
         shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
-FRAMES = "r15"          # r15: bounded short service-tunnel cover fit
+FRAMES = "r19-fork-v812"  # invalidate old grading plans; keep source-map cache
 
 
 def drop_runs(cache_dir, pid):
@@ -106,6 +106,9 @@ def for_grader(cache_dir, grader, widths, wet):
     md = getattr(grader, "md", None)
     urban = getattr(getattr(grader, "store", None), "urban", None)
     signature = f"w{int(widths is not None)}s{int(wet is not None)}u{int(urban is not None)}"
+    # A legacy plan must never satisfy an experimental spline build, even
+    # under an externally shared BNGE_PLAN_RUN. Revisit also fingerprints it.
+    signature += "g1" if os.environ.get("M2L_EXPERIMENT_SPLINE", "off") == "on" else "g0"
     pc = PlanCache(root, signature)
     pc.persist = (cache_dir, (FRAMES, pc.signature,
                               md.versions() if md is not None and hasattr(md, "versions") else None))

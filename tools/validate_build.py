@@ -38,6 +38,12 @@ def run_stage(measure, root, track, anchor, kn5=None, network=True):
         statuses.append(area['network']['status'])
         area['checks']['missing_surface'] = bool(area['network']['tested_samples'])
         area['checks']['network_longitudinal_steps'] = bool(area['network']['longitudinal_pairs'])
+        area['checks']['network_profile_audit'] = bool(area['network']['profile_audit']['checks'])
+        area['checks']['network_road_material'] = bool(area['network']['profile_audit']['material_checked'])
+        area['checks']['network_collision_intrusion'] = bool(area['network']['profile_audit']['clearance']['checked_road_m'])
+        area['checks']['junction_approaches'] = bool(area['network']['profile_audit']['junctions']['checked_samples'])
+        area['checks']['kerb_over_road'] = bool(area['network']['profile_audit']['kerbs']['checked_top_faces'])
+        area['checks']['lateral_terrain'] = bool(area['network']['profile_audit']['lateral_terrain']['checked_sections'])
         area['checks']['bridge_top_separation'] = bool(area['network']['bridge_separation']['checked_overlapping_samples'])
     result = {'source': source, 'area': area}
     route = np.asarray(anchor.get('route'), float)

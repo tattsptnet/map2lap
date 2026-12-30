@@ -13,6 +13,10 @@ import sys
 from zipfile import ZipFile
 
 import numpy as np
+from profile_audit import profile_audit, road_material_present
+from network_clearance import scan_ribbons
+from junction_audit import audit_junctions
+from kerb_audit import audit_kerbs
 
 
 def road_kind(name):
@@ -143,7 +147,7 @@ def network_samples(feature, tile, step=1.):
                 for a, b, level in ranges:
                     if a <= at/s[-1] <= b:
                         kind = level
-            lanes = [(1, 0.)] if centre_only else enumerate((-width/4., 0., width/4.))
+            lanes = [(1, 0.)] if centre_only else [(0,-width/4.), (1,0.), (2,width/4.), (3,-width*.48), (4,width*.48)]
             for lane, offset in lanes:
                 x, z = centre[i] + offset*normal
                 out.append((str(feature.get('id', '')), kind, lane, float(at), float(x), float(z), line_key))
@@ -297,6 +301,51 @@ def bridge_separation(profiles, alternatives, *, target_m=4.):
             'status': 'review' if findings else 'partial', 'actual_underside_measured': False}
 
 
+def level_gap_findings(profiles, lower_hits, *, max_span=15., max_grade=.20, min_drop=.40):
+    """A missing ground carriageway with a distinct lower surface in its place.
+
+    Compare only the same mapped road/line/lane, bracketed by reliable ground
+    on both sides. Never promote the lower surface to the expected level or
+    invent a height where the expected grade cannot be constrained.
+    """
+    results = []
+    wanted = {key for key, station in lower_hits}
+    for key in sorted(wanted):
+        rows = sorted(profiles[key].items())
+        i = 0
+        while i < len(rows):
+            if rows[i][1][1] != 'ground' or rows[i][1][4] is not None:
+                i += 1
+                continue
+            begin = i
+            while i < len(rows) and rows[i][1][1] == 'ground' and rows[i][1][4] is None:
+                i += 1
+            if begin == 0 or i == len(rows):
+                continue
+            left, right = rows[begin-1][1], rows[i][1]
+            if left[1] != 'ground' or right[1] != 'ground' or left[4] is None or right[4] is None:
+                continue
+            span = right[0] - left[0]
+            sequence = [r[1][0] for r in rows[begin-1:i+1]]
+            if not 0 < span <= max_span or max(np.diff(sequence)) > 1.5 or abs(right[4]-left[4])/span > max_grade:
+                continue
+            drops = []
+            for station, row in rows[begin:i]:
+                expected = left[4] + (right[4]-left[4])*(row[0]-left[0])/span
+                alt = lower_hits.get((key, station))
+                if alt is not None and expected-alt >= min_drop:
+                    drops.append((expected-alt, row, alt))
+            if not drops:
+                continue
+            drop, row, alt = max(drops, key=lambda val:val[0])
+            results.append({'feature':key[0], 'line':key[1], 'lane':key[2], 'kind':'ground_over_lower_surface_missing',
+                'x':round(row[2],3), 'z':round(row[3],3), 'station_m':round(row[0],3),
+                'bracket_span_m':round(span,3), 'missing_samples':i-begin, 'lower_hits':len(drops),
+                'max_drop_m':round(drop,3), 'lower_height_m':round(alt,3),
+                'expected_height_estimate_m':round(alt+drop,3), 'status':'review_clearance_not_repair'})
+    return results
+
+
 def scan_network(measure, root, track, kn5_path=None):
     """Use retained map feature lines as independent expected road coverage."""
     parts = root / 'out' / 'tracks' / track / 'obj' / 'parts'
@@ -305,7 +354,17 @@ def scan_network(measure, root, track, kn5_path=None):
     groups = {}
     profiles = {}
     alternatives = {}
+    lower_hits = {}
     centre_only_samples = 0
+    material_groups = {}
+    material_checked = 0
+    dirt_material_unverified = 0
+    clearance_findings = []
+    clearance_checked = 0.
+    junction_summary = {"junctions":0, "checked_samples":0, "missing_samples":0, "uncertain_samples":0, "findings":[]}
+    from v81_lateral_audit import audit_lateral
+    lateral_summary = {"checked_sections":0, "uncertain_sections":0, "findings":[]}
+    kerb_summary = {"checked_top_faces":0, "painted_samples":0, "findings":[]}
     paths = sorted(parts.glob('t_*.editor.zip'))
     metadata_keys = {tuple(map(int, p.name.split('.')[0][2:].split('_'))) for p in paths}
     anchor_path = parts.parent.parent / 'tiles' / 'anchor.json'
@@ -317,10 +376,12 @@ def scan_network(measure, root, track, kn5_path=None):
             data = json.loads(archive.read('tile.json'))
         tile = data['tile']
         query = []
+        specs = {}
         for f in data.get('features', []):
             if f.get('layer') != 'roads':
                 continue
             sampled = network_samples(f, tile)
+            specs[str(f.get("id", ""))] = (f.get("spec") or {}).get("kind")
             if not f.get('spec'):
                 centre_only_samples += sum(sample_tile(*row[4:6]) in tile_keys for row in sampled)
             query.extend(sampled)
@@ -334,7 +395,9 @@ def scan_network(measure, root, track, kn5_path=None):
             continue
         q = np.array([row[4:6] for row in query], float)
         low, high = q.min(0)-15., q.max(0)+15.
-        tri, _deck, names = measure._surfaces(track, (*low, *high), kn5_path=kn5_path)
+        obstacles = []
+        (tri, _deck, names), paint, _ = measure._track_parts(track, (*low, *high), obstacles=obstacles, kn5_path=kn5_path)
+        tile_profiles = {}
         hits = measure._heights(tri, names, q[:, 0], q[:, 1]) if len(tri) else [((), ())]*len(q)
         for row, (heights, labels) in zip(query, hits):
             fid, level, lane, station, x, z, line_key = row
@@ -344,8 +407,26 @@ def scan_network(measure, root, track, kn5_path=None):
                 status = 'ambiguous_height'
             counts[status] = counts.get(status, 0)+1
             sample = (station, level, x, z, h)
+            if level == 'ground':
+                material = road_material_present(heights, labels, specs.get(fid), h)
+                if material is not None:
+                    material_checked += 1
+                elif h is not None and specs.get(fid) == "dirt":
+                    dirt_material_unverified += 1
+                if material is False:
+                    gkey = (fid, line_key, math.floor(station/5.))
+                    item = material_groups.setdefault(gkey, {'feature':fid,'kind':'road_material_missing',
+                        'level':level,'x':round(x,3),'z':round(z,3),'station_m':round(station,3),'samples':0})
+                    item['samples'] += 1
             key = (fid, line_key, lane)
             profiles.setdefault(key, {})[round(station, 6)] = sample
+            tile_profiles.setdefault(key, {})[round(station, 6)] = sample
+            if h is None and level == 'ground' and status == 'expected_level_missing':
+                # Only a single unambiguous alternative height is diagnostic.
+                vals = [matching_height(heights, labels, k) for k in ('bridge', 'tunnel')]
+                vals = [v for v in vals if v is not None]
+                if len(vals) == 1:
+                    lower_hits[(key, round(station, 6))] = vals[0]
             if h is not None and level in ('ground', 'bridge', 'tunnel'):
                 alt = {k: matching_height(heights, labels, k) for k in ('ground', 'bridge', 'tunnel') if k != level}
                 if any(value is not None for value in alt.values()):
@@ -356,17 +437,37 @@ def scan_network(measure, root, track, kn5_path=None):
             group = groups.setdefault(key, {'feature': fid, 'kind': status, 'level': level,
                                             'x': round(x, 3), 'z': round(z, 3), 'samples': 0})
             group['samples'] += 1
+        clearance = scan_ribbons(tile_profiles, obstacles)
+        clearance_findings.extend(clearance['findings'])
+        clearance_checked += clearance['checked_road_m']
+        junction = audit_junctions(data.get('features', []),tile,tri,names,measure._heights,matching_height)
+        kerbs = audit_kerbs(obstacles,tri,names,paint,measure._heights,profiles=tile_profiles,tile=tile)
+        lateral = audit_lateral(data.get('features', []),tile_profiles,tri,names,measure._heights,matching_height,
+                                lambda x,z: sample_tile(x,z) in tile_keys)
+        for total, result in ((junction_summary,junction),(kerb_summary,kerbs),(lateral_summary,lateral)):
+            for k,v in result.items():
+                if k=='findings': total[k].extend(v)
+                else: total[k]+=v
     tested = sum(v for k, v in counts.items() if k != 'outside_build')
     adjustments = reconcile_portals(profiles, alternatives)
     pairs, steps = longitudinal_steps(profiles)
     separation = bridge_separation(profiles, alternatives)
+    quality = profile_audit(profiles)
+    quality["level_gap_findings"] = level_gap_findings(profiles, lower_hits)
+    quality["material_checked"] = material_checked
+    quality["dirt_material_unverified"] = dirt_material_unverified
+    quality["material_findings"] = list(material_groups.values())
+    quality["clearance"] = {"checked_road_m": round(clearance_checked,3), "findings": clearance_findings}
+    quality["junctions"] = junction_summary
+    quality["kerbs"] = kerb_summary
+    quality["lateral_terrain"] = lateral_summary
     missing_metadata = sorted(expected_keys - metadata_keys)
     return {'tiles_with_metadata': tiles, 'sample_counts': counts, 'tested_samples': tested,
             'expected_tiles': len(expected_keys) if expected_keys else None,
             'missing_metadata_tiles': [list(key) for key in missing_metadata],
-            'longitudinal_pairs': pairs, 'longitudinal_steps': steps,
+            'longitudinal_pairs': pairs, 'longitudinal_steps': steps, 'profile_audit': quality,
             'portal_level_adjustments': adjustments, 'bridge_separation': separation, 'centre_only_samples': centre_only_samples, 'findings': list(groups.values()),
-            'status': 'review' if groups or steps or separation['findings'] else ('partial' if missing_metadata or not expected_keys or centre_only_samples or counts.get('unknown_level') or counts.get('ambiguous_height') else
+            'status': 'review' if groups or steps or separation['findings'] or quality['findings'] or material_groups or clearance_findings or junction_summary['findings'] or kerb_summary['findings'] or lateral_summary['findings'] else ('partial' if dirt_material_unverified or missing_metadata or not expected_keys or centre_only_samples or counts.get('unknown_level') or counts.get('ambiguous_height') else
                                                'no_findings' if tested else 'no_coverage')}
 
 
@@ -392,6 +493,12 @@ def main():
         result['network'] = network
         result['checks']['missing_surface'] = bool(network['tested_samples'])
         result['checks']['network_longitudinal_steps'] = bool(network['longitudinal_pairs'])
+        result['checks']['network_profile_audit'] = bool(network['profile_audit']['checks'])
+        result['checks']['network_road_material'] = bool(network['profile_audit']['material_checked'])
+        result['checks']['network_collision_intrusion'] = bool(network['profile_audit']['clearance']['checked_road_m'])
+        result['checks']['junction_approaches'] = bool(network['profile_audit']['junctions']['checked_samples'])
+        result['checks']['kerb_over_road'] = bool(network['profile_audit']['kerbs']['checked_top_faces'])
+        result['checks']['lateral_terrain'] = bool(network['profile_audit']['lateral_terrain']['checked_sections'])
         result['checks']['bridge_top_separation'] = bool(network['bridge_separation']['checked_overlapping_samples'])
         if network['status'] == 'review':
             result['status'] = 'review'

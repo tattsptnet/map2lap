@@ -103,6 +103,36 @@ def clear_of_buildings(items, rings, clear=TRUNK_CLEAR_M):
     return [t for t, b in zip(items, bad) if not b]
 
 
+def clear_of_paved_ground(items, triangles, *, height_tol=.75, cell=8.):
+    """Reject plants rooted on the final same-level 1ROAD ground triangles.
+
+    ENU inputs. Keep plants on another height, in genuine gaps, and on grass;
+    never infer a deck or remove vegetation solely from a map centreline.
+    Tile-local buckets avoid a full point-by-triangle scan. Rocks are unchanged.
+    """
+    from app.roadsurfaces import heights_on
+    from collections import defaultdict
+    if not items or not len(triangles):
+        return list(items or ())
+    triangles = np.asarray(triangles, dtype=float).reshape(-1, 3, 3)
+    lo, hi = triangles[:, :, :2].min(axis=1), triangles[:, :, :2].max(axis=1)
+    p = np.asarray([t[1:4] for t in items], dtype=float)
+    bad = np.zeros(len(items), bool)
+    bins = defaultdict(list)
+    for i, t in enumerate(items):
+        if t[0] not in SKIP and np.isfinite(p[i]).all():
+            bins[tuple(np.floor(p[i, :2]/cell).astype(int))].append(i)
+    for key, idx in bins.items():
+        indices = np.asarray(idx, dtype=int)
+        q = p[indices]
+        # Clip to the actual query extent, not the whole road tile.
+        near = ((lo <= q[:, :2].max(0)) & (hi >= q[:, :2].min(0))).all(1)
+        if near.any():
+            h = heights_on(triangles[near][:, :, [0,2,1]], q[:, :2])
+            bad[indices] = np.isfinite(h) & (np.abs(h-q[:, 2]) <= height_tol)
+    return [t for t, hit in zip(items, bad) if not hit]
+
+
 def clear_of_parking(items, spots):
     """Plants whose foot is outside every accepted parking space; spots are parking.py rows. Pure.
 

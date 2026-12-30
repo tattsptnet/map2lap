@@ -455,7 +455,12 @@ def signal_spot(c, u, right, wide, half, lines):
     ramp's deck where it comes down to Fallsway, Baltimore, and a car hit it); None when nowhere is clear.
     junction_props' props and navgraph's switchable heads (which stand in for them) both stand here."""
     c = np.asarray(c, np.float64)[:2]
-    near = [(h, ln) for h, ln in lines if len(ln) >= 2 and np.hypot(*(ln - c).T).min() < 80.0]
+    # Include long road segments crossing the search area even when every
+    # mapped vertex is far away. The exact segment distance is tested below.
+    reach = math.hypot(wide + 12.5, half + 4.0)
+    near = [(h, ln) for h, ln in lines if len(ln) >= 2
+            and np.all(c >= ln.min(axis=0) - (reach + h + SIGN_CLEAR_M))
+            and np.all(c <= ln.max(axis=0) + (reach + h + SIGN_CLEAR_M))]
     return _off_carriageways(c, u, right, wide + 2.5, half + 1.0, near)
 
 

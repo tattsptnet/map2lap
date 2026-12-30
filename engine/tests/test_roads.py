@@ -1823,3 +1823,4 @@ class WallBetweenRoadsTest(unittest.TestCase):
         self.assertTrue(shared, "they overlap")
         for x in shared:
             self.assertAlmostEqual(a[x], b[x], places=6)
+
